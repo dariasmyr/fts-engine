@@ -22,7 +22,7 @@ func BenchmarkIndexSearchSmallCandidateBudget(b *testing.B) {
 	if err := index.Commit(context.Background()); err != nil {
 		b.Fatal(err)
 	}
-	query := []ChunkEmbedding{benchmarkChunk("query", 0)}
+	query := [][]float32{benchmarkEmbedding(0)}
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -54,7 +54,7 @@ func BenchmarkIndexSearchMultiSegmentSmallCandidateBudget(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
-	query := []ChunkEmbedding{benchmarkChunk("query", 0)}
+	query := [][]float32{benchmarkEmbedding(0)}
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -152,12 +152,16 @@ func addBenchmarkDocuments(tb testing.TB, index *Index, start, count int) {
 }
 
 func benchmarkChunk(docID fts.DocID, n int) ChunkEmbedding {
+	return ChunkEmbedding{
+		Ref:       Ref{ID: ChunkID(fmt.Sprintf("chunk-%06d", n)), DocID: docID, Field: fts.DefaultField, EndByte: 1},
+		Embedding: benchmarkEmbedding(n),
+	}
+}
+
+func benchmarkEmbedding(n int) []float32 {
 	values := make([]float32, benchmarkDimensions)
 	for dimension := range values {
 		values[dimension] = float32(math.Sin(float64((n + 1) * (dimension + 1))))
 	}
-	return ChunkEmbedding{
-		Ref:       Ref{ID: ChunkID(fmt.Sprintf("chunk-%06d", n)), DocID: docID, Field: fts.DefaultField, EndByte: 1},
-		Embedding: values,
-	}
+	return values
 }

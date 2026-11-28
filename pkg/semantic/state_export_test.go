@@ -84,7 +84,7 @@ func TestIndexExportStateRejectsPendingMutations(t *testing.T) {
 		t.Fatalf("Compact() error = %v, want %v", err, ErrPendingMutations)
 	}
 
-	result, err := index.Search(ctx, []ChunkEmbedding{testChunk("query", "q-1", 0, 0)}, 1, QueryConfig{})
+	result, err := index.Search(ctx, [][]float32{{0, 0}}, 1, QueryConfig{})
 	if err != nil {
 		t.Fatalf("Search() before Commit error = %v", err)
 	}
@@ -150,7 +150,7 @@ func TestIndexCommitWithStateRejectsCandidateWithoutPublishing(t *testing.T) {
 		}
 		result, err := index.Search(
 			ctx,
-			[]ChunkEmbedding{testChunk("query", "q-1", 0, 0)},
+			[][]float32{{0, 0}},
 			1,
 			QueryConfig{},
 		)
@@ -344,7 +344,7 @@ func assertNearestDocument(t *testing.T, index *Index, query []float32, expected
 	t.Helper()
 	result, err := index.Search(
 		context.Background(),
-		[]ChunkEmbedding{testChunk("query", "query-1", query...)},
+		[][]float32{query},
 		1,
 		QueryConfig{},
 	)

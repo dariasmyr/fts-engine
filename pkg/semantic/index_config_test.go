@@ -120,11 +120,11 @@ func TestIndexEnforcesCanonicalOperationalLimits(t *testing.T) {
 	}
 	mustCommit(t, index)
 
-	query := testChunk("query", "1", 1, 0)
-	if _, err := index.Search(context.Background(), []ChunkEmbedding{query}, 3, QueryConfig{}); !errors.Is(err, ErrInvalidQueryConfig) {
+	query := []float32{1, 0}
+	if _, err := index.Search(context.Background(), [][]float32{query}, 3, QueryConfig{}); !errors.Is(err, ErrInvalidQueryConfig) {
 		t.Fatalf("Search() result limit error = %v, want ErrInvalidQueryConfig", err)
 	}
-	if _, err := index.Search(context.Background(), []ChunkEmbedding{query, query, query}, 1, QueryConfig{}); !errors.Is(err, ErrInvalidQuery) {
+	if _, err := index.Search(context.Background(), [][]float32{query, query, query}, 1, QueryConfig{}); !errors.Is(err, ErrInvalidQuery) {
 		t.Fatalf("Search() query chunk limit error = %v, want ErrInvalidQuery", err)
 	}
 	for name, queryConfig := range map[string]QueryConfig{
@@ -133,7 +133,7 @@ func TestIndexEnforcesCanonicalOperationalLimits(t *testing.T) {
 		"visit limit":      {VisitLimit: 5},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := index.Search(context.Background(), []ChunkEmbedding{query}, 1, queryConfig); !errors.Is(err, ErrInvalidQueryConfig) {
+			if _, err := index.Search(context.Background(), [][]float32{query}, 1, queryConfig); !errors.Is(err, ErrInvalidQueryConfig) {
 				t.Fatalf("Search() error = %v, want ErrInvalidQueryConfig", err)
 			}
 		})

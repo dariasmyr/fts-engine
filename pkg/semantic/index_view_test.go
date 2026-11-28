@@ -23,7 +23,7 @@ func TestIndexViewRejectsSearchOverridesAboveConfiguredMaximum(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			_, err := index.Search(
 				t.Context(),
-				[]ChunkEmbedding{testChunk("query", "q-1", 1, 0)},
+				[][]float32{{1, 0}},
 				1,
 				test.options,
 			)
@@ -53,7 +53,7 @@ func TestIndexViewRejectsRequiredEfSearchAboveConfiguredMaximum(t *testing.T) {
 	}
 	_, err = index.Search(
 		t.Context(),
-		[]ChunkEmbedding{testChunk("query", "q-1", 1, 0)},
+		[][]float32{{1, 0}},
 		1,
 		QueryConfig{CandidateChunks: 21, EfSearch: 8},
 	)
@@ -115,7 +115,7 @@ func TestIndexViewVisitBudgetIsSharedAcrossSegments(t *testing.T) {
 
 			result, err := index.Search(
 				context.Background(),
-				[]ChunkEmbedding{testChunk("query", "q-1", 0, 0)},
+				[][]float32{{0, 0}},
 				2,
 				QueryConfig{
 					CandidateChunks: tt.candidateChunks,

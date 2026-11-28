@@ -55,12 +55,12 @@ func (e *benchmarkEncoder) EncodeDocument(_ context.Context, document fts.Docume
 	return []semantic.ChunkEmbedding{chunk}, nil
 }
 
-func (e *benchmarkEncoder) EncodeQuery(context.Context, string) ([]semantic.ChunkEmbedding, error) {
-	return []semantic.ChunkEmbedding{benchmarkChunk("query", 0)}, nil
+func (e *benchmarkEncoder) EncodeQuery(context.Context, string) ([][]float32, error) {
+	return [][]float32{{0, 1}}, nil
 }
 
-func (e *benchmarkEncoder) EncodeQueryDocument(context.Context, fts.Document) ([]semantic.ChunkEmbedding, error) {
-	return []semantic.ChunkEmbedding{benchmarkChunk("query", 0)}, nil
+func (e *benchmarkEncoder) EncodeQueryDocument(context.Context, fts.Document) ([][]float32, error) {
+	return [][]float32{{0, 1}}, nil
 }
 
 func benchmarkChunk(docID fts.DocID, n int) semantic.ChunkEmbedding {

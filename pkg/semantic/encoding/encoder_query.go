@@ -3,11 +3,8 @@ package encoding
 import (
 	"context"
 	"fmt"
-	"math"
 	"unicode/utf8"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -16,7 +13,7 @@ import (
 func (e *Encoder) EncodeQuery(
 	ctx context.Context,
 	text string,
-) ([]semantic.ChunkEmbedding, error) {
+) ([][]float32, error) {
 	if ctx == nil {
 		return nil, vector.ErrNilContext
 	}
@@ -27,10 +24,10 @@ func (e *Encoder) EncodeQuery(
 	if err != nil {
 		return nil, err
 	}
-	return e.embedInputs(ctx, inputs, e.queryPrefix, e.queryLimits)
+	return e.embedTexts(ctx, inputs, e.queryPrefix, e.queryLimits)
 }
 
-func (e *Encoder) queryInputs(ctx context.Context, text string) ([]encoderInput, error) {
+func (e *Encoder) queryInputs(ctx context.Context, text string) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -48,7 +45,7 @@ func (e *Encoder) queryInputs(ctx context.Context, text string) ([]encoderInput,
 	if len(ranges) == 0 {
 		return nil, ErrInvalidQuery
 	}
-	if len(ranges) > e.queryLimits.MaxChunks || uint64(len(ranges)-1) > math.MaxUint32 {
+	if len(ranges) > e.queryLimits.MaxChunks {
 		return nil, fmt.Errorf(
 			"%w: query chunks exceed %d",
 			ErrInputLimitExceeded,
@@ -56,25 +53,15 @@ func (e *Encoder) queryInputs(ctx context.Context, text string) ([]encoderInput,
 		)
 	}
 
-	inputs := make([]encoderInput, len(ranges))
-	for ordinal, byteRange := range ranges {
+	inputs := make([]string, len(ranges))
+	for i, byteRange := range ranges {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		if err := byteRange.Validate(text); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrInvalidQuery, err)
 		}
-		inputs[ordinal] = encoderInput{
-			ref: semantic.Ref{
-				ID:        semantic.ChunkID(fmt.Sprintf("query-%06d", ordinal)),
-				DocID:     "_query",
-				Field:     fts.DefaultField,
-				Ordinal:   uint32(ordinal),
-				StartByte: uint64(byteRange.StartByte),
-				EndByte:   uint64(byteRange.EndByte),
-			},
-			text: text[byteRange.StartByte:byteRange.EndByte],
-		}
+		inputs[i] = text[byteRange.StartByte:byteRange.EndByte]
 	}
 	return inputs, nil
 }

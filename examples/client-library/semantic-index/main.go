@@ -34,7 +34,7 @@ func main() {
 
 	result, err := index.Search(
 		ctx,
-		[]semantic.ChunkEmbedding{{Embedding: []float32{1, 0}}},
+		[][]float32{{1, 0}},
 		2,
 		semantic.QueryConfig{},
 	)

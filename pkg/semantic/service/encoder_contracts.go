@@ -12,6 +12,6 @@ type DocumentEncoder interface {
 }
 
 type QueryEncoder interface {
-	EncodeQuery(context.Context, string) ([]semantic.ChunkEmbedding, error)
-	EncodeQueryDocument(context.Context, fts.Document) ([]semantic.ChunkEmbedding, error)
+	EncodeQuery(context.Context, string) ([][]float32, error)
+	EncodeQueryDocument(context.Context, fts.Document) ([][]float32, error)
 }

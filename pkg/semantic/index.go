@@ -264,7 +264,7 @@ func (i *Index) unlockMutations() { <-i.mutationGate }
 // persistence I/O.
 func (i *Index) Search(
 	ctx context.Context,
-	queries []ChunkEmbedding,
+	queries [][]float32,
 	k int,
 	config QueryConfig,
 ) (DocumentSearchResult, error) {

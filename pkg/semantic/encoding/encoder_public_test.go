@@ -54,9 +54,21 @@ func TestEncoderRejectsEmbeddingCountMismatch(t *testing.T) {
 	encoder := newTestEncoder(t, testEmbeddingClient(t, func(context.Context, []string) ([][]float32, error) {
 		return nil, nil
 	}))
-	_, err := encoder.EncodeDocument(t.Context(), fts.Document{ID: "doc", Fields: map[string]fts.FieldData{"body": {Text: "text"}}})
-	if !errors.Is(err, ErrEmbeddingCountMismatch) {
-		t.Fatalf("Encode() error = %v, want ErrEmbeddingCountMismatch", err)
+	document := fts.Document{ID: "doc", Fields: map[string]fts.FieldData{"body": {Text: "text"}}}
+	tests := []struct {
+		name string
+		run  func(context.Context) error
+	}{
+		{name: "document", run: func(ctx context.Context) error { _, err := encoder.EncodeDocument(ctx, document); return err }},
+		{name: "query", run: func(ctx context.Context) error { _, err := encoder.EncodeQuery(ctx, "text"); return err }},
+		{name: "query document", run: func(ctx context.Context) error { _, err := encoder.EncodeQueryDocument(ctx, document); return err }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := tt.run(t.Context()); !errors.Is(err, ErrEmbeddingCountMismatch) {
+				t.Fatalf("encode error = %v, want ErrEmbeddingCountMismatch", err)
+			}
+		})
 	}
 }
 
@@ -264,13 +276,9 @@ func TestEncoderUsesSplitterForQueries(t *testing.T) {
 	if !slices.Equal(received, want) {
 		t.Fatalf("embedded inputs = %q, want %q", received, want)
 	}
-	wantRefs := []semantic.Ref{
-		{ID: "query-000000", DocID: "_query", Field: fts.DefaultField, StartByte: 0, EndByte: 4},
-		{ID: "query-000001", DocID: "_query", Field: fts.DefaultField, Ordinal: 1, StartByte: 3, EndByte: 7},
-		{ID: "query-000002", DocID: "_query", Field: fts.DefaultField, Ordinal: 2, StartByte: 6, EndByte: 10},
-	}
-	if got := encodedRefs(encoded); !reflect.DeepEqual(got, wantRefs) {
-		t.Fatalf("query refs = %+v, want %+v", got, wantRefs)
+	wantVectors := [][]float32{{1, 0}, {1, 0}, {1, 0}}
+	if !reflect.DeepEqual(encoded, wantVectors) {
+		t.Fatalf("query vectors = %+v, want %+v", encoded, wantVectors)
 	}
 }
 

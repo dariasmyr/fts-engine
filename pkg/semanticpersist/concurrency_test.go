@@ -27,7 +27,7 @@ func TestConcurrentSearchDuringSave(t *testing.T) {
 	searchDone := make(chan error, 1)
 	go func() {
 		<-start
-		query := []semantic.ChunkEmbedding{{Embedding: []float32{1, 2}}}
+		query := [][]float32{{1, 2}}
 		for range 500 {
 			result, err := index.Search(ctx, query, 1, semantic.QueryConfig{})
 			if err != nil {

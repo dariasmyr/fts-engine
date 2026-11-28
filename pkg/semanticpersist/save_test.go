@@ -174,7 +174,7 @@ func newRawCommitAndSaveFixture(t *testing.T) commitAndSaveFixture {
 			}
 			result, err := index.Search(
 				ctx,
-				[]semantic.ChunkEmbedding{{Embedding: query}},
+				[][]float32{query},
 				2,
 				semantic.QueryConfig{},
 			)
@@ -370,11 +370,11 @@ func (persistenceTestEncoder) EncodeDocument(context.Context, fts.Document) ([]s
 	return nil, nil
 }
 
-func (persistenceTestEncoder) EncodeQuery(context.Context, string) ([]semantic.ChunkEmbedding, error) {
+func (persistenceTestEncoder) EncodeQuery(context.Context, string) ([][]float32, error) {
 	return nil, nil
 }
 
-func (persistenceTestEncoder) EncodeQueryDocument(context.Context, fts.Document) ([]semantic.ChunkEmbedding, error) {
+func (persistenceTestEncoder) EncodeQueryDocument(context.Context, fts.Document) ([][]float32, error) {
 	return nil, nil
 }
 
@@ -452,7 +452,7 @@ func TestCommitAndSaveStaleGenerationKeepsMutationPending(t *testing.T) {
 	}
 	result, err := index.Search(
 		ctx,
-		[]semantic.ChunkEmbedding{{Embedding: []float32{3, 4}}},
+		[][]float32{{3, 4}},
 		2,
 		semantic.QueryConfig{},
 	)
@@ -606,7 +606,7 @@ func TestCommitAndSaveBlocksMutationUntilPersistenceCompletes(t *testing.T) {
 	}
 	result, err := index.Search(
 		ctx,
-		[]semantic.ChunkEmbedding{{Embedding: []float32{1, 2}}},
+		[][]float32{{1, 2}},
 		1,
 		semantic.QueryConfig{},
 	)
@@ -626,7 +626,7 @@ func TestCommitAndSaveBlocksMutationUntilPersistenceCompletes(t *testing.T) {
 	}
 	result, err = index.Search(
 		ctx,
-		[]semantic.ChunkEmbedding{{Embedding: []float32{1, 2}}},
+		[][]float32{{1, 2}},
 		1,
 		semantic.QueryConfig{},
 	)

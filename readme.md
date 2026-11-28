@@ -195,8 +195,9 @@ expensive search, and compact when stale-row accumulation becomes significant.
 ### Low-level semantic API
 
 Use `semantic.Index` directly when the application owns chunking and embedding.
-The index accepts ready-to-use `semantic.ChunkEmbedding` values and has no
-dependency on an embedding client or text encoder:
+Document ingestion accepts ready-to-use `semantic.ChunkEmbedding` values;
+search accepts raw `[][]float32` query vectors. The index has no dependency on
+an embedding client or text encoder:
 
 ```go
 index, err := semantic.NewIndex(semantic.IndexConfig{
@@ -241,7 +242,7 @@ if err := index.Commit(ctx); err != nil {
 
 result, err := index.Search(
 	ctx,
-	[]semantic.ChunkEmbedding{{Embedding: queryVector}},
+	[][]float32{queryVector},
 	10,
 	semantic.QueryConfig{
 		EfSearch:        64,

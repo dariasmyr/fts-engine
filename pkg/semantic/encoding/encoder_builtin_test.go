@@ -56,6 +56,16 @@ func TestBuiltinEncoderDocumentAndQueryContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	queryDocumentVectors, err := encoder.EncodeQueryDocument(t.Context(), fts.Document{
+		ID: "query",
+		Fields: map[string]fts.FieldData{
+			"title": {Text: "xyz"},
+			"body":  {Value: "abcdefghij"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	wantDocumentRefs := []semantic.Ref{
 		{ID: "body/chunk-000000", DocID: "doc", Field: "body", Ordinal: 0, StartByte: 0, EndByte: 4},
@@ -66,23 +76,20 @@ func TestBuiltinEncoderDocumentAndQueryContract(t *testing.T) {
 	if got := chunkRefs(documentChunks); !reflect.DeepEqual(got, wantDocumentRefs) {
 		t.Fatalf("document refs = %+v, want %+v", got, wantDocumentRefs)
 	}
-	wantQueryRefs := []semantic.Ref{
-		{ID: "query-000000", DocID: "_query", Field: fts.DefaultField, Ordinal: 0, StartByte: 0, EndByte: 4},
-		{ID: "query-000001", DocID: "_query", Field: fts.DefaultField, Ordinal: 1, StartByte: 3, EndByte: 7},
-		{ID: "query-000002", DocID: "_query", Field: fts.DefaultField, Ordinal: 2, StartByte: 6, EndByte: 10},
+	wantQueryVectors := [][]float32{{1, 0}, {2, 0}, {3, 0}}
+	if !reflect.DeepEqual(queryChunks, wantQueryVectors) {
+		t.Fatalf("query vectors = %+v, want %+v", queryChunks, wantQueryVectors)
 	}
-	if got := chunkRefs(queryChunks); !reflect.DeepEqual(got, wantQueryRefs) {
-		t.Fatalf("query refs = %+v, want %+v", got, wantQueryRefs)
+	wantQueryDocumentVectors := [][]float32{{1, 0}, {2, 0}, {3, 0}, {4, 0}}
+	if !reflect.DeepEqual(queryDocumentVectors, wantQueryDocumentVectors) {
+		t.Fatalf("query document vectors = %+v, want %+v", queryDocumentVectors, wantQueryDocumentVectors)
 	}
 	unicodeChunks, err := encoder.EncodeQuery(t.Context(), "🙂")
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantUnicodeRef := semantic.Ref{
-		ID: "query-000000", DocID: "_query", Field: fts.DefaultField, StartByte: 0, EndByte: 4,
-	}
-	if len(unicodeChunks) != 1 || unicodeChunks[0].Ref != wantUnicodeRef {
-		t.Fatalf("Unicode query chunks = %+v, want ref %+v", unicodeChunks, wantUnicodeRef)
+	if !reflect.DeepEqual(unicodeChunks, [][]float32{{1, 0}}) {
+		t.Fatalf("Unicode query vectors = %+v, want [[1 0]]", unicodeChunks)
 	}
 
 	mu.Lock()
@@ -90,6 +97,7 @@ func TestBuiltinEncoderDocumentAndQueryContract(t *testing.T) {
 	wantBatches := [][]string{
 		{"document: abcd", "document: defg", "document: ghij", "document: xyz"},
 		{"query: abcd", "query: defg", "query: ghij"},
+		{"query: abcd", "query: defg", "query: ghij", "query: xyz"},
 		{"query: 🙂"},
 	}
 	if !reflect.DeepEqual(batches, wantBatches) {
@@ -128,6 +136,11 @@ func TestBuiltinEncoderPreservesErrorsAndCancellation(t *testing.T) {
 	invalidUTF8 := fts.Document{ID: "doc", Fields: map[string]fts.FieldData{fts.DefaultField: {Text: string([]byte{0xff})}}}
 	if _, err := encoder.EncodeDocument(t.Context(), invalidUTF8); !errors.Is(err, ErrInvalidDocument) {
 		t.Fatalf("EncodeDocument(invalid UTF-8) error = %v, want ErrInvalidDocument", err)
+	}
+	if _, err := encoder.EncodeQueryDocument(t.Context(), fts.Document{
+		Fields: map[string]fts.FieldData{fts.DefaultField: {Text: "query"}},
+	}); !errors.Is(err, ErrInvalidDocument) {
+		t.Fatalf("EncodeQueryDocument(empty ID) error = %v, want ErrInvalidDocument", err)
 	}
 }
 

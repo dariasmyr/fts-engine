@@ -52,7 +52,7 @@ func TestSaveLoadRestoresHNSWSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	query := []semantic.ChunkEmbedding{{Embedding: []float32{0.1, 0}}}
+	query := [][]float32{{0.1, 0}}
 	want, err := index.Search(ctx, query, 2, semantic.QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
@@ -170,7 +170,7 @@ func TestCompactSaveLoadContinuesWriting(t *testing.T) {
 		got.LiveVectors != 1 || got.StaleVectors != 0 || got.MaxAllocatedVectorID != 3 {
 		t.Fatalf("loaded compacted statistics = %+v", got)
 	}
-	result, err := loaded.Search(ctx, []semantic.ChunkEmbedding{{Embedding: []float32{20, 0}}}, 2, semantic.QueryConfig{})
+	result, err := loaded.Search(ctx, [][]float32{{20, 0}}, 2, semantic.QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestCompactSaveLoadContinuesWriting(t *testing.T) {
 	if got := reopened.Statistics(); got.Documents != 2 || got.LiveVectors != 2 || got.MaxAllocatedVectorID != 4 {
 		t.Fatalf("continued statistics = %+v", got)
 	}
-	result, err = reopened.Search(ctx, []semantic.ChunkEmbedding{{Embedding: []float32{30, 0}}}, 1, semantic.QueryConfig{})
+	result, err = reopened.Search(ctx, [][]float32{{30, 0}}, 1, semantic.QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,10 +8,10 @@ import (
 )
 
 // Search validates and prepares raw query embeddings, then searches the
-// immutable view. Chunk references are not used for ranking.
+// immutable view.
 func (s *IndexView) Search(
 	ctx context.Context,
-	queryChunks []ChunkEmbedding,
+	queries [][]float32,
 	k int,
 	config QueryConfig,
 ) (DocumentSearchResult, error) {
@@ -21,16 +21,16 @@ func (s *IndexView) Search(
 	if err := s.validateSearchLimits(ctx, k, config); err != nil {
 		return DocumentSearchResult{}, err
 	}
-	if len(queryChunks) == 0 || len(queryChunks) > s.searchLimits.MaxQueryChunks {
+	if len(queries) == 0 || len(queries) > s.searchLimits.MaxQueryChunks {
 		return DocumentSearchResult{}, ErrInvalidQuery
 	}
 
-	values := make([]vector.Value, len(queryChunks))
-	for i, chunk := range queryChunks {
+	values := make([]vector.Value, len(queries))
+	for i, query := range queries {
 		if err := ctx.Err(); err != nil {
 			return DocumentSearchResult{}, err
 		}
-		value, err := s.spec.Prepare(chunk.Embedding)
+		value, err := s.spec.Prepare(query)
 		if err != nil {
 			return DocumentSearchResult{}, err
 		}

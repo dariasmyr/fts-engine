@@ -21,14 +21,35 @@ func (e *Encoder) EncodeDocument(ctx context.Context, document fts.Document) ([]
 	if err != nil {
 		return nil, err
 	}
-	return e.embedInputs(ctx, inputs, e.documentPrefix, e.documentLimits)
+	vectors, err := e.embedTexts(ctx, documentInputTexts(inputs), e.documentPrefix, e.documentLimits)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]semantic.ChunkEmbedding, len(inputs))
+	for i, input := range inputs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		result[i] = semantic.ChunkEmbedding{
+			Ref: semantic.Ref{
+				ID:        documentChunkID(input.field, int(input.ordinal), e.splitter == nil),
+				DocID:     document.ID,
+				Field:     input.field,
+				Ordinal:   input.ordinal,
+				StartByte: input.startByte,
+				EndByte:   input.endByte,
+			},
+			Embedding: vectors[i],
+		}
+	}
+	return result, nil
 }
 
 // EncodeQueryDocument prepares an advanced structured query document.
 func (e *Encoder) EncodeQueryDocument(
 	ctx context.Context,
 	document fts.Document,
-) ([]semantic.ChunkEmbedding, error) {
+) ([][]float32, error) {
 	if ctx == nil {
 		return nil, vector.ErrNilContext
 	}
@@ -36,14 +57,21 @@ func (e *Encoder) EncodeQueryDocument(
 	if err != nil {
 		return nil, err
 	}
-	return e.embedInputs(ctx, inputs, e.queryPrefix, e.queryLimits)
+	return e.embedTexts(ctx, documentInputTexts(inputs), e.queryPrefix, e.queryLimits)
+}
+
+type documentInput struct {
+	field              string
+	ordinal            uint32
+	startByte, endByte uint64
+	text               string
 }
 
 func (e *Encoder) documentInputs(
 	ctx context.Context,
 	document fts.Document,
 	limits InputLimits,
-) ([]encoderInput, error) {
+) ([]documentInput, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -77,7 +105,7 @@ func (e *Encoder) documentInputs(
 	}
 	slices.Sort(fields)
 
-	inputs := make([]encoderInput, 0, min(len(fields), limits.MaxChunks))
+	inputs := make([]documentInput, 0, min(len(fields), limits.MaxChunks))
 	for _, field := range fields {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -104,20 +132,24 @@ func (e *Encoder) documentInputs(
 			if err := byteRange.Validate(text); err != nil {
 				return nil, fmt.Errorf("%w: field %q: %w", ErrInvalidDocument, field, err)
 			}
-			inputs = append(inputs, encoderInput{
-				ref: semantic.Ref{
-					ID:        documentChunkID(field, ordinal, e.splitter == nil),
-					DocID:     document.ID,
-					Field:     field,
-					Ordinal:   uint32(ordinal),
-					StartByte: uint64(byteRange.StartByte),
-					EndByte:   uint64(byteRange.EndByte),
-				},
-				text: text[byteRange.StartByte:byteRange.EndByte],
+			inputs = append(inputs, documentInput{
+				field:     field,
+				ordinal:   uint32(ordinal),
+				startByte: uint64(byteRange.StartByte),
+				endByte:   uint64(byteRange.EndByte),
+				text:      text[byteRange.StartByte:byteRange.EndByte],
 			})
 		}
 	}
 	return inputs, nil
+}
+
+func documentInputTexts(inputs []documentInput) []string {
+	texts := make([]string, len(inputs))
+	for i := range inputs {
+		texts[i] = inputs[i].text
+	}
+	return texts
 }
 
 func fieldText(value fts.FieldData) string {

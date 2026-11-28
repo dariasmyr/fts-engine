@@ -33,14 +33,14 @@ func (e *serviceTestEncoder) EncodeDocument(_ context.Context, document fts.Docu
 	return e.encoded(document.ID), nil
 }
 
-func (e *serviceTestEncoder) EncodeQuery(_ context.Context, _ string) ([]ChunkEmbedding, error) {
+func (e *serviceTestEncoder) EncodeQuery(_ context.Context, _ string) ([][]float32, error) {
 	e.queryCalls++
-	return e.encoded("_query"), nil
+	return [][]float32{append([]float32(nil), e.value...)}, nil
 }
 
-func (e *serviceTestEncoder) EncodeQueryDocument(_ context.Context, document fts.Document) ([]ChunkEmbedding, error) {
+func (e *serviceTestEncoder) EncodeQueryDocument(_ context.Context, _ fts.Document) ([][]float32, error) {
 	e.queryDocumentCalls++
-	return e.encoded(document.ID), nil
+	return [][]float32{append([]float32(nil), e.value...)}, nil
 }
 
 func (e *serviceTestEncoder) encoded(docID fts.DocID) []ChunkEmbedding {
