@@ -6,7 +6,6 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnswgraph"
 )
 
 func TestGraphStats(t *testing.T) {
@@ -29,22 +28,15 @@ func TestGraphStats(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	graph := index.Graph()
-	build := graph.BuildInfo()
-	want := hnswgraph.Stats{
-		NodeCount:             graph.Levels().Len(),
-		Level0LinkCount:       graph.Level0Neighbors().Len(),
-		UpperLayerNodeCount:   graph.UpperLinkOffsets().Len() - 1,
-		UpperLinkCount:        graph.UpperNeighbors().Len(),
-		MaxNeighbors:          build.MaxNeighbors,
-		LevelZeroMaxNeighbors: build.LevelZeroMaxNeighbors,
-		EfConstruction:        build.EfConstruction,
-		Seed:                  build.Seed,
+	build := index.BuildInfo()
+	got := index.Stats()
+	if got.NodeCount != vectors.Len() || got.Level0LinkCount <= 0 ||
+		got.MaxNeighbors != build.MaxNeighbors ||
+		got.LevelZeroMaxNeighbors != build.LevelZeroMaxNeighbors ||
+		got.EfConstruction != build.EfConstruction || got.Seed != build.Seed {
+		t.Fatalf("Stats() = %+v, build = %+v", got, build)
 	}
-	if got := index.Graph().Stats(); got != want {
-		t.Fatalf("Stats() = %+v, want %+v", got, want)
-	}
-	if got := (*hnswgraph.Graph)(nil).Stats(); got != (hnswgraph.Stats{}) {
-		t.Fatalf("nil Stats() = %+v", got)
+	if got := (*hnsw.Index)(nil).Stats(); got != (hnsw.Stats{}) {
+		t.Fatalf("nil Index.Stats() = %+v", got)
 	}
 }

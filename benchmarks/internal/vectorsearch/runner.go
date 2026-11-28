@@ -427,86 +427,36 @@ func maxSlice(values []int) int {
 }
 
 func benchmarkIndexStats(index *hnsw.Index) (BuildInfoReport, GraphStatsReport, StorageStatsReport) {
-	graphView := index.Graph()
-	buildInfo := graphView.BuildInfo()
+	diagnostics := index.Diagnostics()
 	build := BuildInfoReport{
-		BuildVersion:          buildInfo.BuildVersion,
-		LevelGeneratorVersion: buildInfo.LevelGeneratorVersion,
-		MaxNeighbors:          buildInfo.MaxNeighbors,
-		LevelZeroMaxNeighbors: buildInfo.LevelZeroMaxNeighbors,
-		EfConstruction:        buildInfo.EfConstruction,
-		Seed:                  buildInfo.Seed,
+		BuildVersion:          diagnostics.Build.BuildVersion,
+		LevelGeneratorVersion: diagnostics.Build.LevelGeneratorVersion,
+		MaxNeighbors:          diagnostics.Build.MaxNeighbors,
+		LevelZeroMaxNeighbors: diagnostics.Build.LevelZeroMaxNeighbors,
+		EfConstruction:        diagnostics.Build.EfConstruction,
+		Seed:                  diagnostics.Build.Seed,
 	}
-	levels := graphView.Levels()
-	level0Offsets := graphView.Level0Offsets()
-	level0Links := graphView.Level0Neighbors()
-	upperNodeOffsets := graphView.UpperNodeOffsets()
-	upperLinkOffsets := graphView.UpperLinkOffsets()
-	upperLinks := graphView.UpperNeighbors()
 	graphStats := GraphStatsReport{
-		NodeCount:   levels.Len(),
-		VectorCount: levels.Len(),
-		MaxLevel:    -1,
+		NodeCount:        diagnostics.Graph.NodeCount,
+		VectorCount:      diagnostics.Graph.NodeCount,
+		MaxLevel:         diagnostics.MaxLevel,
+		LevelNodeCounts:  diagnostics.LevelNodeCounts,
+		LevelLinkCounts:  diagnostics.LevelLinkCounts,
+		ZeroDegreeNodes:  diagnostics.ZeroDegreeNodes,
+		ReachableNodes:   diagnostics.ReachableNodes,
+		UnreachableNodes: diagnostics.UnreachableNodes,
 	}
-	entry, hasEntry := graphView.Entry()
-	if levels.Len() > 0 {
-		graphStats.MaxLevel = int(levels.At(int(entry)))
-		graphStats.LevelNodeCounts = make([]int, graphStats.MaxLevel+1)
-		graphStats.LevelLinkCounts = make([]int, graphStats.MaxLevel+1)
-	}
-	levelPlacements := 0
-	for node := range levels.Len() {
-		maxLevel := levels.At(node)
-		levelPlacements += int(maxLevel)
-		for level := 0; level <= int(maxLevel); level++ {
-			graphStats.LevelNodeCounts[level]++
-			if level == 0 {
-				degree := int(level0Offsets.At(node+1) - level0Offsets.At(node))
-				graphStats.LevelLinkCounts[level] += degree
-				if degree == 0 {
-					graphStats.ZeroDegreeNodes++
-				}
-				continue
-			}
-			placement := upperNodeOffsets.At(node) + uint32(level-1)
-			graphStats.LevelLinkCounts[level] += int(upperLinkOffsets.At(int(placement)+1) - upperLinkOffsets.At(int(placement)))
-		}
-	}
-	if hasEntry {
-		visited := make([]bool, levels.Len())
-		queue := []uint32{entry}
-		visited[entry] = true
-		for len(queue) > 0 {
-			node := queue[0]
-			queue = queue[1:]
-			graphStats.ReachableNodes++
-			start := level0Offsets.At(int(node))
-			end := level0Offsets.At(int(node) + 1)
-			for position := start; position < end; position++ {
-				neighbor := level0Links.At(int(position))
-				if !visited[neighbor] {
-					visited[neighbor] = true
-					queue = append(queue, neighbor)
-				}
-			}
-		}
-	}
-	graphStats.UnreachableNodes = graphStats.NodeCount - graphStats.ReachableNodes
-
-	vectorBytes := uint64(index.Len()) * uint64(index.Dimensions()) * 4
-	nodeBytes := uint64(levels.Len())
-	offsetBytes := uint64(level0Offsets.Len()+upperNodeOffsets.Len()+upperLinkOffsets.Len()) * 4
-	linkBytes := uint64(level0Links.Len()+upperLinks.Len()) * 4
 	storage := StorageStatsReport{
 		VectorRows:        index.Len(),
 		GraphNodes:        index.Len(),
-		LevelPlacements:   levelPlacements,
-		DirectedLinks:     level0Links.Len() + upperLinks.Len(),
-		VectorBytes:       vectorBytes,
-		NodeMetadataBytes: nodeBytes,
-		OffsetBytes:       offsetBytes,
-		LinkBytes:         linkBytes,
-		TotalBytes:        vectorBytes + nodeBytes + offsetBytes + linkBytes,
+		LevelPlacements:   diagnostics.LevelPlacements,
+		DirectedLinks:     diagnostics.Graph.Level0LinkCount + diagnostics.Graph.UpperLinkCount,
+		VectorBytes:       diagnostics.VectorBytes,
+		NodeMetadataBytes: diagnostics.NodeMetadataBytes,
+		OffsetBytes:       diagnostics.OffsetBytes,
+		LinkBytes:         diagnostics.LinkBytes,
+		TotalBytes: diagnostics.VectorBytes + diagnostics.NodeMetadataBytes +
+			diagnostics.OffsetBytes + diagnostics.LinkBytes,
 	}
 	return build, graphStats, storage
 }

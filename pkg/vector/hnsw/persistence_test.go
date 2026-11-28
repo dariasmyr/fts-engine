@@ -1,4 +1,4 @@
-package hnswformat
+package hnsw
 
 import (
 	"bytes"
@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
 const (
@@ -22,7 +21,7 @@ const (
 func TestGraphFileV2Compatibility(t *testing.T) {
 	t.Parallel()
 
-	vectors, vectorRef, _, limits := graphV2GoldenDependencies(t)
+	vectors, vectorRef, config, limits := graphV2GoldenDependencies(t)
 	wantBytes, err := os.ReadFile(filepath.Join("testdata", graphV2GoldenFile))
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +52,7 @@ func TestGraphFileV2Compatibility(t *testing.T) {
 	decoded, decodedMetadata, err := decodeGraph(t.Context(), wantBytes, graphDecodeConfig{
 		MaxGraphBytes: limits.MaxGraphBytes,
 		MaxVectors:    uint64(limits.MaxVectors),
-		MaxLinks:      limits.MaxGraphLinks,
+		MaxLinks:      limits.MaxLinks,
 		MaxDimensions: uint64(limits.MaxDimensions),
 		MaxLevel:      maxPersistedHNSWLevel,
 	})
@@ -67,16 +66,15 @@ func TestGraphFileV2Compatibility(t *testing.T) {
 		t.Fatalf("decoded metadata = %+v, want %+v", decodedMetadata, writtenMetadata)
 	}
 
-	graph, openedMetadata, err := OpenGraphFile(t.Context(), wantBytes, vectors, vectorRef, limits)
+	index, openedMetadata, err := ReadGraph(t.Context(), wantBytes, vectors, vectorRef, limits, config)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if openedMetadata != writtenMetadata {
 		t.Fatalf("opened metadata = %+v, want %+v", openedMetadata, writtenMetadata)
 	}
-
 	var roundTrip bytes.Buffer
-	roundTripMetadata, err := WriteGraphFile(t.Context(), &roundTrip, graph, vectorRef)
+	roundTripMetadata, err := index.WriteGraph(t.Context(), &roundTrip, vectorRef)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,53 +98,47 @@ func TestGraphFileRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config := hnsw.Config{
-		Build:  hnsw.BuildConfig{MaxNeighbors: 2, EfConstruction: 4, Seed: 7},
-		Search: hnsw.SearchConfig{EfSearch: 4, VisitLimit: 4},
+	config := Config{
+		Build:  BuildConfig{MaxNeighbors: 2, EfConstruction: 4, Seed: 7},
+		Search: SearchConfig{EfSearch: 4, VisitLimit: 4},
 	}
-	index, err := hnsw.Build(ctx, vectors, config)
+	index, err := Build(ctx, vectors, config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := index.Search(ctx, []float32{1.1, 0}, 4, hnsw.QueryConfig{})
+	want, err := index.Search(ctx, []float32{1.1, 0}, 4, QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	vectorRef := FileRef{Size: 64, SHA256: sha256.Sum256([]byte("vectors"))}
+	vectorRef := GraphBinding{Size: 64, SHA256: sha256.Sum256([]byte("vectors"))}
 	var encoded bytes.Buffer
-	metadata, err := WriteGraphFile(ctx, &encoded, index.Graph(), vectorRef)
+	metadata, err := index.WriteGraph(ctx, &encoded, vectorRef)
 	if err != nil {
 		t.Fatal(err)
 	}
-	encodedSize, err := GraphFileSize(index.Graph().Stats())
+	encodedSize, err := GraphFileSize(index.Stats())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if encodedSize != metadata.Size {
 		t.Fatalf("GraphFileSize() = %d, want %d", encodedSize, metadata.Size)
 	}
-	limits := Config{
-		MaxFileBytes:   1 << 20,
+	limits := DecodeLimits{
 		MaxGraphBytes:  1 << 20,
 		MaxVectorBytes: 1 << 20,
 		MaxVectors:     16,
-		MaxGraphLinks:  1024,
+		MaxLinks:       1024,
 		MaxDimensions:  16,
-		MaxK:           16,
 	}
-	restoredGraph, decodedMetadata, err := OpenGraphFile(ctx, encoded.Bytes(), vectors, vectorRef, limits)
+	restored, decodedMetadata, err := ReadGraph(ctx, encoded.Bytes(), vectors, vectorRef, limits, config)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if decodedMetadata != metadata {
 		t.Fatalf("decoded metadata = %+v, want %+v", decodedMetadata, metadata)
 	}
-	restored, err := hnsw.New(restoredGraph, vectors, config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := restored.Search(ctx, []float32{1.1, 0}, 4, hnsw.QueryConfig{})
+	got, err := restored.Search(ctx, []float32{1.1, 0}, 4, QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +147,7 @@ func TestGraphFileRoundTrip(t *testing.T) {
 	}
 }
 
-func graphV2GoldenDependencies(t *testing.T) (*vector.Matrix, FileRef, hnsw.Config, Config) {
+func graphV2GoldenDependencies(t *testing.T) (*vector.Matrix, GraphBinding, Config, DecodeLimits) {
 	t.Helper()
 
 	vectors, err := vector.NewMatrix(2, vector.MetricL2Squared, [][]float32{{0, 0}, {2, 0}})
@@ -163,23 +155,21 @@ func graphV2GoldenDependencies(t *testing.T) (*vector.Matrix, FileRef, hnsw.Conf
 		t.Fatal(err)
 	}
 	return vectors,
-		FileRef{Size: 32, SHA256: sha256.Sum256([]byte("hnsw graph v2 vectors"))},
-		hnsw.Config{
-			Build:  hnsw.BuildConfig{MaxNeighbors: 2, EfConstruction: 4, Seed: 7},
-			Search: hnsw.SearchConfig{EfSearch: 2, VisitLimit: 2},
-		},
+		GraphBinding{Size: 32, SHA256: sha256.Sum256([]byte("hnsw graph v2 vectors"))},
 		Config{
-			MaxFileBytes:   1 << 20,
+			Build:  BuildConfig{MaxNeighbors: 2, EfConstruction: 4, Seed: 7},
+			Search: SearchConfig{EfSearch: 2, VisitLimit: 2},
+		},
+		DecodeLimits{
 			MaxGraphBytes:  1 << 20,
 			MaxVectorBytes: 1 << 20,
 			MaxVectors:     16,
-			MaxGraphLinks:  1024,
+			MaxLinks:       1024,
 			MaxDimensions:  16,
-			MaxK:           16,
 		}
 }
 
-func graphV2GoldenRecord(vectorRef FileRef) graphRecord {
+func graphV2GoldenRecord(vectorRef GraphBinding) graphRecord {
 	return graphRecord{
 		Dimensions:    2,
 		Metric:        uint8(vector.MetricL2Squared),

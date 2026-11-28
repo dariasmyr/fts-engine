@@ -234,9 +234,11 @@ var architectureRules = []architectureRule{
 	},
 	repositoryRule(rootModule+"/pkg/textproc", rootModule+"/pkg/fts"),
 	repositoryRule(rootModule+"/pkg/vector", rootModule+"/pkg/vector/internal/dot"),
-	repositoryRule(rootModule+"/pkg/vector/hnswgraph", rootModule+"/pkg/vector"),
+	repositoryRule(rootModule+"/internal/hnswgraph", rootModule+"/pkg/vector"),
 	repositoryRule(
 		rootModule+"/pkg/vector/hnsw",
+		rootModule+"/internal/format",
+		rootModule+"/internal/hnswgraph",
 		rootModule+"/pkg/vector",
 	),
 	repositoryRule(rootModule + "/pkg/vector/internal/dot"),

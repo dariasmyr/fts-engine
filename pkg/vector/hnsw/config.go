@@ -3,7 +3,7 @@ package hnsw
 import (
 	"errors"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnswgraph"
+	"github.com/dariasmyr/fts-engine/v2/internal/hnswgraph"
 )
 
 const (

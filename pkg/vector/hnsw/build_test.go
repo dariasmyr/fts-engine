@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/internal/hnswgraph"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnswgraph"
 )
 
 func TestBuildProducesDeterministicValidGraph(t *testing.T) {
@@ -43,11 +43,11 @@ func TestBuildProducesDeterministicValidGraph(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstGraph := dumpGraph(first.Graph())
-	if secondGraph := dumpGraph(second.Graph()); !reflect.DeepEqual(secondGraph, firstGraph) {
+	firstGraph := dumpGraph(first)
+	if secondGraph := dumpGraph(second); !reflect.DeepEqual(secondGraph, firstGraph) {
 		t.Fatal("Build() graph differs for identical source, config, and seed")
 	}
-	assertGraphInvariants(t, first.Graph())
+	assertGraphInvariants(t, first)
 }
 
 func TestBuildMatchesReversePruningBaselineGraph(t *testing.T) {
@@ -79,7 +79,7 @@ func TestBuildMatchesReversePruningBaselineGraph(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	fingerprint := sha256.Sum256([]byte(fmt.Sprintf("%#v", dumpGraph(index.Graph()))))
+	fingerprint := sha256.Sum256([]byte(fmt.Sprintf("%#v", dumpGraph(index))))
 	const baseline = "3428eb32841de5eed21224df1c76451f89ffcd523427ac2948e8d384a45ade33"
 	if got := fmt.Sprintf("%x", fingerprint); got != baseline {
 		t.Fatalf("graph fingerprint = %s, want baseline %s", got, baseline)
@@ -224,12 +224,12 @@ func TestBuildCosineGraphAndRecallAtTen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstGraph := dumpGraph(first.Graph())
-	secondGraph := dumpGraph(second.Graph())
+	firstGraph := dumpGraph(first)
+	secondGraph := dumpGraph(second)
 	if !reflect.DeepEqual(firstGraph, secondGraph) {
 		t.Fatal("cosine builds with identical inputs and seed produced different topologies")
 	}
-	assertGraphInvariants(t, first.Graph())
+	assertGraphInvariants(t, first)
 	fingerprint := sha256.Sum256([]byte(fmt.Sprintf("%#v", firstGraph)))
 	const baseline = "74a17708031c8c127e26da2c18532685ceac49fef3f356f68efc6216ed2265b4"
 	if got := fmt.Sprintf("%x", fingerprint); got != baseline {
@@ -353,16 +353,16 @@ func TestBuildBorrowedMatrixLifetimeAndConcurrentReads(t *testing.T) {
 	}
 }
 
-func assertGraphInvariants(t *testing.T, graph *hnswgraph.Graph) {
+func assertGraphInvariants(t *testing.T, graph *Index) {
 	t.Helper()
 
-	levels := graph.Levels()
-	level0Offsets := graph.Level0Offsets()
-	level0Links := graph.Level0Neighbors()
-	upperNodeOffsets := graph.UpperNodeOffsets()
-	upperLinkOffsets := graph.UpperLinkOffsets()
-	upperLinks := graph.UpperNeighbors()
-	entry, hasEntry := graph.Entry()
+	levels := graph.graph.Levels()
+	level0Offsets := graph.graph.Level0Offsets()
+	level0Links := graph.graph.Level0Neighbors()
+	upperNodeOffsets := graph.graph.UpperNodeOffsets()
+	upperLinkOffsets := graph.graph.UpperLinkOffsets()
+	upperLinks := graph.graph.UpperNeighbors()
+	entry, hasEntry := graph.graph.Entry()
 	nodes := levels.Len()
 	if nodes == 0 || !hasEntry || int(entry) >= nodes {
 		t.Fatalf("entry = (%d, %t), nodes = %d", entry, hasEntry, nodes)
@@ -406,16 +406,16 @@ func assertGraphInvariants(t *testing.T, graph *hnswgraph.Graph) {
 	assertLevel0Connected(t, graph)
 }
 
-func assertNeighborList(t *testing.T, graph *hnswgraph.Graph, node, level int) {
+func assertNeighborList(t *testing.T, graph *Index, node, level int) {
 	t.Helper()
 
-	levels := graph.Levels()
-	build := graph.BuildInfo()
+	levels := graph.graph.Levels()
+	build := graph.graph.BuildInfo()
 	limit := build.MaxNeighbors
 	if level == 0 {
 		limit = build.LevelZeroMaxNeighbors
 	}
-	neighbors, ok := graph.Neighbors(uint32(node), level)
+	neighbors, ok := graph.graph.Neighbors(uint32(node), level)
 	if !ok {
 		t.Fatalf("node %d has no level %d", node, level)
 	}
@@ -436,13 +436,13 @@ func assertNeighborList(t *testing.T, graph *hnswgraph.Graph, node, level int) {
 	}
 }
 
-func assertLevel0Connected(t *testing.T, graph *hnswgraph.Graph) {
+func assertLevel0Connected(t *testing.T, graph *Index) {
 	t.Helper()
 
-	levels := graph.Levels()
-	offsets := graph.Level0Offsets()
-	links := graph.Level0Neighbors()
-	entry, hasEntry := graph.Entry()
+	levels := graph.graph.Levels()
+	offsets := graph.graph.Level0Offsets()
+	links := graph.graph.Level0Neighbors()
+	entry, hasEntry := graph.graph.Entry()
 	if !hasEntry {
 		t.Fatal("graph has no entry")
 	}
@@ -484,33 +484,40 @@ type graphDump struct {
 	UpperLinks       []uint32
 }
 
-func dumpGraph(graph *hnswgraph.Graph) graphDump {
-	entry, hasEntry := graph.Entry()
-	spec := graph.Spec()
+func dumpGraph(graph *Index) graphDump {
+	entry, hasEntry := graph.graph.Entry()
+	spec := graph.graph.Spec()
+	build := graph.graph.BuildInfo()
 	return graphDump{
-		Dimensions:       spec.Dimensions(),
-		Metric:           spec.Metric(),
-		Normalization:    spec.Normalization(),
-		Build:            graph.BuildInfo(),
+		Dimensions:    spec.Dimensions(),
+		Metric:        spec.Metric(),
+		Normalization: spec.Normalization(),
+		Build: hnswgraph.BuildInfo{
+			BuildVersion:          build.BuildVersion,
+			LevelGeneratorVersion: build.LevelGeneratorVersion,
+			MaxNeighbors:          build.MaxNeighbors,
+			LevelZeroMaxNeighbors: build.LevelZeroMaxNeighbors,
+			EfConstruction:        build.EfConstruction,
+			Seed:                  build.Seed,
+		},
 		Entry:            entry,
 		HasEntry:         hasEntry,
-		Levels:           copyUint8View(graph.Levels()),
-		Level0Offsets:    copyUint32View(graph.Level0Offsets()),
-		Level0Links:      copyUint32View(graph.Level0Neighbors()),
-		UpperNodeOffsets: copyUint32View(graph.UpperNodeOffsets()),
-		UpperLinkOffsets: copyUint32View(graph.UpperLinkOffsets()),
-		UpperLinks:       copyUint32View(graph.UpperNeighbors()),
+		Levels:           copyView(graph.graph.Levels()),
+		Level0Offsets:    copyView(graph.graph.Level0Offsets()),
+		Level0Links:      copyView(graph.graph.Level0Neighbors()),
+		UpperNodeOffsets: copyView(graph.graph.UpperNodeOffsets()),
+		UpperLinkOffsets: copyView(graph.graph.UpperLinkOffsets()),
+		UpperLinks:       copyView(graph.graph.UpperNeighbors()),
 	}
 }
 
-func copyUint8View(view hnswgraph.Uint8View) []uint8 {
-	values := make([]uint8, view.Len())
-	view.CopyTo(values, 0)
-	return values
+type testValues[T any] interface {
+	Len() int
+	CopyTo(dst []T, offset int) int
 }
 
-func copyUint32View(view hnswgraph.Uint32View) []uint32 {
-	values := make([]uint32, view.Len())
+func copyView[T any](view testValues[T]) []T {
+	values := make([]T, view.Len())
 	view.CopyTo(values, 0)
 	return values
 }

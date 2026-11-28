@@ -3,8 +3,8 @@ package hnsw
 import (
 	"context"
 
+	"github.com/dariasmyr/fts-engine/v2/internal/hnswgraph"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnswgraph"
 )
 
 // Index is an immutable HNSW graph paired with its authoritative vector matrix.
@@ -30,12 +30,20 @@ func newIndex(graph *hnswgraph.Graph, matrix *vector.Matrix, config Config) (*In
 	}, nil
 }
 
-// Graph returns the immutable graph retained by the index.
-func (i *Index) Graph() *hnswgraph.Graph {
+// Stats returns allocation-free graph metadata.
+func (i *Index) Stats() Stats {
 	if i == nil {
-		return nil
+		return Stats{}
 	}
-	return i.graph
+	return statsFromGraph(i.graph)
+}
+
+// BuildInfo returns the graph construction identity and parameters.
+func (i *Index) BuildInfo() BuildInfo {
+	if i == nil {
+		return BuildInfo{}
+	}
+	return buildInfoFromInternal(i.graph.BuildInfo())
 }
 
 // Matrix returns the immutable in-memory vector matrix retained by the index.

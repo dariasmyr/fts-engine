@@ -171,7 +171,7 @@ func (s segmentStore) writeGraph(ctx context.Context, path string, index *hnsw.I
 	if err != nil {
 		return generationformat.FileRef{}, err
 	}
-	metadata, writeErr := hnswformat.WriteGraphFile(ctx, file, index.Graph(), vectors)
+	metadata, writeErr := hnswformat.WriteGraphFile(ctx, file, index, vectors)
 	if writeErr == nil {
 		writeErr = persistfs.SyncFile(file)
 	}
@@ -239,25 +239,18 @@ func (s segmentStore) open(ctx context.Context, ref generationformat.SegmentRef,
 	if err != nil {
 		return semantic.SegmentState{}, err
 	}
-	graph, graphMetadata, err := hnswformat.OpenGraphFile(
+	index, graphMetadata, err := hnswformat.OpenGraphFile(
 		ctx,
 		graphFileData,
 		vectors,
 		ref.Vectors,
 		hnswFormatConfig(s.limits),
+		hnsw.Config{Build: config.Build, Search: config.Operational.SearchDefaults},
 	)
 	if err != nil {
 		return semantic.SegmentState{}, mapFormatError(err)
 	}
 	if graphMetadata.Size != ref.Graph.Size || graphMetadata.SHA256 != ref.Graph.SHA256 {
-		return semantic.SegmentState{}, ErrCorrupt
-	}
-	index, err := hnsw.New(
-		graph,
-		vectors,
-		hnsw.Config{Build: config.Build, Search: config.Operational.SearchDefaults},
-	)
-	if err != nil {
 		return semantic.SegmentState{}, ErrCorrupt
 	}
 	segment := semantic.SegmentState{
@@ -278,7 +271,7 @@ func validateSegmentData(data semantic.SegmentState, config semantic.IndexConfig
 	}
 	dimensions := data.Index.Dimensions()
 	length := data.Index.Len()
-	graphStats := data.Index.Graph().Stats()
+	graphStats := data.Index.Stats()
 	if dimensions <= 0 || dimensions > limits.MaxDimensions || length < 0 || length > limits.MaxVectors ||
 		semanticLimits.MaxLiveVectors <= 0 || semanticLimits.MaxStaleVectors < 0 ||
 		semanticLimits.MaxLiveVectors > limits.MaxVectors-semanticLimits.MaxStaleVectors ||

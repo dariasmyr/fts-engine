@@ -1,4 +1,4 @@
-package hnswformat
+package hnsw
 
 import (
 	"bytes"
@@ -8,8 +8,6 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnswgraph"
 )
 
 const (
@@ -18,8 +16,8 @@ const (
 )
 
 var (
-	benchmarkGraphMetadata FileMetadata
-	benchmarkGraph         *hnswgraph.Graph
+	benchmarkGraphMetadata GraphMetadata
+	benchmarkGraph         *Index
 )
 
 func BenchmarkWriteGraphFile(b *testing.B) {
@@ -28,7 +26,7 @@ func BenchmarkWriteGraphFile(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		metadata, err := WriteGraphFile(context.Background(), io.Discard, index.Graph(), vectorRef)
+		metadata, err := index.WriteGraph(context.Background(), io.Discard, vectorRef)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -37,9 +35,9 @@ func BenchmarkWriteGraphFile(b *testing.B) {
 }
 
 func BenchmarkOpenGraphFile(b *testing.B) {
-	index, vectors, vectorRef, _, limits := newGraphBenchmark(b)
+	index, vectors, vectorRef, config, limits := newGraphBenchmark(b)
 	var encoded bytes.Buffer
-	if _, err := WriteGraphFile(context.Background(), &encoded, index.Graph(), vectorRef); err != nil {
+	if _, err := index.WriteGraph(context.Background(), &encoded, vectorRef); err != nil {
 		b.Fatal(err)
 	}
 	data := encoded.Bytes()
@@ -48,7 +46,7 @@ func BenchmarkOpenGraphFile(b *testing.B) {
 	b.SetBytes(int64(len(data)))
 	b.ResetTimer()
 	for b.Loop() {
-		opened, metadata, err := OpenGraphFile(context.Background(), data, vectors, vectorRef, limits)
+		opened, metadata, err := ReadGraph(context.Background(), data, vectors, vectorRef, limits, config)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -57,7 +55,7 @@ func BenchmarkOpenGraphFile(b *testing.B) {
 	}
 }
 
-func newGraphBenchmark(b *testing.B) (*hnsw.Index, *vector.Matrix, FileRef, hnsw.Config, Config) {
+func newGraphBenchmark(b *testing.B) (*Index, *vector.Matrix, GraphBinding, Config, DecodeLimits) {
 	b.Helper()
 
 	rows := make([][]float32, benchmarkGraphNodes)
@@ -71,26 +69,24 @@ func newGraphBenchmark(b *testing.B) (*hnsw.Index, *vector.Matrix, FileRef, hnsw
 	if err != nil {
 		b.Fatal(err)
 	}
-	config := hnsw.Config{
-		Build:  hnsw.BuildConfig{MaxNeighbors: 16, EfConstruction: 64, Seed: 7},
-		Search: hnsw.SearchConfig{EfSearch: 64, VisitLimit: benchmarkGraphNodes},
+	config := Config{
+		Build:  BuildConfig{MaxNeighbors: 16, EfConstruction: 64, Seed: 7},
+		Search: SearchConfig{EfSearch: 64, VisitLimit: benchmarkGraphNodes},
 	}
-	index, err := hnsw.Build(context.Background(), vectors, config)
+	index, err := Build(context.Background(), vectors, config)
 	if err != nil {
 		b.Fatal(err)
 	}
-	vectorRef := FileRef{
+	vectorRef := GraphBinding{
 		Size:   uint64(benchmarkGraphNodes * benchmarkGraphDimensions * 4),
 		SHA256: sha256.Sum256([]byte("benchmark vectors")),
 	}
-	limits := Config{
-		MaxFileBytes:   1 << 30,
+	limits := DecodeLimits{
 		MaxGraphBytes:  1 << 30,
 		MaxVectorBytes: 1 << 30,
-		MaxGraphLinks:  10_000_000,
+		MaxLinks:       10_000_000,
 		MaxDimensions:  benchmarkGraphDimensions,
 		MaxVectors:     benchmarkGraphNodes,
-		MaxK:           benchmarkGraphNodes,
 	}
 	return index, vectors, vectorRef, config, limits
 }

@@ -1,4 +1,4 @@
-package hnswformat
+package hnsw
 
 import (
 	"context"
@@ -11,7 +11,6 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/internal/format"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnswgraph"
 )
 
 const (
@@ -41,7 +40,7 @@ type graphRecord struct {
 	MaxLevel uint8
 
 	Build   graphBuildInfo
-	Vectors FileRef
+	Vectors GraphBinding
 
 	Levels           []uint8
 	Level0Offsets    []uint32
@@ -69,34 +68,58 @@ type uint32Values interface {
 	CopyTo(dst []uint32, offset int) int
 }
 
-func encodeGraph(writer io.Writer, decoded graphRecord) (FileMetadata, error) {
+type graphValues struct {
+	spec             vector.Spec
+	build            BuildInfo
+	entry            uint32
+	hasEntry         bool
+	maxLevel         uint8
+	levels           uint8Values
+	level0Offsets    uint32Values
+	level0Neighbors  uint32Values
+	upperNodeOffsets uint32Values
+	upperLinkOffsets uint32Values
+	upperNeighbors   uint32Values
+}
+
+type uint8Slice []uint8
+
+func (v uint8Slice) Len() int                           { return len(v) }
+func (v uint8Slice) CopyTo(dst []uint8, offset int) int { return copy(dst, v[offset:]) }
+
+type uint32Slice []uint32
+
+func (v uint32Slice) Len() int                            { return len(v) }
+func (v uint32Slice) CopyTo(dst []uint32, offset int) int { return copy(dst, v[offset:]) }
+
+func encodeGraph(writer io.Writer, decoded graphRecord) (GraphMetadata, error) {
 	if len(decoded.Levels) == 0 {
 		decoded.MaxLevel = 0xff
 	}
-	graph, err := newGraphFromRecord(context.Background(), decoded)
+	graph, err := graphValuesFromRecord(decoded)
 	if err != nil {
-		return FileMetadata{}, err
+		return GraphMetadata{}, err
 	}
 	return encodeGraphValues(writer, graph, decoded.Vectors)
 }
 
-func encodeGraphValues(writer io.Writer, graph *hnswgraph.Graph, vectors FileRef) (FileMetadata, error) {
-	if writer == nil || graph == nil || !vectors.Valid() {
-		return FileMetadata{}, ErrCorrupt
+func encodeGraphValues(writer io.Writer, graph graphValues, vectors GraphBinding) (GraphMetadata, error) {
+	if writer == nil || !vectors.Valid() {
+		return GraphMetadata{}, ErrCorruptGraph
 	}
-	spec := graph.Spec()
-	build := graph.BuildInfo()
-	entry, hasEntry := graph.Entry()
-	levels := graph.Levels()
-	level0Offsets := graph.Level0Offsets()
-	level0Neighbors := graph.Level0Neighbors()
-	upperNodeOffsets := graph.UpperNodeOffsets()
-	upperLinkOffsets := graph.UpperLinkOffsets()
-	upperNeighbors := graph.UpperNeighbors()
+	spec := graph.spec
+	build := graph.build
+	entry, hasEntry := graph.entry, graph.hasEntry
+	levels := graph.levels
+	level0Offsets := graph.level0Offsets
+	level0Neighbors := graph.level0Neighbors
+	upperNodeOffsets := graph.upperNodeOffsets
+	upperLinkOffsets := graph.upperLinkOffsets
+	upperNeighbors := graph.upperNeighbors
 	if spec.Dimensions() <= 0 || uint64(levels.Len()) >= math.MaxUint32 ||
 		uint64(level0Neighbors.Len()) >= math.MaxUint32 ||
 		uint64(upperLinkOffsets.Len()-1) >= math.MaxUint32 || uint64(upperNeighbors.Len()) >= math.MaxUint32 {
-		return FileMetadata{}, ErrCorrupt
+		return GraphMetadata{}, ErrCorruptGraph
 	}
 	fileSize, err := encodedGraphSizeFromCounts(
 		uint64(levels.Len()),
@@ -105,7 +128,7 @@ func encodeGraphValues(writer io.Writer, graph *hnswgraph.Graph, vectors FileRef
 		uint64(upperNeighbors.Len()),
 	)
 	if err != nil {
-		return FileMetadata{}, err
+		return GraphMetadata{}, err
 	}
 	graphSectionBytes := fileSize - graphHeaderSize - graphFooterSize
 
@@ -133,23 +156,23 @@ func encodeGraphValues(writer io.Writer, graph *hnswgraph.Graph, vectors FileRef
 	binary.LittleEndian.PutUint32(header[96:100], uint32(level0Neighbors.Len()))
 	binary.LittleEndian.PutUint32(header[100:104], uint32(upperLinkOffsets.Len()-1))
 	binary.LittleEndian.PutUint32(header[104:108], uint32(upperNeighbors.Len()))
-	header[108] = graph.MaxLevel()
+	header[108] = graph.maxLevel
 	binary.LittleEndian.PutUint64(header[112:120], graphSectionBytes)
 	binary.LittleEndian.PutUint64(header[120:128], fileSize)
 
 	crc, identity := crc32.NewIEEE(), sha256.New()
 	body := io.MultiWriter(writer, crc, identity)
 	if err := writeAll(body, header); err != nil {
-		return FileMetadata{}, fmt.Errorf("hnswformat: write graph header: %w", err)
+		return GraphMetadata{}, fmt.Errorf("vector/hnsw: write graph header: %w", err)
 	}
 	buffer := make([]byte, 64<<10)
 	var wordBuffer [1024]uint32
 	if err := writeUint8s(body, levels, buffer); err != nil {
-		return FileMetadata{}, fmt.Errorf("hnswformat: write node levels: %w", err)
+		return GraphMetadata{}, fmt.Errorf("vector/hnsw: write node levels: %w", err)
 	}
 	if padding := int(aligned4(uint64(levels.Len()))) - levels.Len(); padding != 0 {
 		if err := writeAll(body, make([]byte, padding)); err != nil {
-			return FileMetadata{}, fmt.Errorf("hnswformat: write level padding: %w", err)
+			return GraphMetadata{}, fmt.Errorf("vector/hnsw: write level padding: %w", err)
 		}
 	}
 
@@ -161,7 +184,7 @@ func encodeGraphValues(writer io.Writer, graph *hnswgraph.Graph, vectors FileRef
 		upperNeighbors,
 	} {
 		if err := writeUint32s(body, section, buffer, wordBuffer[:]); err != nil {
-			return FileMetadata{}, fmt.Errorf("hnswformat: write graph data: %w", err)
+			return GraphMetadata{}, fmt.Errorf("vector/hnsw: write graph data: %w", err)
 		}
 	}
 
@@ -169,42 +192,84 @@ func encodeGraphValues(writer io.Writer, graph *hnswgraph.Graph, vectors FileRef
 	var footer [graphFooterSize]byte
 	binary.LittleEndian.PutUint32(footer[:], checksum)
 	if err := writeAll(io.MultiWriter(writer, identity), footer[:]); err != nil {
-		return FileMetadata{}, fmt.Errorf("hnswformat: write graph checksum: %w", err)
+		return GraphMetadata{}, fmt.Errorf("vector/hnsw: write graph checksum: %w", err)
 	}
 	var digest [sha256.Size]byte
 	copy(digest[:], identity.Sum(nil))
-	return FileMetadata{FileRef: FileRef{Size: fileSize, SHA256: digest}, CRC32: checksum}, nil
+	return GraphMetadata{GraphBinding: GraphBinding{Size: fileSize, SHA256: digest}, CRC32: checksum}, nil
 }
 
-func decodeGraph(ctx context.Context, data []byte, limits graphDecodeConfig) (graphRecord, FileMetadata, error) {
+func graphValuesFromIndex(index *Index) graphValues {
+	graph := index.graph
+	entry, hasEntry := graph.Entry()
+	return graphValues{
+		spec:             graph.Spec(),
+		build:            buildInfoFromInternal(graph.BuildInfo()),
+		entry:            entry,
+		hasEntry:         hasEntry,
+		maxLevel:         graph.MaxLevel(),
+		levels:           graph.Levels(),
+		level0Offsets:    graph.Level0Offsets(),
+		level0Neighbors:  graph.Level0Neighbors(),
+		upperNodeOffsets: graph.UpperNodeOffsets(),
+		upperLinkOffsets: graph.UpperLinkOffsets(),
+		upperNeighbors:   graph.UpperNeighbors(),
+	}
+}
+
+func graphValuesFromRecord(record graphRecord) (graphValues, error) {
+	spec, err := vector.NewSpec(int(record.Dimensions), vector.Metric(record.Metric))
+	if err != nil || spec.Normalization() != vector.Normalization(record.Normalization) {
+		return graphValues{}, ErrCorruptGraph
+	}
+	build, err := buildInfoFromRecord(record)
+	if err != nil {
+		return graphValues{}, err
+	}
+	return graphValues{
+		spec:             spec,
+		build:            build,
+		entry:            record.Entry,
+		hasEntry:         record.HasEntry,
+		maxLevel:         record.MaxLevel,
+		levels:           uint8Slice(record.Levels),
+		level0Offsets:    uint32Slice(record.Level0Offsets),
+		level0Neighbors:  uint32Slice(record.Level0Links),
+		upperNodeOffsets: uint32Slice(record.UpperNodeOffsets),
+		upperLinkOffsets: uint32Slice(record.UpperLinkOffsets),
+		upperNeighbors:   uint32Slice(record.UpperLinks),
+	}, nil
+}
+
+func decodeGraph(ctx context.Context, data []byte, limits graphDecodeConfig) (graphRecord, GraphMetadata, error) {
 	if ctx == nil {
-		return graphRecord{}, FileMetadata{}, vector.ErrNilContext
+		return graphRecord{}, GraphMetadata{}, vector.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
-		return graphRecord{}, FileMetadata{}, err
+		return graphRecord{}, GraphMetadata{}, err
 	}
 	if limits.MaxGraphBytes == 0 || limits.MaxVectors == 0 || limits.MaxLinks == 0 ||
 		limits.MaxDimensions == 0 || limits.MaxLevel == 0 {
-		return graphRecord{}, FileMetadata{}, ErrLimitExceeded
+		return graphRecord{}, GraphMetadata{}, ErrGraphLimitExceeded
 	}
 	if uint64(len(data)) > limits.MaxGraphBytes {
-		return graphRecord{}, FileMetadata{}, ErrLimitExceeded
+		return graphRecord{}, GraphMetadata{}, ErrGraphLimitExceeded
 	}
 	if len(data) < graphHeaderSize+graphFooterSize || string(data[:4]) != graphMagic {
-		return graphRecord{}, FileMetadata{}, ErrCorrupt
+		return graphRecord{}, GraphMetadata{}, ErrCorruptGraph
 	}
 	if binary.LittleEndian.Uint16(data[4:6]) != graphVersion {
-		return graphRecord{}, FileMetadata{}, ErrUnsupportedVersion
+		return graphRecord{}, GraphMetadata{}, ErrUnsupportedGraphVersion
 	}
 	if binary.LittleEndian.Uint16(data[6:8]) != graphHeaderSize || data[15] != 0 || !zero(data[52:56]) || !zero(data[109:112]) {
-		return graphRecord{}, FileMetadata{}, ErrCorrupt
+		return graphRecord{}, GraphMetadata{}, ErrCorruptGraph
 	}
 
 	checksum := binary.LittleEndian.Uint32(data[len(data)-graphFooterSize:])
 	crc, identity := crc32.NewIEEE(), sha256.New()
 	for offset := 0; offset < len(data); offset += maxReadBuffer {
 		if err := ctx.Err(); err != nil {
-			return graphRecord{}, FileMetadata{}, err
+			return graphRecord{}, GraphMetadata{}, err
 		}
 		end := min(offset+maxReadBuffer, len(data))
 		_, _ = identity.Write(data[offset:end])
@@ -213,7 +278,7 @@ func decodeGraph(ctx context.Context, data []byte, limits graphDecodeConfig) (gr
 		}
 	}
 	if checksum != crc.Sum32() {
-		return graphRecord{}, FileMetadata{}, ErrCorrupt
+		return graphRecord{}, GraphMetadata{}, ErrCorruptGraph
 	}
 
 	decoded := graphRecord{
@@ -223,12 +288,12 @@ func decodeGraph(ctx context.Context, data []byte, limits graphDecodeConfig) (gr
 		HasEntry:      data[14] == 1,
 		Entry:         binary.LittleEndian.Uint32(data[20:24]),
 		Build:         getBuildInfo(data[24:52]),
-		Vectors:       FileRef{Size: binary.LittleEndian.Uint64(data[56:64])},
+		Vectors:       GraphBinding{Size: binary.LittleEndian.Uint64(data[56:64])},
 		MaxLevel:      data[108],
 	}
 	copy(decoded.Vectors.SHA256[:], data[64:96])
 	if data[14] > 1 || !decoded.Vectors.Valid() {
-		return graphRecord{}, FileMetadata{}, ErrCorrupt
+		return graphRecord{}, GraphMetadata{}, ErrCorruptGraph
 	}
 
 	nodes := uint64(binary.LittleEndian.Uint32(data[16:20]))
@@ -237,23 +302,23 @@ func decodeGraph(ctx context.Context, data []byte, limits graphDecodeConfig) (gr
 	upper := uint64(binary.LittleEndian.Uint32(data[104:108]))
 	if nodes > limits.MaxVectors || decoded.Dimensions == 0 || uint64(decoded.Dimensions) > limits.MaxDimensions ||
 		level0 > limits.MaxLinks || upper > limits.MaxLinks || level0+upper > limits.MaxLinks {
-		return graphRecord{}, FileMetadata{}, ErrLimitExceeded
+		return graphRecord{}, GraphMetadata{}, ErrGraphLimitExceeded
 	}
 	if nodes == 0 {
 		if decoded.HasEntry || decoded.Entry != 0 || decoded.MaxLevel != 0xff {
-			return graphRecord{}, FileMetadata{}, ErrCorrupt
+			return graphRecord{}, GraphMetadata{}, ErrCorruptGraph
 		}
 	} else if !decoded.HasEntry || uint64(decoded.Entry) >= nodes || uint64(decoded.MaxLevel) > limits.MaxLevel {
-		return graphRecord{}, FileMetadata{}, ErrCorrupt
+		return graphRecord{}, GraphMetadata{}, ErrCorruptGraph
 	}
 
 	graphSectionBytes, ok := encodedGraphSectionSize(nodes, level0, placements, upper)
 	if !ok || binary.LittleEndian.Uint64(data[112:120]) != graphSectionBytes ||
 		binary.LittleEndian.Uint64(data[120:128]) != uint64(len(data)) {
-		return graphRecord{}, FileMetadata{}, ErrCorrupt
+		return graphRecord{}, GraphMetadata{}, ErrCorruptGraph
 	}
 	if uint64(len(data)) != graphHeaderSize+graphSectionBytes+graphFooterSize {
-		return graphRecord{}, FileMetadata{}, ErrCorrupt
+		return graphRecord{}, GraphMetadata{}, ErrCorruptGraph
 	}
 
 	decoded.Levels = make([]uint8, int(nodes))
@@ -267,7 +332,7 @@ func decodeGraph(ctx context.Context, data []byte, limits graphDecodeConfig) (gr
 	copy(decoded.Levels, data[offset:offset+int(nodes)])
 	offset += int(aligned4(nodes))
 	if !zero(data[graphHeaderSize+int(nodes) : offset]) {
-		return graphRecord{}, FileMetadata{}, ErrCorrupt
+		return graphRecord{}, GraphMetadata{}, ErrCorruptGraph
 	}
 	var err error
 	for _, section := range []*[]uint32{
@@ -279,24 +344,24 @@ func decodeGraph(ctx context.Context, data []byte, limits graphDecodeConfig) (gr
 	} {
 		offset, err = readUint32s(data, offset, *section)
 		if err != nil {
-			return graphRecord{}, FileMetadata{}, err
+			return graphRecord{}, GraphMetadata{}, err
 		}
 	}
 	if offset != len(data)-graphFooterSize {
-		return graphRecord{}, FileMetadata{}, ErrCorrupt
+		return graphRecord{}, GraphMetadata{}, ErrCorruptGraph
 	}
 
 	var digest [sha256.Size]byte
 	copy(digest[:], identity.Sum(nil))
-	return decoded, FileMetadata{
-		FileRef: FileRef{Size: uint64(len(data)), SHA256: digest},
-		CRC32:   checksum,
+	return decoded, GraphMetadata{
+		GraphBinding: GraphBinding{Size: uint64(len(data)), SHA256: digest},
+		CRC32:        checksum,
 	}, nil
 }
 
 func encodedGraphSize(record graphRecord) (uint64, error) {
 	if len(record.UpperLinkOffsets) == 0 {
-		return 0, ErrCorrupt
+		return 0, ErrCorruptGraph
 	}
 	return encodedGraphSizeFromCounts(
 		uint64(len(record.Levels)),
@@ -314,11 +379,11 @@ func encodedGraphSizeFromCounts(nodes, level0, placements, upper uint64) (uint64
 		upper,
 	)
 	if !ok {
-		return 0, ErrLimitExceeded
+		return 0, ErrGraphLimitExceeded
 	}
 	fileSize, ok := format.CheckedAddUint64(graphHeaderSize+graphFooterSize, graphSectionBytes)
 	if !ok {
-		return 0, ErrLimitExceeded
+		return 0, ErrGraphLimitExceeded
 	}
 	return fileSize, nil
 }
@@ -400,7 +465,7 @@ func writeUint32s(writer io.Writer, values uint32Values, buffer []byte, wordBuff
 func readUint32s(data []byte, offset int, values []uint32) (int, error) {
 	end := offset + len(values)*4
 	if offset < 0 || end < offset || end > len(data) {
-		return 0, ErrCorrupt
+		return 0, ErrCorruptGraph
 	}
 	for i := range values {
 		values[i] = binary.LittleEndian.Uint32(data[offset+i*4:])
