@@ -426,51 +426,63 @@ func maxSlice(values []int) int {
 }
 
 func benchmarkIndexStats(index *hnsw.Index) (BuildInfoReport, GraphStatsReport, StorageStatsReport) {
-	snapshot := hnsw.Snapshot(index)
+	topology := index.Topology()
+	buildInfo := topology.BuildInfo()
 	build := BuildInfoReport{
-		BuildVersion:          snapshot.BuildVersion,
-		LevelGeneratorVersion: snapshot.LevelGeneratorVersion,
-		MaxNeighbors:          snapshot.MaxNeighbors,
-		LevelZeroMaxNeighbors: snapshot.LevelZeroMaxNeighbors,
-		EfConstruction:        snapshot.EfConstruction,
-		Seed:                  snapshot.Seed,
+		BuildVersion:          buildInfo.BuildVersion,
+		LevelGeneratorVersion: buildInfo.LevelGeneratorVersion,
+		MaxNeighbors:          buildInfo.MaxNeighbors,
+		LevelZeroMaxNeighbors: buildInfo.LevelZeroMaxNeighbors,
+		EfConstruction:        buildInfo.EfConstruction,
+		Seed:                  buildInfo.Seed,
 	}
+	levels := topology.Levels()
+	level0Offsets := topology.Level0Offsets()
+	level0Links := topology.Level0Links()
+	upperNodeOffsets := topology.UpperNodeOffsets()
+	upperLinkOffsets := topology.UpperLinkOffsets()
+	upperLinks := topology.UpperLinks()
 	graph := GraphStatsReport{
-		NodeCount:   len(snapshot.Levels),
-		VectorCount: len(snapshot.Levels),
+		NodeCount:   levels.Len(),
+		VectorCount: levels.Len(),
 		MaxLevel:    -1,
 	}
-	if len(snapshot.Levels) > 0 {
-		graph.MaxLevel = int(snapshot.Levels[snapshot.Entry])
+	entry, hasEntry := topology.Entry()
+	if levels.Len() > 0 {
+		graph.MaxLevel = int(levels.At(int(entry)))
 		graph.LevelNodeCounts = make([]int, graph.MaxLevel+1)
 		graph.LevelLinkCounts = make([]int, graph.MaxLevel+1)
 	}
 	levelPlacements := 0
-	for node, maxLevel := range snapshot.Levels {
+	for node := range levels.Len() {
+		maxLevel := levels.At(node)
 		levelPlacements += int(maxLevel)
 		for level := 0; level <= int(maxLevel); level++ {
 			graph.LevelNodeCounts[level]++
 			if level == 0 {
-				degree := int(snapshot.Level0Offsets[node+1] - snapshot.Level0Offsets[node])
+				degree := int(level0Offsets.At(node+1) - level0Offsets.At(node))
 				graph.LevelLinkCounts[level] += degree
 				if degree == 0 {
 					graph.ZeroDegreeNodes++
 				}
 				continue
 			}
-			placement := snapshot.UpperNodeOffsets[node] + uint32(level-1)
-			graph.LevelLinkCounts[level] += int(snapshot.UpperLinkOffsets[placement+1] - snapshot.UpperLinkOffsets[placement])
+			placement := upperNodeOffsets.At(node) + uint32(level-1)
+			graph.LevelLinkCounts[level] += int(upperLinkOffsets.At(int(placement)+1) - upperLinkOffsets.At(int(placement)))
 		}
 	}
-	if snapshot.HasEntry {
-		visited := make([]bool, len(snapshot.Levels))
-		queue := []uint32{snapshot.Entry}
-		visited[snapshot.Entry] = true
+	if hasEntry {
+		visited := make([]bool, levels.Len())
+		queue := []uint32{entry}
+		visited[entry] = true
 		for len(queue) > 0 {
 			node := queue[0]
 			queue = queue[1:]
 			graph.ReachableNodes++
-			for _, neighbor := range snapshot.Level0Links[snapshot.Level0Offsets[node]:snapshot.Level0Offsets[node+1]] {
+			start := level0Offsets.At(int(node))
+			end := level0Offsets.At(int(node) + 1)
+			for position := start; position < end; position++ {
+				neighbor := level0Links.At(int(position))
 				if !visited[neighbor] {
 					visited[neighbor] = true
 					queue = append(queue, neighbor)
@@ -481,14 +493,14 @@ func benchmarkIndexStats(index *hnsw.Index) (BuildInfoReport, GraphStatsReport, 
 	graph.UnreachableNodes = graph.NodeCount - graph.ReachableNodes
 
 	vectorBytes := uint64(index.Len()) * uint64(index.Dimensions()) * 4
-	nodeBytes := uint64(len(snapshot.Levels))
-	offsetBytes := uint64(len(snapshot.Level0Offsets)+len(snapshot.UpperNodeOffsets)+len(snapshot.UpperLinkOffsets)) * 4
-	linkBytes := uint64(len(snapshot.Level0Links)+len(snapshot.UpperLinks)) * 4
+	nodeBytes := uint64(levels.Len())
+	offsetBytes := uint64(level0Offsets.Len()+upperNodeOffsets.Len()+upperLinkOffsets.Len()) * 4
+	linkBytes := uint64(level0Links.Len()+upperLinks.Len()) * 4
 	storage := StorageStatsReport{
 		VectorRows:        index.Len(),
 		GraphNodes:        index.Len(),
 		LevelPlacements:   levelPlacements,
-		DirectedLinks:     len(snapshot.Level0Links) + len(snapshot.UpperLinks),
+		DirectedLinks:     level0Links.Len() + upperLinks.Len(),
 		VectorBytes:       vectorBytes,
 		NodeMetadataBytes: nodeBytes,
 		OffsetBytes:       offsetBytes,

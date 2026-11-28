@@ -2,9 +2,12 @@ package hnswmodel
 
 import "github.com/dariasmyr/fts-engine/v2/pkg/vector"
 
-// Snapshot is the repository-internal transfer form of immutable HNSW
+// TopologyData is the repository-internal transfer form of validated HNSW
 // topology. Node positions are vector ordinals; no separate mapping exists.
-type Snapshot struct {
+//
+// A consumer may take ownership of the slices. Callers must not retain or
+// mutate them after passing TopologyData to that consumer.
+type TopologyData struct {
 	Dimensions    int
 	Metric        vector.Metric
 	Normalization vector.Normalization

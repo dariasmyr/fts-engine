@@ -8,24 +8,24 @@ import (
 
 // Index is an immutable HNSW topology paired with authoritative prepared vectors.
 type Index struct {
-	topology   topology
-	matrix     *vector.Matrix
-	config     Config
-	workspaces *searchWorkspacePool
+	topology       topology
+	matrix         *vector.Matrix
+	searchDefaults SearchConfig
+	workspacePool  *searchWorkspacePool
 }
 
 func newIndex(topology topology, matrix *vector.Matrix, config Config) (*Index, error) {
-	if matrix == nil || matrix.Len() != len(topology.levels) || matrix.Spec() != topology.spec {
+	if matrix == nil || matrix.Len() != len(topology.levels) {
 		return nil, ErrInvalidSource
 	}
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
 	return &Index{
-		topology:   topology,
-		matrix:     matrix,
-		config:     config,
-		workspaces: newSearchWorkspacePool(),
+		topology:       topology,
+		matrix:         matrix,
+		searchDefaults: config.Search,
+		workspacePool:  newSearchWorkspacePool(),
 	}, nil
 }
 
@@ -45,7 +45,7 @@ func (i *Index) PrepareQuery(query []float32) (vector.Prepared, error) {
 	if i == nil {
 		return vector.Prepared{}, errInvalidGraph
 	}
-	return i.topology.spec.Prepare(query)
+	return i.matrix.Spec().Prepare(query)
 }
 
 func (i *Index) SearchPrepared(ctx context.Context, query vector.Prepared, k int, config QueryConfig) (SearchResult, error) {
@@ -63,19 +63,19 @@ func (i *Index) Dimensions() int {
 	if i == nil {
 		return 0
 	}
-	return i.topology.spec.Dimensions()
+	return i.matrix.Spec().Dimensions()
 }
 
 func (i *Index) Metric() vector.Metric {
 	if i == nil {
 		return 0
 	}
-	return i.topology.spec.Metric()
+	return i.matrix.Spec().Metric()
 }
 
 func (i *Index) Normalization() vector.Normalization {
 	if i == nil {
 		return 0
 	}
-	return i.topology.spec.Normalization()
+	return i.matrix.Spec().Normalization()
 }

@@ -28,16 +28,17 @@ func TestIndex_TopologyStats(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	snapshot := hnsw.Snapshot(index)
+	topology := index.Topology()
+	build := topology.BuildInfo()
 	want := hnsw.TopologyStats{
-		NodeCount:             len(snapshot.Levels),
-		Level0LinkCount:       len(snapshot.Level0Links),
-		UpperLayerNodeCount:   len(snapshot.UpperLinkOffsets) - 1,
-		UpperLinkCount:        len(snapshot.UpperLinks),
-		MaxNeighbors:          snapshot.MaxNeighbors,
-		LevelZeroMaxNeighbors: snapshot.LevelZeroMaxNeighbors,
-		EfConstruction:        snapshot.EfConstruction,
-		Seed:                  snapshot.Seed,
+		NodeCount:             topology.Levels().Len(),
+		Level0LinkCount:       topology.Level0Links().Len(),
+		UpperLayerNodeCount:   topology.UpperLinkOffsets().Len() - 1,
+		UpperLinkCount:        topology.UpperLinks().Len(),
+		MaxNeighbors:          build.MaxNeighbors,
+		LevelZeroMaxNeighbors: build.LevelZeroMaxNeighbors,
+		EfConstruction:        build.EfConstruction,
+		Seed:                  build.Seed,
 	}
 	if got := index.TopologyStats(); got != want {
 		t.Fatalf("TopologyStats() = %+v, want %+v", got, want)

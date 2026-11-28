@@ -11,7 +11,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/hnswmodel"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -43,11 +42,11 @@ func TestBuildProducesDeterministicValidTopology(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstSnapshot := Snapshot(first)
-	if secondSnapshot := Snapshot(second); !reflect.DeepEqual(secondSnapshot, firstSnapshot) {
+	firstTopology := dumpTopology(first.Topology())
+	if secondTopology := dumpTopology(second.Topology()); !reflect.DeepEqual(secondTopology, firstTopology) {
 		t.Fatal("Build() topology differs for identical source, config, and seed")
 	}
-	assertTopologyInvariants(t, firstSnapshot)
+	assertTopologyInvariants(t, first.Topology())
 }
 
 func TestBuildMatchesReversePruningBaselineTopology(t *testing.T) {
@@ -79,8 +78,8 @@ func TestBuildMatchesReversePruningBaselineTopology(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	fingerprint := sha256.Sum256([]byte(fmt.Sprintf("%#v", Snapshot(index))))
-	const baseline = "dbad36cca1c64fa0877e70403b69f1ce1e2a05ae60d7d9b11db1430e7cfbda22"
+	fingerprint := sha256.Sum256([]byte(fmt.Sprintf("%#v", dumpTopology(index.Topology()))))
+	const baseline = "4b75252310bb8511ebdc676f65809bd89d26ba87a13bae9798ee03ff4eab1494"
 	if got := fmt.Sprintf("%x", fingerprint); got != baseline {
 		t.Fatalf("topology fingerprint = %s, want baseline %s", got, baseline)
 	}
@@ -216,14 +215,14 @@ func TestBuildCosineTopologyAndRecallAtTen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstSnapshot := Snapshot(first)
-	secondSnapshot := Snapshot(second)
-	if !reflect.DeepEqual(firstSnapshot, secondSnapshot) {
+	firstTopology := dumpTopology(first.Topology())
+	secondTopology := dumpTopology(second.Topology())
+	if !reflect.DeepEqual(firstTopology, secondTopology) {
 		t.Fatal("cosine builds with identical inputs and seed produced different topologies")
 	}
-	assertTopologyInvariants(t, firstSnapshot)
-	fingerprint := sha256.Sum256([]byte(fmt.Sprintf("%#v", firstSnapshot)))
-	const baseline = "71dfd2b5d7776b77a6b1078c34cc56d1a2c2e3b3c04fcc5d973ed13975f41040"
+	assertTopologyInvariants(t, first.Topology())
+	fingerprint := sha256.Sum256([]byte(fmt.Sprintf("%#v", firstTopology)))
+	const baseline = "84105ac08202977081fbeb0e4816ee192aadb3d5cb86698401ebcfc22e6ad365"
 	if got := fmt.Sprintf("%x", fingerprint); got != baseline {
 		t.Fatalf("cosine topology fingerprint = %s, want baseline %s", got, baseline)
 	}
@@ -345,79 +344,94 @@ func TestBuildBorrowedMatrixLifetimeAndConcurrentReads(t *testing.T) {
 	}
 }
 
-func assertTopologyInvariants(t *testing.T, snapshot hnswmodel.Snapshot) {
+func assertTopologyInvariants(t *testing.T, topology TopologyView) {
 	t.Helper()
 
-	nodes := len(snapshot.Levels)
-	if nodes == 0 || !snapshot.HasEntry || int(snapshot.Entry) >= nodes {
-		t.Fatalf("entry = (%d, %t), nodes = %d", snapshot.Entry, snapshot.HasEntry, nodes)
+	levels := topology.Levels()
+	level0Offsets := topology.Level0Offsets()
+	level0Links := topology.Level0Links()
+	upperNodeOffsets := topology.UpperNodeOffsets()
+	upperLinkOffsets := topology.UpperLinkOffsets()
+	upperLinks := topology.UpperLinks()
+	entry, hasEntry := topology.Entry()
+	nodes := levels.Len()
+	if nodes == 0 || !hasEntry || int(entry) >= nodes {
+		t.Fatalf("entry = (%d, %t), nodes = %d", entry, hasEntry, nodes)
 	}
-	if len(snapshot.Level0Offsets) != nodes+1 || len(snapshot.UpperNodeOffsets) != nodes+1 || len(snapshot.UpperLinkOffsets) == 0 {
+	if level0Offsets.Len() != nodes+1 || upperNodeOffsets.Len() != nodes+1 || upperLinkOffsets.Len() == 0 {
 		t.Fatalf(
 			"offset lengths = level0:%d upper-nodes:%d upper-links:%d, nodes = %d",
-			len(snapshot.Level0Offsets),
-			len(snapshot.UpperNodeOffsets),
-			len(snapshot.UpperLinkOffsets),
+			level0Offsets.Len(),
+			upperNodeOffsets.Len(),
+			upperLinkOffsets.Len(),
 			nodes,
 		)
 	}
-	if snapshot.Level0Offsets[0] != 0 || int(snapshot.Level0Offsets[nodes]) != len(snapshot.Level0Links) {
+	if level0Offsets.At(0) != 0 || int(level0Offsets.At(nodes)) != level0Links.Len() {
 		t.Fatal("level-0 offsets do not cover level-0 links")
 	}
-	if snapshot.UpperNodeOffsets[0] != 0 || int(snapshot.UpperLinkOffsets[len(snapshot.UpperLinkOffsets)-1]) != len(snapshot.UpperLinks) {
+	if upperNodeOffsets.At(0) != 0 || int(upperLinkOffsets.At(upperLinkOffsets.Len()-1)) != upperLinks.Len() {
 		t.Fatal("upper offsets do not cover upper links")
 	}
 
 	maxLevel := uint8(0)
 	placements := 0
-	for node, level := range snapshot.Levels {
+	for node := range levels.Len() {
+		level := levels.At(node)
 		maxLevel = max(maxLevel, level)
-		if int(snapshot.UpperNodeOffsets[node]) != placements {
-			t.Fatalf("node %d upper offset = %d, want %d", node, snapshot.UpperNodeOffsets[node], placements)
+		if int(upperNodeOffsets.At(node)) != placements {
+			t.Fatalf("node %d upper offset = %d, want %d", node, upperNodeOffsets.At(node), placements)
 		}
 		placements += int(level)
-		assertNeighborList(t, snapshot, node, 0)
+		assertNeighborList(t, topology, node, 0)
 		for upperLevel := 1; upperLevel <= int(level); upperLevel++ {
-			assertNeighborList(t, snapshot, node, upperLevel)
+			assertNeighborList(t, topology, node, upperLevel)
 		}
 	}
-	if int(snapshot.UpperNodeOffsets[nodes]) != placements || len(snapshot.UpperLinkOffsets) != placements+1 {
-		t.Fatalf("upper placements = %d, offsets = %d", placements, len(snapshot.UpperLinkOffsets))
+	if int(upperNodeOffsets.At(nodes)) != placements || upperLinkOffsets.Len() != placements+1 {
+		t.Fatalf("upper placements = %d, offsets = %d", placements, upperLinkOffsets.Len())
 	}
-	if snapshot.Levels[snapshot.Entry] != maxLevel {
-		t.Fatalf("entry level = %d, max level = %d", snapshot.Levels[snapshot.Entry], maxLevel)
+	if levels.At(int(entry)) != maxLevel {
+		t.Fatalf("entry level = %d, max level = %d", levels.At(int(entry)), maxLevel)
 	}
-	assertLevel0Connected(t, snapshot)
+	assertLevel0Connected(t, topology)
 }
 
-func assertNeighborList(t *testing.T, snapshot hnswmodel.Snapshot, node, level int) {
+func assertNeighborList(t *testing.T, topology TopologyView, node, level int) {
 	t.Helper()
 
-	var neighbors []uint32
-	limit := snapshot.MaxNeighbors
+	levels := topology.Levels()
+	var neighbors Uint32View
+	var start, end uint32
+	build := topology.BuildInfo()
+	limit := build.MaxNeighbors
 	if level == 0 {
-		start := snapshot.Level0Offsets[node]
-		end := snapshot.Level0Offsets[node+1]
-		if end < start || int(end) > len(snapshot.Level0Links) {
+		offsets := topology.Level0Offsets()
+		neighbors = topology.Level0Links()
+		start = offsets.At(node)
+		end = offsets.At(node + 1)
+		if end < start || int(end) > neighbors.Len() {
 			t.Fatalf("node %d has invalid level-0 range [%d:%d]", node, start, end)
 		}
-		neighbors = snapshot.Level0Links[start:end]
-		limit = snapshot.LevelZeroMaxNeighbors
+		limit = build.LevelZeroMaxNeighbors
 	} else {
-		placement := snapshot.UpperNodeOffsets[node] + uint32(level-1)
-		start := snapshot.UpperLinkOffsets[placement]
-		end := snapshot.UpperLinkOffsets[placement+1]
-		if end < start || int(end) > len(snapshot.UpperLinks) {
+		placement := topology.UpperNodeOffsets().At(node) + uint32(level-1)
+		offsets := topology.UpperLinkOffsets()
+		neighbors = topology.UpperLinks()
+		start = offsets.At(int(placement))
+		end = offsets.At(int(placement) + 1)
+		if end < start || int(end) > neighbors.Len() {
 			t.Fatalf("node %d has invalid level-%d range [%d:%d]", node, level, start, end)
 		}
-		neighbors = snapshot.UpperLinks[start:end]
 	}
-	if len(neighbors) > limit {
-		t.Fatalf("node %d level %d degree = %d, limit = %d", node, level, len(neighbors), limit)
+	degree := int(end - start)
+	if degree > limit {
+		t.Fatalf("node %d level %d degree = %d, limit = %d", node, level, degree, limit)
 	}
-	seen := make(map[uint32]struct{}, len(neighbors))
-	for _, neighbor := range neighbors {
-		if int(neighbor) >= len(snapshot.Levels) || int(neighbor) == node || int(snapshot.Levels[neighbor]) < level {
+	seen := make(map[uint32]struct{}, degree)
+	for position := start; position < end; position++ {
+		neighbor := neighbors.At(int(position))
+		if int(neighbor) >= levels.Len() || int(neighbor) == node || int(levels.At(int(neighbor))) < level {
 			t.Fatalf("node %d level %d has invalid neighbor %d", node, level, neighbor)
 		}
 		if _, exists := seen[neighbor]; exists {
@@ -427,27 +441,80 @@ func assertNeighborList(t *testing.T, snapshot hnswmodel.Snapshot, node, level i
 	}
 }
 
-func assertLevel0Connected(t *testing.T, snapshot hnswmodel.Snapshot) {
+func assertLevel0Connected(t *testing.T, topology TopologyView) {
 	t.Helper()
 
-	reachable := make([]bool, len(snapshot.Levels))
-	reachable[snapshot.Entry] = true
-	queue := []uint32{snapshot.Entry}
+	levels := topology.Levels()
+	offsets := topology.Level0Offsets()
+	links := topology.Level0Links()
+	entry, hasEntry := topology.Entry()
+	if !hasEntry {
+		t.Fatal("topology has no entry")
+	}
+	reachable := make([]bool, levels.Len())
+	reachable[entry] = true
+	queue := []uint32{entry}
 	visited := 0
 	for len(queue) > 0 {
 		node := queue[0]
 		queue = queue[1:]
 		visited++
-		start := snapshot.Level0Offsets[node]
-		end := snapshot.Level0Offsets[node+1]
-		for _, neighbor := range snapshot.Level0Links[start:end] {
+		start := offsets.At(int(node))
+		end := offsets.At(int(node) + 1)
+		for position := start; position < end; position++ {
+			neighbor := links.At(int(position))
 			if !reachable[neighbor] {
 				reachable[neighbor] = true
 				queue = append(queue, neighbor)
 			}
 		}
 	}
-	if visited != len(snapshot.Levels) {
-		t.Fatalf("level-0 reachable nodes = %d, want %d", visited, len(snapshot.Levels))
+	if visited != levels.Len() {
+		t.Fatalf("level-0 reachable nodes = %d, want %d", visited, levels.Len())
 	}
+}
+
+type topologyDump struct {
+	Dimensions       int
+	Metric           vector.Metric
+	Normalization    vector.Normalization
+	Build            TopologyBuildInfo
+	Entry            uint32
+	HasEntry         bool
+	Levels           []uint8
+	Level0Offsets    []uint32
+	Level0Links      []uint32
+	UpperNodeOffsets []uint32
+	UpperLinkOffsets []uint32
+	UpperLinks       []uint32
+}
+
+func dumpTopology(topology TopologyView) topologyDump {
+	entry, hasEntry := topology.Entry()
+	return topologyDump{
+		Dimensions:       topology.Dimensions(),
+		Metric:           topology.Metric(),
+		Normalization:    topology.Normalization(),
+		Build:            topology.BuildInfo(),
+		Entry:            entry,
+		HasEntry:         hasEntry,
+		Levels:           copyUint8View(topology.Levels()),
+		Level0Offsets:    copyUint32View(topology.Level0Offsets()),
+		Level0Links:      copyUint32View(topology.Level0Links()),
+		UpperNodeOffsets: copyUint32View(topology.UpperNodeOffsets()),
+		UpperLinkOffsets: copyUint32View(topology.UpperLinkOffsets()),
+		UpperLinks:       copyUint32View(topology.UpperLinks()),
+	}
+}
+
+func copyUint8View(view Uint8View) []uint8 {
+	values := make([]uint8, view.Len())
+	view.CopyTo(values, 0)
+	return values
+}
+
+func copyUint32View(view Uint32View) []uint32 {
+	values := make([]uint32, view.Len())
+	view.CopyTo(values, 0)
+	return values
 }

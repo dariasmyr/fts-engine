@@ -14,40 +14,59 @@ func TestIndex_Topology(t *testing.T) {
 	t.Parallel()
 
 	index := newTopologyViewTestIndex(t)
-	snapshot := hnsw.Snapshot(index)
 	view := index.Topology()
 
-	if got := view.Dimensions(); got != snapshot.Dimensions {
-		t.Fatalf("Dimensions() = %d, want %d", got, snapshot.Dimensions)
+	if got := view.Dimensions(); got != index.Dimensions() {
+		t.Fatalf("Dimensions() = %d, want %d", got, index.Dimensions())
 	}
-	if got := view.Metric(); got != snapshot.Metric {
-		t.Fatalf("Metric() = %v, want %v", got, snapshot.Metric)
+	if got := view.Metric(); got != index.Metric() {
+		t.Fatalf("Metric() = %v, want %v", got, index.Metric())
 	}
-	if got := view.Normalization(); got != snapshot.Normalization {
-		t.Fatalf("Normalization() = %v, want %v", got, snapshot.Normalization)
+	if got := view.Normalization(); got != index.Normalization() {
+		t.Fatalf("Normalization() = %v, want %v", got, index.Normalization())
 	}
 
 	build := view.BuildInfo()
-	if build.BuildVersion != snapshot.BuildVersion ||
-		build.LevelGeneratorVersion != snapshot.LevelGeneratorVersion ||
-		build.MaxNeighbors != snapshot.MaxNeighbors ||
-		build.LevelZeroMaxNeighbors != snapshot.LevelZeroMaxNeighbors ||
-		build.EfConstruction != snapshot.EfConstruction ||
-		build.Seed != snapshot.Seed {
-		t.Fatalf("BuildInfo() = %+v, want snapshot build metadata", build)
+	if build.BuildVersion == 0 || build.LevelGeneratorVersion == 0 ||
+		build.MaxNeighbors != 2 || build.LevelZeroMaxNeighbors != 4 ||
+		build.EfConstruction != 4 || build.Seed != 7 {
+		t.Fatalf("BuildInfo() = %+v, want configured build metadata", build)
 	}
 
 	entry, hasEntry := view.Entry()
-	if entry != snapshot.Entry || hasEntry != snapshot.HasEntry {
-		t.Fatalf("Entry() = (%d, %t), want (%d, %t)", entry, hasEntry, snapshot.Entry, snapshot.HasEntry)
+	if !hasEntry || int(entry) >= index.Len() {
+		t.Fatalf("Entry() = (%d, %t), nodes = %d", entry, hasEntry, index.Len())
 	}
 
-	assertUint8View(t, "Levels", view.Levels(), snapshot.Levels)
-	assertUint32View(t, "Level0Offsets", view.Level0Offsets(), snapshot.Level0Offsets)
-	assertUint32View(t, "Level0Links", view.Level0Links(), snapshot.Level0Links)
-	assertUint32View(t, "UpperNodeOffsets", view.UpperNodeOffsets(), snapshot.UpperNodeOffsets)
-	assertUint32View(t, "UpperLinkOffsets", view.UpperLinkOffsets(), snapshot.UpperLinkOffsets)
-	assertUint32View(t, "UpperLinks", view.UpperLinks(), snapshot.UpperLinks)
+	levels := view.Levels()
+	level0Offsets := view.Level0Offsets()
+	upperNodeOffsets := view.UpperNodeOffsets()
+	if levels.Len() != index.Len() || level0Offsets.Len() != index.Len()+1 || upperNodeOffsets.Len() != index.Len()+1 {
+		t.Fatalf(
+			"topology lengths = levels:%d level0-offsets:%d upper-node-offsets:%d, nodes:%d",
+			levels.Len(), level0Offsets.Len(), upperNodeOffsets.Len(), index.Len(),
+		)
+	}
+	if level0Offsets.At(index.Len()) != uint32(view.Level0Links().Len()) {
+		t.Fatal("level-zero offsets do not cover links")
+	}
+	if view.UpperLinkOffsets().At(view.UpperLinkOffsets().Len()-1) != uint32(view.UpperLinks().Len()) {
+		t.Fatal("upper offsets do not cover links")
+	}
+
+	levelsCopy := make([]uint8, view.Levels().Len())
+	view.Levels().CopyTo(levelsCopy, 0)
+	levelsCopy[0]++
+	if view.Levels().At(0) == levelsCopy[0] {
+		t.Fatal("Levels().CopyTo returned storage that aliases topology")
+	}
+
+	linksCopy := make([]uint32, view.Level0Links().Len())
+	view.Level0Links().CopyTo(linksCopy, 0)
+	linksCopy[0]++
+	if view.Level0Links().At(0) == linksCopy[0] {
+		t.Fatal("Level0Links().CopyTo returned storage that aliases topology")
+	}
 }
 
 func TestIndex_TopologyNilIndex(t *testing.T) {
@@ -96,28 +115,4 @@ func newTopologyViewTestIndex(t *testing.T) *hnsw.Index {
 		t.Fatal(err)
 	}
 	return index
-}
-
-func assertUint8View(t *testing.T, name string, got hnsw.Uint8View, want []uint8) {
-	t.Helper()
-	if got.Len() != len(want) {
-		t.Fatalf("%s.Len() = %d, want %d", name, got.Len(), len(want))
-	}
-	for index, value := range want {
-		if got.At(index) != value {
-			t.Fatalf("%s.At(%d) = %d, want %d", name, index, got.At(index), value)
-		}
-	}
-}
-
-func assertUint32View(t *testing.T, name string, got hnsw.Uint32View, want []uint32) {
-	t.Helper()
-	if got.Len() != len(want) {
-		t.Fatalf("%s.Len() = %d, want %d", name, got.Len(), len(want))
-	}
-	for index, value := range want {
-		if got.At(index) != value {
-			t.Fatalf("%s.At(%d) = %d, want %d", name, index, got.At(index), value)
-		}
-	}
 }

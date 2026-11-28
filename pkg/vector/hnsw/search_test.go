@@ -266,7 +266,6 @@ func newLinkedTestIndex(t *testing.T, values [][]float32, links [][]nodeOrdinal)
 		Search: SearchConfig{EfSearch: max(1, nodes), VisitLimit: max(1, nodes)},
 	}
 	index, err := newIndex(topology{
-		spec:             spec,
 		build:            config.Build.info(),
 		levels:           make([]uint8, nodes),
 		entry:            0,

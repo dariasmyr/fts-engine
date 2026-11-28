@@ -9,6 +9,7 @@ import "github.com/dariasmyr/fts-engine/v2/pkg/vector"
 // The zero value is an empty view.
 type TopologyView struct {
 	topology *topology
+	spec     vector.Spec
 }
 
 // TopologyBuildInfo identifies the algorithm and parameters that produced a
@@ -34,6 +35,12 @@ func (v Uint8View) Len() int { return len(v.values) }
 // At returns the value at index.
 func (v Uint8View) At(index int) uint8 { return v.values[index] }
 
+// CopyTo copies values beginning at offset into dst and returns the number of
+// copied values. It panics when offset is outside [0, Len], like slice indexing.
+func (v Uint8View) CopyTo(dst []uint8, offset int) int {
+	return copy(dst, v.values[offset:])
+}
+
 // Uint32View provides indexed read-only access to a uint32 sequence. At panics
 // when index is outside [0, Len), like direct slice indexing.
 type Uint32View struct {
@@ -46,13 +53,23 @@ func (v Uint32View) Len() int { return len(v.values) }
 // At returns the value at index.
 func (v Uint32View) At(index int) uint32 { return v.values[index] }
 
+// CopyTo copies values beginning at offset into dst and returns the number of
+// copied values. It panics when offset is outside [0, Len], like slice indexing.
+func (v Uint32View) CopyTo(dst []uint32, offset int) int {
+	return copy(dst, v.values[offset:])
+}
+
 // Topology returns a read-only view of index topology without copying its CSR
 // arrays. A nil index returns an empty view.
 func (i *Index) Topology() TopologyView {
 	if i == nil {
 		return TopologyView{}
 	}
-	return TopologyView{topology: &i.topology}
+	var spec vector.Spec
+	if i.matrix != nil {
+		spec = i.matrix.Spec()
+	}
+	return TopologyView{topology: &i.topology, spec: spec}
 }
 
 // Dimensions returns the vector dimension count associated with the topology.
@@ -60,7 +77,7 @@ func (v TopologyView) Dimensions() int {
 	if v.topology == nil {
 		return 0
 	}
-	return v.topology.spec.Dimensions()
+	return v.spec.Dimensions()
 }
 
 // Metric returns the vector distance metric associated with the topology.
@@ -68,7 +85,7 @@ func (v TopologyView) Metric() vector.Metric {
 	if v.topology == nil {
 		return 0
 	}
-	return v.topology.spec.Metric()
+	return v.spec.Metric()
 }
 
 // Normalization returns the stored-vector normalization associated with the
@@ -77,7 +94,7 @@ func (v TopologyView) Normalization() vector.Normalization {
 	if v.topology == nil {
 		return 0
 	}
-	return v.topology.spec.Normalization()
+	return v.spec.Normalization()
 }
 
 // BuildInfo returns the topology construction identity and parameters.

@@ -80,7 +80,7 @@ func (b *builder) freeze(ctx context.Context, config Config) (*Index, error) {
 		}
 	}
 
-	topology, err := packGraph(b.spec, b.config.info(), b.graph)
+	topology, err := packGraph(b.config.info(), b.graph)
 	if err != nil {
 		return nil, err
 	}

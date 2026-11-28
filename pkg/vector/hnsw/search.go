@@ -90,14 +90,14 @@ func search(ctx context.Context, reader *Index, query []float32, prepared *vecto
 	if reader == nil {
 		return SearchResult{}, errInvalidGraph
 	}
-	spec := reader.topology.spec
+	spec := reader.matrix.Spec()
 	vectorCount := reader.Len()
-	request, err := resolveSearchRequest(reader.config.Search, vectorCount, k, config)
+	request, err := resolveSearchRequest(reader.searchDefaults, vectorCount, k, config)
 	if err != nil {
 		return SearchResult{}, err
 	}
-	workspace := reader.workspaces.acquire()
-	defer reader.workspaces.release(workspace)
+	workspace := reader.workspacePool.acquire()
+	defer reader.workspacePool.release(workspace)
 	var preparedQuery vector.Prepared
 	if prepared == nil {
 		workspace.prepareQuery(spec.Dimensions())

@@ -1,16 +1,11 @@
 package hnsw
 
-import (
-	"math"
-
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-)
+import "math"
 
 // nodeOrdinal is always equal to the corresponding vector.Ordinal.
 type nodeOrdinal = uint32
 
 type topology struct {
-	spec  vector.Spec
 	build buildInfo
 
 	levels   []uint8
@@ -25,9 +20,8 @@ type topology struct {
 	upperNeighbors   []nodeOrdinal
 }
 
-func packGraph(spec vector.Spec, build buildInfo, graph graphData) (topology, error) {
+func packGraph(build buildInfo, graph graphData) (topology, error) {
 	packed := topology{
-		spec:             spec,
 		build:            build,
 		levels:           make([]uint8, len(graph.nodes)),
 		entry:            graph.entry,

@@ -29,9 +29,9 @@ func WriteGraphFile(
 		return FileMetadata{}, ErrCorrupt
 	}
 
-	metadata, err := encodeGraph(
+	metadata, err := encodeGraphValues(
 		contextWriter{ctx: ctx, writer: writer},
-		graphFromSnapshot(hnsw.Snapshot(index), vectors),
+		graphFromTopology(index.Topology(), vectors),
 	)
 	if err != nil {
 		return FileMetadata{}, err
@@ -71,44 +71,47 @@ func OpenGraphFile(
 		return nil, FileMetadata{}, ErrCorrupt
 	}
 
-	snapshot, err := validateDecodedGraph(ctx, graph, vectors, limits)
+	topology, err := validateDecodedGraph(ctx, graph, vectors, limits)
 	if err != nil {
 		return nil, FileMetadata{}, err
 	}
-	index, err := hnsw.Restore(snapshot, vectors, config)
+	index, err := hnsw.NewFromTopology(topology, vectors, config)
 	if err != nil {
 		return nil, FileMetadata{}, ErrCorrupt
 	}
 	return index, metadata, nil
 }
 
-func graphFromSnapshot(snapshot hnswmodel.Snapshot, vectors FileRef) graph {
+func graphFromTopology(topology hnsw.TopologyView, vectors FileRef) graphEncoding {
 	maxLevel := uint8(0xff)
-	if snapshot.HasEntry {
-		maxLevel = snapshot.Levels[snapshot.Entry]
+	entry, hasEntry := topology.Entry()
+	levels := topology.Levels()
+	if hasEntry {
+		maxLevel = levels.At(int(entry))
 	}
-	return graph{
-		Dimensions:    uint32(snapshot.Dimensions),
-		Metric:        uint8(snapshot.Metric),
-		Normalization: uint8(snapshot.Normalization),
-		HasEntry:      snapshot.HasEntry,
-		Entry:         snapshot.Entry,
+	build := topology.BuildInfo()
+	return graphEncoding{
+		Dimensions:    uint32(topology.Dimensions()),
+		Metric:        uint8(topology.Metric()),
+		Normalization: uint8(topology.Normalization()),
+		HasEntry:      hasEntry,
+		Entry:         entry,
 		MaxLevel:      maxLevel,
 		Build: graphBuildInfo{
-			BuildVersion:          snapshot.BuildVersion,
-			LevelGeneratorVersion: snapshot.LevelGeneratorVersion,
-			MaxNeighbors:          uint32(snapshot.MaxNeighbors),
-			LevelZeroMaxNeighbors: uint32(snapshot.LevelZeroMaxNeighbors),
-			EfConstruction:        uint32(snapshot.EfConstruction),
-			Seed:                  snapshot.Seed,
+			BuildVersion:          build.BuildVersion,
+			LevelGeneratorVersion: build.LevelGeneratorVersion,
+			MaxNeighbors:          uint32(build.MaxNeighbors),
+			LevelZeroMaxNeighbors: uint32(build.LevelZeroMaxNeighbors),
+			EfConstruction:        uint32(build.EfConstruction),
+			Seed:                  build.Seed,
 		},
 		Vectors:          vectors,
-		Levels:           snapshot.Levels,
-		Level0Offsets:    snapshot.Level0Offsets,
-		Level0Links:      snapshot.Level0Links,
-		UpperNodeOffsets: snapshot.UpperNodeOffsets,
-		UpperLinkOffsets: snapshot.UpperLinkOffsets,
-		UpperLinks:       snapshot.UpperLinks,
+		Levels:           levels,
+		Level0Offsets:    topology.Level0Offsets(),
+		Level0Links:      topology.Level0Links(),
+		UpperNodeOffsets: topology.UpperNodeOffsets(),
+		UpperLinkOffsets: topology.UpperLinkOffsets(),
+		UpperLinks:       topology.UpperLinks(),
 	}
 }
 
@@ -130,44 +133,44 @@ func validateDecodedGraph(
 	graph graph,
 	vectors *vector.Matrix,
 	limits Config,
-) (hnswmodel.Snapshot, error) {
+) (hnswmodel.TopologyData, error) {
 	if ctx == nil {
-		return hnswmodel.Snapshot{}, vector.ErrNilContext
+		return hnswmodel.TopologyData{}, vector.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
-		return hnswmodel.Snapshot{}, err
+		return hnswmodel.TopologyData{}, err
 	}
 	spec, err := vector.NewSpec(int(graph.Dimensions), vector.Metric(graph.Metric))
 	if err != nil || spec.Normalization() != vector.Normalization(graph.Normalization) {
-		return hnswmodel.Snapshot{}, ErrCorrupt
+		return hnswmodel.TopologyData{}, ErrCorrupt
 	}
 	nodes := len(graph.Levels)
 	if vectors == nil || vectors.Len() != nodes || vectors.Spec() != spec {
-		return hnswmodel.Snapshot{}, ErrCorrupt
+		return hnswmodel.TopologyData{}, ErrCorrupt
 	}
 	components, ok := format.CheckedMultiplyUint64(uint64(nodes), uint64(graph.Dimensions))
 	if !ok {
-		return hnswmodel.Snapshot{}, ErrLimitExceeded
+		return hnswmodel.TopologyData{}, ErrLimitExceeded
 	}
 	vectorBytes, ok := format.CheckedMultiplyUint64(components, 4)
 	if !ok || vectorBytes > limits.MaxVectorBytes {
-		return hnswmodel.Snapshot{}, ErrLimitExceeded
+		return hnswmodel.TopologyData{}, ErrLimitExceeded
 	}
 	if uint64(graph.Build.MaxNeighbors) > uint64(math.MaxInt) ||
 		uint64(graph.Build.LevelZeroMaxNeighbors) > uint64(math.MaxInt) ||
 		uint64(graph.Build.EfConstruction) > uint64(math.MaxInt) {
-		return hnswmodel.Snapshot{}, ErrLimitExceeded
+		return hnswmodel.TopologyData{}, ErrLimitExceeded
 	}
 	if graph.Build.BuildVersion == 0 || graph.Build.LevelGeneratorVersion == 0 ||
 		graph.Build.MaxNeighbors < 2 || graph.Build.LevelZeroMaxNeighbors != graph.Build.MaxNeighbors*2 ||
 		graph.Build.EfConstruction < graph.Build.MaxNeighbors {
-		return hnswmodel.Snapshot{}, ErrCorrupt
+		return hnswmodel.TopologyData{}, ErrCorrupt
 	}
 	if err := validateDecodedTopology(ctx, graph); err != nil {
-		return hnswmodel.Snapshot{}, err
+		return hnswmodel.TopologyData{}, err
 	}
 
-	return hnswmodel.Snapshot{
+	return hnswmodel.TopologyData{
 		Dimensions:            int(graph.Dimensions),
 		Metric:                vector.Metric(graph.Metric),
 		Normalization:         vector.Normalization(graph.Normalization),
