@@ -12,6 +12,7 @@ const snapshotBenchmarkNodes = 100_000
 var (
 	snapshotBenchmarkSnapshot hnswmodel.Snapshot
 	snapshotBenchmarkStats    TopologyStats
+	snapshotBenchmarkView     TopologyView
 )
 
 func BenchmarkTopologyInspection(b *testing.B) {
@@ -27,6 +28,12 @@ func BenchmarkTopologyInspection(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
 			snapshotBenchmarkStats = index.TopologyStats()
+		}
+	})
+	b.Run("View", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			snapshotBenchmarkView = index.Topology()
 		}
 	})
 }
