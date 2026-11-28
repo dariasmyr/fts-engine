@@ -49,7 +49,7 @@ func encodeCommittedState(
 		return nil, generationformat.FileRef{}, mapFormatError(err)
 	}
 	for _, segment := range segments {
-		if err := validateSegmentData(segment, committed.Config, limits); err != nil {
+		if err := validateSegmentIndex(segment.Index, committed.Config, limits); err != nil {
 			return nil, generationformat.FileRef{}, err
 		}
 	}
@@ -71,13 +71,13 @@ func restoreIndex(
 		ref := persisted.manifest.Segments[i]
 		metadata := segmentStateFromFormat(stateSegment)
 
-		data, err := store.open(ctx, ref, config, metadata)
+		index, err := store.open(ctx, ref, config)
 		if err != nil {
 			return nil, err
 		}
 
-		data.LivenessWords = append([]uint64(nil), metadata.LivenessWords...)
-		segments[i] = data
+		metadata.Index = index
+		segments[i] = metadata
 	}
 
 	index, err := semantic.Restore(

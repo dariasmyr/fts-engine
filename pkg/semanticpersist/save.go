@@ -362,7 +362,7 @@ func (w *generationWriter) write(
 		}
 		ref, err := segments.put(
 			ctx,
-			segment,
+			segment.Index,
 			indexConfig.Operational.Search.MaxCandidateChunks,
 		)
 		if err != nil {

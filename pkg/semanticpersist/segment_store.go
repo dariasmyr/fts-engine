@@ -61,7 +61,7 @@ func newSegmentStore(l layout, cfg settings) segmentStore {
 	return segmentStore{layout: l, limits: cfg.limits, checkpoints: cfg.checkpoints}
 }
 
-func (s segmentStore) put(ctx context.Context, data semantic.SegmentState, maxK int) (generationformat.SegmentRef, error) {
+func (s segmentStore) put(ctx context.Context, index *hnsw.Index, maxK int) (generationformat.SegmentRef, error) {
 	segmentTemp, err := os.MkdirTemp(s.layout.segments, ".tmp-seg-")
 	if err != nil {
 		return generationformat.SegmentRef{}, fmt.Errorf("semanticpersist: create segment temp: %w", err)
@@ -76,10 +76,10 @@ func (s segmentStore) put(ctx context.Context, data semantic.SegmentState, maxK 
 	if err := s.checkpoints.before(ctx, checkpointWriteVectors); err != nil {
 		return generationformat.SegmentRef{}, err
 	}
-	if data.Index == nil || data.Index.Matrix() == nil {
+	if index == nil || index.Matrix() == nil {
 		return generationformat.SegmentRef{}, ErrCorrupt
 	}
-	vectorsRef, err := s.writeVectors(ctx, filepath.Join(segmentTemp, vectorsFileName), data.Index.Matrix(), maxK)
+	vectorsRef, err := s.writeVectors(ctx, filepath.Join(segmentTemp, vectorsFileName), index.Matrix(), maxK)
 	if err != nil {
 		return generationformat.SegmentRef{}, err
 	}
@@ -90,7 +90,7 @@ func (s segmentStore) put(ctx context.Context, data semantic.SegmentState, maxK 
 	if err := s.checkpoints.before(ctx, checkpointWriteGraph); err != nil {
 		return generationformat.SegmentRef{}, err
 	}
-	graphRef, err := s.writeGraph(ctx, filepath.Join(segmentTemp, graphFileName), data.Index, vectorsRef)
+	graphRef, err := s.writeGraph(ctx, filepath.Join(segmentTemp, graphFileName), index, vectorsRef)
 	if err != nil {
 		return generationformat.SegmentRef{}, err
 	}
@@ -209,35 +209,39 @@ func (s segmentStore) verify(ref generationformat.SegmentRef) error {
 	return persistfs.SyncDirectory(path)
 }
 
-func (s segmentStore) open(ctx context.Context, ref generationformat.SegmentRef, config semantic.IndexConfig, state semantic.SegmentState) (semantic.SegmentState, error) {
+func (s segmentStore) open(
+	ctx context.Context,
+	ref generationformat.SegmentRef,
+	config semantic.IndexConfig,
+) (*hnsw.Index, error) {
 	if !validObjectID(ref.ObjectID) || ref.ObjectID != segmentObjectID(ref.Vectors, ref.Graph) {
-		return semantic.SegmentState{}, ErrCorrupt
+		return nil, ErrCorrupt
 	}
 	path := s.layout.segment(ref.ObjectID)
 	if err := s.layout.ensureContained(path); err != nil {
-		return semantic.SegmentState{}, err
+		return nil, err
 	}
 	if err := validateDirectory(path); err != nil {
-		return semantic.SegmentState{}, corruptMissingReference(err)
+		return nil, corruptMissingReference(err)
 	}
 	vectorsData, err := readReferencedFileWithoutHash(filepath.Join(path, vectorsFileName), ref.Vectors, min(s.limits.MaxFileBytes, s.limits.MaxVectorBytes+128))
 	if err != nil {
-		return semantic.SegmentState{}, err
+		return nil, err
 	}
 	decoded, metadata, err := hnswformat.DecodeVectorFile(ctx, vectorsData, hnswFormatConfig(s.limits))
 	if err != nil {
-		return semantic.SegmentState{}, mapFormatError(err)
+		return nil, mapFormatError(err)
 	}
 	if metadata.Size != ref.Vectors.Size || metadata.SHA256 != ref.Vectors.SHA256 {
-		return semantic.SegmentState{}, ErrCorrupt
+		return nil, ErrCorrupt
 	}
 	vectors := decoded.Matrix
 	if vectors == nil {
-		return semantic.SegmentState{}, ErrCorrupt
+		return nil, ErrCorrupt
 	}
 	graphFileData, err := readReferencedFileWithoutHash(filepath.Join(path, graphFileName), ref.Graph, min(s.limits.MaxFileBytes, s.limits.MaxGraphBytes))
 	if err != nil {
-		return semantic.SegmentState{}, err
+		return nil, err
 	}
 	index, graphMetadata, err := hnswformat.OpenGraphFile(
 		ctx,
@@ -248,30 +252,25 @@ func (s segmentStore) open(ctx context.Context, ref generationformat.SegmentRef,
 		hnsw.Config{Build: config.Build, Search: config.Operational.SearchDefaults},
 	)
 	if err != nil {
-		return semantic.SegmentState{}, mapFormatError(err)
+		return nil, mapFormatError(err)
 	}
 	if graphMetadata.Size != ref.Graph.Size || graphMetadata.SHA256 != ref.Graph.SHA256 {
-		return semantic.SegmentState{}, ErrCorrupt
+		return nil, ErrCorrupt
 	}
-	segment := semantic.SegmentState{
-		ID:    state.ID,
-		Rows:  state.Rows,
-		Index: index,
+	if err := validateSegmentIndex(index, config, s.limits); err != nil {
+		return nil, err
 	}
-	if err := validateSegmentData(segment, config, s.limits); err != nil {
-		return semantic.SegmentState{}, err
-	}
-	return segment, nil
+	return index, nil
 }
 
-func validateSegmentData(data semantic.SegmentState, config semantic.IndexConfig, limits Limits) error {
+func validateSegmentIndex(index *hnsw.Index, config semantic.IndexConfig, limits Limits) error {
 	semanticLimits := config.Operational.Capacity
-	if data.Index == nil || data.Index.Matrix() == nil {
+	if index == nil || index.Matrix() == nil {
 		return ErrLimitExceeded
 	}
-	dimensions := data.Index.Dimensions()
-	length := data.Index.Len()
-	graphStats := data.Index.Stats()
+	dimensions := index.Dimensions()
+	length := index.Len()
+	graphStats := index.Stats()
 	if dimensions <= 0 || dimensions > limits.MaxDimensions || length < 0 || length > limits.MaxVectors ||
 		semanticLimits.MaxLiveVectors <= 0 || semanticLimits.MaxStaleVectors < 0 ||
 		semanticLimits.MaxLiveVectors > limits.MaxVectors-semanticLimits.MaxStaleVectors ||

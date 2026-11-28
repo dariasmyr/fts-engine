@@ -55,9 +55,19 @@ func TestSegmentStateWireMappingRoundTrip(t *testing.T) {
 		}},
 		LivenessWords: []uint64{1},
 	}
-	decoded := segmentStateFromFormat(segmentStateToFormat(state))
+	encoded := segmentStateToFormat(state)
+	decoded := segmentStateFromFormat(encoded)
 	if !reflect.DeepEqual(decoded, state) {
 		t.Fatalf("segment state round trip = %+v, want %+v", decoded, state)
+	}
+
+	state.LivenessWords[0] = 0
+	if encoded.LivenessWords[0] != 1 {
+		t.Fatal("wire state shares liveness storage with semantic state")
+	}
+	encoded.LivenessWords[0] = 0
+	if decoded.LivenessWords[0] != 1 {
+		t.Fatal("semantic state shares liveness storage with wire state")
 	}
 }
 

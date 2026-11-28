@@ -70,6 +70,31 @@ func TestCommittedIndexStateRestoreRoundTripPreservesCommittedIndex(t *testing.T
 	}
 }
 
+func TestRestoreOwnsRowsAndLiveness(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	index := newTestIndex(t)
+	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
+	mustCommit(t, index)
+	state, err := index.ExportState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := Restore(ctx, *state)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	state.Segments[0].Rows[0].Chunk.DocID = "changed"
+	state.Segments[0].LivenessWords[0] = 0
+
+	assertNearestDocument(t, restored, []float32{0, 0}, "doc-a")
+	if got := restored.Statistics().LiveVectors; got != 1 {
+		t.Fatalf("live vectors after input mutation = %d, want 1", got)
+	}
+}
+
 func TestIndexExportStateRejectsPendingMutations(t *testing.T) {
 	t.Parallel()
 
@@ -340,6 +365,14 @@ func TestRestoreRejectsCrossSegmentInvariantViolations(t *testing.T) {
 			base: *multiChunkState,
 			mutate: func(state *CommittedIndexState) {
 				state.Segments[0].Rows[1].VectorID = state.Segments[0].Rows[0].VectorID
+			},
+			want: ErrInvalidSegment,
+		},
+		{
+			name: "physical row count differs from index",
+			base: *multiChunkState,
+			mutate: func(state *CommittedIndexState) {
+				state.Segments[0].Rows = state.Segments[0].Rows[:1]
 			},
 			want: ErrInvalidSegment,
 		},

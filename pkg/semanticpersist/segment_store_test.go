@@ -34,25 +34,34 @@ func TestOperationsRejectCorruptSegmentObject(t *testing.T) {
 			},
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+	corruptions := []struct {
+		name     string
+		fileName string
+	}{
+		{name: "vectors", fileName: vectorsFileName},
+		{name: "graph", fileName: graphFileName},
+	}
+	for _, operation := range tests {
+		for _, corruption := range corruptions {
+			t.Run(operation.name+"/"+corruption.name, func(t *testing.T) {
+				t.Parallel()
 
-			ctx := context.Background()
-			root := t.TempDir()
-			index := newTestIndex(t)
-			addTestSegment(t, ctx, index)
-			generation := saveTestGenerations(t, ctx, root, index, 1)[0]
-			corruptFirstSegmentVectors(t, root)
+				ctx := context.Background()
+				root := t.TempDir()
+				index := newTestIndex(t)
+				addTestSegment(t, ctx, index)
+				generation := saveTestGenerations(t, ctx, root, index, 1)[0]
+				corruptFirstSegmentFile(t, root, corruption.fileName)
 
-			if err := tt.run(ctx, root, generation.ID); !errors.Is(err, ErrCorrupt) {
-				t.Fatalf("operation error = %v, want ErrCorrupt", err)
-			}
-		})
+				if err := operation.run(ctx, root, generation.ID); !errors.Is(err, ErrCorrupt) {
+					t.Fatalf("operation error = %v, want ErrCorrupt", err)
+				}
+			})
+		}
 	}
 }
 
-func corruptFirstSegmentVectors(t *testing.T, root string) {
+func corruptFirstSegmentFile(t *testing.T, root, fileName string) {
 	t.Helper()
 
 	l := newLayout(root)
@@ -63,7 +72,7 @@ func corruptFirstSegmentVectors(t *testing.T, root string) {
 	if len(entries) != 1 {
 		t.Fatalf("segment objects = %d, want 1", len(entries))
 	}
-	path := filepath.Join(l.segments, entries[0].Name(), vectorsFileName)
+	path := filepath.Join(l.segments, entries[0].Name(), fileName)
 	if err := os.WriteFile(path, []byte("corrupt"), 0o600); err != nil {
 		t.Fatal(err)
 	}
