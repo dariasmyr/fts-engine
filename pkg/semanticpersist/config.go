@@ -155,11 +155,9 @@ func generationFormatConfig(limits Limits) generationformat.Config {
 	}
 }
 
-func hnswFormatConfig(limits Limits) hnswformat.Config {
+func vectorFormatConfig(limits Limits) hnswformat.Config {
 	return hnswformat.Config{
-		MaxFileBytes: limits.MaxFileBytes, MaxGraphBytes: limits.MaxGraphBytes,
 		MaxVectorBytes: limits.MaxVectorBytes, MaxVectors: limits.MaxVectors,
-		MaxGraphLinks: limits.MaxGraphLinks, MaxDimensions: limits.MaxDimensions,
-		MaxK: limits.MaxK,
+		MaxDimensions: limits.MaxDimensions, MaxK: limits.MaxK,
 	}
 }

@@ -3,12 +3,28 @@ package hnswformat
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
+
+func TestVectorFileLayoutIsReproducible(t *testing.T) {
+	t.Parallel()
+
+	data, _ := testVectorFile(t, 4, 2)
+	const wantSize = 76
+	const wantHash = "17bdb4fbdd67165195b299db67e6c0e11379a4942e53cee3bc17c3b1827a221a"
+	if len(data) != wantSize {
+		t.Fatalf("vector file size = %d, want %d", len(data), wantSize)
+	}
+	if got := fmt.Sprintf("%x", sha256.Sum256(data)); got != wantHash {
+		t.Fatalf("vector file SHA-256 = %s, want %s", got, wantHash)
+	}
+}
 
 func TestDecodeVectorFileCancellation(t *testing.T) {
 	data, limits := testVectorFile(t, 1024, 64)
@@ -56,9 +72,6 @@ func testVectorFile(t testing.TB, rows, dimensions int) ([]byte, Config) {
 		t.Fatal(err)
 	}
 	limits := Config{
-		MaxFileBytes:   1 << 30,
-		MaxGraphBytes:  1,
-		MaxGraphLinks:  1,
 		MaxDimensions:  dimensions,
 		MaxVectors:     rows,
 		MaxVectorBytes: uint64(rows * dimensions * float32ByteSize),

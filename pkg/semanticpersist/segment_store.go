@@ -149,7 +149,7 @@ func (s segmentStore) writeVectors(ctx context.Context, path string, source *vec
 	if err != nil {
 		return generationformat.FileRef{}, err
 	}
-	metadata, writeErr := hnswformat.WriteVectorFile(ctx, file, source, maxK, hnswFormatConfig(s.limits))
+	metadata, writeErr := hnswformat.WriteVectorFile(ctx, file, source, maxK, vectorFormatConfig(s.limits))
 	if writeErr == nil {
 		writeErr = persistfs.SyncFile(file)
 	}
@@ -171,7 +171,7 @@ func (s segmentStore) writeGraph(ctx context.Context, path string, index *hnsw.I
 	if err != nil {
 		return generationformat.FileRef{}, err
 	}
-	metadata, writeErr := hnswformat.WriteGraphFile(ctx, file, index, vectors)
+	metadata, writeErr := index.WriteGraph(ctx, file, graphBinding(vectors))
 	if writeErr == nil {
 		writeErr = persistfs.SyncFile(file)
 	}
@@ -228,14 +228,13 @@ func (s segmentStore) open(
 	if err != nil {
 		return nil, err
 	}
-	decoded, metadata, err := hnswformat.DecodeVectorFile(ctx, vectorsData, hnswFormatConfig(s.limits))
+	vectors, metadata, err := hnswformat.DecodeVectorFile(ctx, vectorsData, vectorFormatConfig(s.limits))
 	if err != nil {
 		return nil, mapFormatError(err)
 	}
 	if metadata.Size != ref.Vectors.Size || metadata.SHA256 != ref.Vectors.SHA256 {
 		return nil, ErrCorrupt
 	}
-	vectors := decoded.Matrix
 	if vectors == nil {
 		return nil, ErrCorrupt
 	}
@@ -243,12 +242,18 @@ func (s segmentStore) open(
 	if err != nil {
 		return nil, err
 	}
-	index, graphMetadata, err := hnswformat.OpenGraphFile(
+	index, graphMetadata, err := hnsw.ReadGraph(
 		ctx,
 		graphFileData,
 		vectors,
-		ref.Vectors,
-		hnswFormatConfig(s.limits),
+		graphBinding(ref.Vectors),
+		hnsw.DecodeLimits{
+			MaxGraphBytes:  min(s.limits.MaxFileBytes, s.limits.MaxGraphBytes),
+			MaxVectorBytes: s.limits.MaxVectorBytes,
+			MaxLinks:       s.limits.MaxGraphLinks,
+			MaxDimensions:  s.limits.MaxDimensions,
+			MaxVectors:     s.limits.MaxVectors,
+		},
 		hnsw.Config{Build: config.Build, Search: config.Operational.SearchDefaults},
 	)
 	if err != nil {
@@ -288,9 +293,13 @@ func validateSegmentIndex(index *hnsw.Index, config semantic.IndexConfig, limits
 		directedLinks > limits.MaxGraphLinks {
 		return ErrLimitExceeded
 	}
-	graphBytes, err := hnswformat.GraphFileSize(graphStats)
+	graphBytes, err := hnsw.GraphFileSize(graphStats)
 	if err != nil || graphBytes > min(limits.MaxFileBytes, limits.MaxGraphBytes) {
 		return ErrLimitExceeded
 	}
 	return nil
+}
+
+func graphBinding(ref generationformat.FileRef) hnsw.GraphBinding {
+	return hnsw.GraphBinding{Size: ref.Size, SHA256: ref.SHA256}
 }

@@ -162,7 +162,7 @@ func encodeGraphValues(writer io.Writer, graph graphValues, vectors GraphBinding
 
 	crc, identity := crc32.NewIEEE(), sha256.New()
 	body := io.MultiWriter(writer, crc, identity)
-	if err := writeAll(body, header); err != nil {
+	if err := format.WriteAll(body, header); err != nil {
 		return GraphMetadata{}, fmt.Errorf("vector/hnsw: write graph header: %w", err)
 	}
 	buffer := make([]byte, 64<<10)
@@ -171,7 +171,7 @@ func encodeGraphValues(writer io.Writer, graph graphValues, vectors GraphBinding
 		return GraphMetadata{}, fmt.Errorf("vector/hnsw: write node levels: %w", err)
 	}
 	if padding := int(aligned4(uint64(levels.Len()))) - levels.Len(); padding != 0 {
-		if err := writeAll(body, make([]byte, padding)); err != nil {
+		if err := format.WriteAll(body, make([]byte, padding)); err != nil {
 			return GraphMetadata{}, fmt.Errorf("vector/hnsw: write level padding: %w", err)
 		}
 	}
@@ -191,7 +191,7 @@ func encodeGraphValues(writer io.Writer, graph graphValues, vectors GraphBinding
 	checksum := crc.Sum32()
 	var footer [graphFooterSize]byte
 	binary.LittleEndian.PutUint32(footer[:], checksum)
-	if err := writeAll(io.MultiWriter(writer, identity), footer[:]); err != nil {
+	if err := format.WriteAll(io.MultiWriter(writer, identity), footer[:]); err != nil {
 		return GraphMetadata{}, fmt.Errorf("vector/hnsw: write graph checksum: %w", err)
 	}
 	var digest [sha256.Size]byte
@@ -440,7 +440,7 @@ func getBuildInfo(src []byte) graphBuildInfo {
 func writeUint8s(writer io.Writer, values uint8Values, buffer []byte) error {
 	for offset := 0; offset < values.Len(); {
 		n := values.CopyTo(buffer, offset)
-		if err := writeAll(writer, buffer[:n]); err != nil {
+		if err := format.WriteAll(writer, buffer[:n]); err != nil {
 			return err
 		}
 		offset += n
@@ -454,7 +454,7 @@ func writeUint32s(writer io.Writer, values uint32Values, buffer []byte, wordBuff
 		for i := 0; i < n; i++ {
 			binary.LittleEndian.PutUint32(buffer[i*4:], wordBuffer[i])
 		}
-		if err := writeAll(writer, buffer[:n*4]); err != nil {
+		if err := format.WriteAll(writer, buffer[:n*4]); err != nil {
 			return err
 		}
 		offset += n

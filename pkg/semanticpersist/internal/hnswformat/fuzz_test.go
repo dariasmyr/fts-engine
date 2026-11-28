@@ -10,18 +10,18 @@ func FuzzDecodeVectorFile(f *testing.F) {
 	f.Add(seed)
 	f.Add([]byte("SVEC"))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		decoded, _, err := DecodeVectorFile(context.Background(), data, limits)
+		matrix, _, err := DecodeVectorFile(context.Background(), data, limits)
 		if err != nil {
 			return
 		}
-		if decoded.Matrix == nil {
+		if matrix == nil {
 			t.Fatal("decoded vector store is nil")
 		}
-		dimensions := decoded.Matrix.Spec().Dimensions()
+		dimensions := matrix.Spec().Dimensions()
 		if dimensions <= 0 || dimensions > limits.MaxDimensions {
 			t.Fatalf("decoded vector shape: dimensions=%d", dimensions)
 		}
-		if decoded.Matrix.Len() > limits.MaxVectors {
+		if matrix.Len() > limits.MaxVectors {
 			t.Fatalf("decoded vector count exceeds limit")
 		}
 	})

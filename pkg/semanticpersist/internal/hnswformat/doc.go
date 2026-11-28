@@ -1,6 +1,7 @@
-// Package hnswformat encodes and decodes immutable HNSW segment files.
+// Package hnswformat encodes and decodes the vector side of immutable HNSW
+// segment files.
 //
-// It owns the coupled vector and graph formats plus conversion between the
-// validated graph representation and vector/hnsw indexes. Filesystem object
-// lifecycle remains the responsibility of semanticpersist.
+// The SVEC format includes the semantic search maxK policy and therefore does
+// not belong to the general vector package. The graph format is owned by
+// vector/hnsw. Filesystem object lifecycle remains in semanticpersist.
 package hnswformat

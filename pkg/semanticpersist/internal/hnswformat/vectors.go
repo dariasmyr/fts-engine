@@ -35,11 +35,6 @@ const (
 	vectorHeaderTailOffset          = 32
 )
 
-// VectorData is the in-memory payload reconstructed from an SVEC file.
-type VectorData struct {
-	Matrix *vector.Matrix
-}
-
 // WriteVectorFile writes one canonical SVEC file and returns its persisted identity.
 func WriteVectorFile(
 	ctx context.Context,
@@ -92,7 +87,7 @@ func WriteVectorFile(
 	crc := crc32.NewIEEE()
 	identity := sha256.New()
 	body := io.MultiWriter(writer, crc, identity)
-	if err := writeAll(body, header); err != nil {
+	if err := format.WriteAll(body, header); err != nil {
 		return FileMetadata{}, fmt.Errorf("hnswformat: write vector header: %w", err)
 	}
 
@@ -112,7 +107,7 @@ func WriteVectorFile(
 		for i, value := range scratch {
 			binary.LittleEndian.PutUint32(encoded[i*float32ByteSize:(i+1)*float32ByteSize], math.Float32bits(value))
 		}
-		if err := writeAll(body, encoded); err != nil {
+		if err := format.WriteAll(body, encoded); err != nil {
 			return FileMetadata{}, fmt.Errorf("hnswformat: write vectors: %w", err)
 		}
 	}
@@ -120,7 +115,7 @@ func WriteVectorFile(
 	checksum := crc.Sum32()
 	var footer [vectorFooterSize]byte
 	binary.LittleEndian.PutUint32(footer[:], checksum)
-	if err := writeAll(io.MultiWriter(writer, identity), footer[:]); err != nil {
+	if err := format.WriteAll(io.MultiWriter(writer, identity), footer[:]); err != nil {
 		return FileMetadata{}, fmt.Errorf("hnswformat: write vector checksum: %w", err)
 	}
 
@@ -128,32 +123,32 @@ func WriteVectorFile(
 	if !ok {
 		return FileMetadata{}, ErrLimitExceeded
 	}
-	metadata := FileMetadata{FileRef: FileRef{Size: totalSize}, CRC32: checksum}
+	metadata := FileMetadata{FileRef: format.FileRef{Size: totalSize}, CRC32: checksum}
 	copy(metadata.SHA256[:], identity.Sum(nil))
 	return metadata, nil
 }
 
 // DecodeVectorFile validates and decodes one complete SVEC file.
-func DecodeVectorFile(ctx context.Context, data []byte, limits Config) (VectorData, FileMetadata, error) {
+func DecodeVectorFile(ctx context.Context, data []byte, limits Config) (*vector.Matrix, FileMetadata, error) {
 	if ctx == nil {
-		return VectorData{}, FileMetadata{}, vector.ErrNilContext
+		return nil, FileMetadata{}, vector.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
-		return VectorData{}, FileMetadata{}, err
+		return nil, FileMetadata{}, err
 	}
 	if err := limits.validate(); err != nil {
-		return VectorData{}, FileMetadata{}, err
+		return nil, FileMetadata{}, err
 	}
 	if len(data) < vectorHeaderSize+vectorFooterSize || string(data[vectorHeaderMagicOffset:vectorHeaderVersionOffset]) != vectorMagic {
-		return VectorData{}, FileMetadata{}, ErrCorrupt
+		return nil, FileMetadata{}, ErrCorrupt
 	}
 	if binary.LittleEndian.Uint16(data[vectorHeaderVersionOffset:vectorHeaderSizeOffset]) != vectorVersion {
-		return VectorData{}, FileMetadata{}, ErrUnsupportedVersion
+		return nil, FileMetadata{}, ErrUnsupportedVersion
 	}
 	if binary.LittleEndian.Uint16(data[vectorHeaderSizeOffset:vectorHeaderDimensionsOffset]) != vectorHeaderSize ||
 		data[vectorHeaderReservedOffset] != 0 || data[vectorHeaderReservedOffset+1] != 0 ||
 		binary.LittleEndian.Uint64(data[vectorHeaderTailOffset:vectorHeaderSize]) != 0 {
-		return VectorData{}, FileMetadata{}, ErrCorrupt
+		return nil, FileMetadata{}, ErrCorrupt
 	}
 
 	body := data[:len(data)-vectorFooterSize]
@@ -161,10 +156,10 @@ func DecodeVectorFile(ctx context.Context, data []byte, limits Config) (VectorDa
 	checksum := binary.LittleEndian.Uint32(footer)
 	actualChecksum, identity, err := vectorFileHashes(ctx, body, footer)
 	if err != nil {
-		return VectorData{}, FileMetadata{}, err
+		return nil, FileMetadata{}, err
 	}
 	if actualChecksum != checksum {
-		return VectorData{}, FileMetadata{}, ErrCorrupt
+		return nil, FileMetadata{}, ErrCorrupt
 	}
 
 	dimensions := int(binary.LittleEndian.Uint32(data[vectorHeaderDimensionsOffset:vectorHeaderMetricOffset]))
@@ -177,42 +172,42 @@ func DecodeVectorFile(ctx context.Context, data []byte, limits Config) (VectorDa
 		count > uint64(limits.MaxVectors) ||
 		maxK == 0 || maxK > uint64(limits.MaxK) ||
 		vectorBytes > limits.MaxVectorBytes {
-		return VectorData{}, FileMetadata{}, ErrLimitExceeded
+		return nil, FileMetadata{}, ErrLimitExceeded
 	}
 
 	expectedComponents, ok := format.CheckedMultiplyUint64(count, uint64(dimensions))
 	if !ok || expectedComponents > uint64(math.MaxInt) {
-		return VectorData{}, FileMetadata{}, ErrLimitExceeded
+		return nil, FileMetadata{}, ErrLimitExceeded
 	}
 	expectedBytes, ok := format.CheckedMultiplyUint64(expectedComponents, float32ByteSize)
 	if !ok {
-		return VectorData{}, FileMetadata{}, ErrLimitExceeded
+		return nil, FileMetadata{}, ErrLimitExceeded
 	}
 	if expectedBytes != vectorBytes {
-		return VectorData{}, FileMetadata{}, ErrCorrupt
+		return nil, FileMetadata{}, ErrCorrupt
 	}
 	expectedSize, ok := format.CheckedAddUint64(uint64(vectorHeaderSize+vectorFooterSize), vectorBytes)
 	if !ok {
-		return VectorData{}, FileMetadata{}, ErrLimitExceeded
+		return nil, FileMetadata{}, ErrLimitExceeded
 	}
 	if expectedSize != uint64(len(data)) {
-		return VectorData{}, FileMetadata{}, ErrCorrupt
+		return nil, FileMetadata{}, ErrCorrupt
 	}
 
 	spec, err := vector.NewSpec(dimensions, metric)
 	if err != nil || spec.Normalization() != normalization {
-		return VectorData{}, FileMetadata{}, ErrCorrupt
+		return nil, FileMetadata{}, ErrCorrupt
 	}
 
 	builder, err := vector.NewMatrixBuilder(dimensions, metric, int(count))
 	if err != nil {
-		return VectorData{}, FileMetadata{}, ErrCorrupt
+		return nil, FileMetadata{}, ErrCorrupt
 	}
 	row := make([]float32, dimensions)
 	payload := data[vectorHeaderSize : len(data)-vectorFooterSize]
 	for rowIndex := range int(count) {
 		if err := contextcheck.PeriodicError(ctx, rowIndex); err != nil {
-			return VectorData{}, FileMetadata{}, err
+			return nil, FileMetadata{}, err
 		}
 		componentOffset := rowIndex * dimensions
 		for component := range dimensions {
@@ -221,22 +216,22 @@ func DecodeVectorFile(ctx context.Context, data []byte, limits Config) (VectorDa
 			row[component] = math.Float32frombits(bits)
 		}
 		if err := builder.AddCanonical(row); err != nil {
-			return VectorData{}, FileMetadata{}, codecErrorf(ErrCorrupt, "vector row %d is invalid: %v", rowIndex, err)
+			return nil, FileMetadata{}, codecErrorf(ErrCorrupt, "vector row %d is invalid: %v", rowIndex, err)
 		}
 	}
 	store, err := builder.Build()
 	if err != nil {
-		return VectorData{}, FileMetadata{}, codecErrorf(ErrCorrupt, "vector matrix is invalid: %v", err)
+		return nil, FileMetadata{}, codecErrorf(ErrCorrupt, "vector matrix is invalid: %v", err)
 	}
 
 	metadata := FileMetadata{
-		FileRef: FileRef{Size: uint64(len(data)), SHA256: identity},
+		FileRef: format.FileRef{Size: uint64(len(data)), SHA256: identity},
 		CRC32:   checksum,
 	}
 	if err := ctx.Err(); err != nil {
-		return VectorData{}, FileMetadata{}, err
+		return nil, FileMetadata{}, err
 	}
-	return VectorData{Matrix: store}, metadata, nil
+	return store, metadata, nil
 }
 
 func vectorFileHashes(ctx context.Context, body, footer []byte) (uint32, [sha256.Size]byte, error) {
