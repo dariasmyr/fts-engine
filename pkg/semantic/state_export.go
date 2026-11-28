@@ -119,17 +119,14 @@ func Restore(ctx context.Context, state CommittedIndexState) (*Index, error) {
 		return nil, err
 	}
 
-	config, err := state.Config.normalized()
-	if err != nil {
-		return nil, err
-	}
-	if config != state.Config {
+	if err := state.Config.ValidateCanonical(); err != nil {
 		return nil, ErrInvalidConfig
 	}
+	config := state.Config
 	if state.ID == (IndexID{}) || state.NextSegmentID == 0 {
 		return nil, ErrInternalState
 	}
-	if len(state.Segments) > config.runtimeLimits().lifecycle.maxSegments {
+	if len(state.Segments) > config.Operational.Capacity.MaxSegments {
 		return nil, ErrCapacityExceeded
 	}
 
@@ -211,7 +208,6 @@ func Restore(ctx context.Context, state CommittedIndexState) (*Index, error) {
 
 	hnswConfig := config.hnswConfig()
 
-	limits := config.runtimeLimits()
 	if err := validateLoadedSegments(ctx, views); err != nil {
 		return nil, err
 	}
@@ -220,25 +216,24 @@ func Restore(ctx context.Context, state CommittedIndexState) (*Index, error) {
 		state.Revision,
 		views,
 		spec,
-		limits.search,
-		limits.results,
+		config.Operational.Search,
 		hnswConfig.Search,
 	)
 	if err != nil {
 		return nil, err
 	}
-	if view.liveCount > limits.capacity.maxLiveVectors {
+	if view.liveCount > config.Operational.Capacity.MaxLiveVectors {
 		return nil, ErrCapacityExceeded
 	}
 	staleCount := 0
 	for _, view := range views {
 		staleCount += view.segment.len() - view.liveness.AllowedOrdinalCount()
 	}
-	if staleCount > limits.capacity.maxStaleVectors {
+	if staleCount > config.Operational.Capacity.MaxStaleVectors {
 		return nil, ErrCapacityExceeded
 	}
 	for _, version := range documents {
-		if version.count > limits.ingestion.maxChunksPerDocument {
+		if version.count > config.Operational.Ingestion.MaxChunksPerDocument {
 			return nil, ErrInvalidSegment
 		}
 	}
@@ -251,7 +246,6 @@ func Restore(ctx context.Context, state CommittedIndexState) (*Index, error) {
 		mutationGate: make(chan struct{}, 1),
 		id:           state.ID,
 		config:       config,
-		limits:       limits,
 		spec:         spec,
 		state: indexState{
 			view:                 view,

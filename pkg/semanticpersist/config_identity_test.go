@@ -281,11 +281,7 @@ func TestSaveRejectsPipelineAndPersistenceModeChanges(t *testing.T) {
 		changedConfig := config
 		changedConfig.Pipeline.Operational.Encoding.MaxSourceBytes++
 		changedIndex := serviceIndexCopy(t, ctx, semanticService)
-		changedService, _, err := service.Load(ctx, lineageTestLoader{state: service.LoadedState{
-			Index:        changedIndex,
-			Pipeline:     changedConfig.Pipeline,
-			GenerationID: 1,
-		}}, client)
+		changedService, err := service.Restore(changedIndex, client, changedConfig.Pipeline)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -328,26 +324,6 @@ func serviceIndexCopy(t *testing.T, ctx context.Context, semanticService *servic
 		t.Fatal(err)
 	}
 	return index
-}
-
-type lineageTestLoader struct{ state service.LoadedState }
-
-func (l lineageTestLoader) LoadServiceState(
-	ctx context.Context,
-	preflight service.RestorePreflight,
-) (service.LoadedState, error) {
-	if err := ctx.Err(); err != nil {
-		return service.LoadedState{}, err
-	}
-	if err := preflight(service.RestoreMetadata{
-		IndexID:      l.state.Index.ID(),
-		GenerationID: l.state.GenerationID,
-		IndexConfig:  l.state.Index.Config(),
-		Pipeline:     l.state.Pipeline,
-	}); err != nil {
-		return service.LoadedState{}, err
-	}
-	return l.state, nil
 }
 
 func directoryEntryNames(t *testing.T, directory string) []string {

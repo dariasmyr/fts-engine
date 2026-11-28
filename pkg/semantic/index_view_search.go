@@ -21,7 +21,7 @@ func (s *IndexView) Search(
 	if err := s.validateSearchLimits(ctx, k, config); err != nil {
 		return DocumentSearchResult{}, err
 	}
-	if len(queryChunks) == 0 || len(queryChunks) > s.searchLimits.maxQueryChunks {
+	if len(queryChunks) == 0 || len(queryChunks) > s.searchLimits.MaxQueryChunks {
 		return DocumentSearchResult{}, ErrInvalidQuery
 	}
 
@@ -60,7 +60,7 @@ func (s *IndexView) searchValueQueries(
 		ctx,
 		candidates,
 		k,
-		s.resultLimits.maxChunksPerDocumentHit,
+		s.searchLimits.MaxChunksPerResult,
 	)
 	if err != nil {
 		return DocumentSearchResult{}, err

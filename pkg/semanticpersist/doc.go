@@ -3,7 +3,7 @@
 //
 // Save persists one already committed raw index generation. SaveService and
 // CommitAndSaveService also persist the model-backed PipelineConfig required by
-// service.Load with a Loader. CommitAndSave and CommitAndSaveService prepare the
+// LoadService. CommitAndSave and CommitAndSaveService prepare the
 // pending revision under the Index mutation gate and publish it only after
 // persistence. Loading owns no persistent filesystem resources.
 //
@@ -112,13 +112,13 @@
 //
 // # Concurrency
 //
-// CommitAndSave, Save, Load, Loader.LoadServiceState, RecoverGeneration, and
+// CommitAndSave, Save, Load, LoadService, RecoverGeneration, and
 // Prune hold an exclusive filesystem lock for the duration of their filesystem
 // operation. This prevents CURRENT replacement or pruning while a generation
 // is being loaded.
 //
 // Writable locking is supported on Linux, macOS, and FreeBSD. On Windows and
-// other platforms CommitAndSave, Save, Load, Loader.LoadServiceState,
+// other platforms CommitAndSave, Save, Load, LoadService,
 // RecoverGeneration, and Prune return ErrLockUnsupported. This is intentionally
 // stricter than ftspersist, which has a Windows LockFileEx implementation.
 //

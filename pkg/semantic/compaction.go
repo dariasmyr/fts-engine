@@ -7,6 +7,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
 	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
 // Compact rewrites all live rows from the in-memory committed view into at most
@@ -27,7 +28,7 @@ func (i *Index) Compact(ctx context.Context) error {
 	i.stateMu.RLock()
 	preconditions := i.candidatePreconditionsLocked()
 	view := preconditions.base
-	config := i.config
+	hnswConfig := i.config.hnswConfig()
 	segmentID := preconditions.segmentID
 	hasPending := preconditions.revision != view.revision
 	i.stateMu.RUnlock()
@@ -48,9 +49,7 @@ func (i *Index) Compact(ctx context.Context) error {
 	if view.liveCount > 0 && segmentID == SegmentID(math.MaxUint64) {
 		return ErrSegmentIDExhausted
 	}
-	compactedView, locations, allocatedSegment, err := compactView(
-		ctx, view, segmentID, config,
-	)
+	compactedView, locations, allocatedSegment, err := compactView(ctx, view, segmentID, hnswConfig)
 	if err != nil {
 		return err
 	}
@@ -71,7 +70,12 @@ func (i *Index) Compact(ctx context.Context) error {
 	return nil
 }
 
-func compactView(ctx context.Context, view *IndexView, segmentID SegmentID, config IndexConfig) (*IndexView, locationTable, bool, error) {
+func compactView(
+	ctx context.Context,
+	view *IndexView,
+	segmentID SegmentID,
+	config hnsw.Config,
+) (*IndexView, locationTable, bool, error) {
 	var compacted *segment
 	if view.liveCount > 0 {
 		var err error
@@ -100,15 +104,13 @@ func compactView(ctx context.Context, view *IndexView, segmentID SegmentID, conf
 			liveness: ordinalset.Full(uint32(compacted.len())),
 		}}
 	}
-	hnswConfig := config.hnswConfig()
 	compactedView, err := newIndexView(
 		ctx,
 		view.revision,
 		segments,
 		view.spec,
-		config.runtimeLimits().search,
-		config.runtimeLimits().results,
-		hnswConfig.Search,
+		view.searchLimits,
+		view.searchConfig,
 	)
 	if err != nil {
 		return nil, nil, false, err
@@ -116,12 +118,17 @@ func compactView(ctx context.Context, view *IndexView, segmentID SegmentID, conf
 	return compactedView, locations, compacted != nil, nil
 }
 
-func buildCompactedSegment(ctx context.Context, view *IndexView, segmentID SegmentID, config IndexConfig) (*segment, error) {
+func buildCompactedSegment(
+	ctx context.Context,
+	view *IndexView,
+	segmentID SegmentID,
+	config hnsw.Config,
+) (*segment, error) {
 	store, liveRows, err := materializeLiveRows(ctx, view)
 	if err != nil {
 		return nil, err
 	}
-	return buildSegment(ctx, segmentID, view.spec, store, liveRows, config.hnswConfig())
+	return buildSegment(ctx, segmentID, view.spec, store, liveRows, config)
 }
 
 func materializeLiveRows(ctx context.Context, view *IndexView) (*vector.Matrix, []VectorRow, error) {

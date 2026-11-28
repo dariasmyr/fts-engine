@@ -1,7 +1,10 @@
 package semanticpersist
 
 import (
+	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -82,5 +85,56 @@ func TestValidateFormatStateRejectsRuntimeContractMismatch(t *testing.T) {
 	state.Config.Metric = 255
 	if err := validateFormatState(state); !errors.Is(err, generationformat.ErrCorrupt) {
 		t.Fatalf("validateFormatState() error = %v, want ErrCorrupt", err)
+	}
+}
+
+func TestSaveValidatesCommittedStateBeforeCreatingStorage(t *testing.T) {
+	ctx := context.Background()
+	index := newTestIndex(t)
+	addTestDocumentSegment(t, ctx, index, "doc", []float32{1, 2})
+	state, err := index.ExportState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := newSettings(Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name   string
+		mutate func(*semantic.CommittedIndexState)
+		want   error
+	}{
+		{
+			name: "invalid wire metadata",
+			mutate: func(candidate *semantic.CommittedIndexState) {
+				candidate.Segments[0].Rows[0].VectorID = 0
+			},
+			want: ErrCorrupt,
+		},
+		{
+			name: "missing physical index",
+			mutate: func(candidate *semantic.CommittedIndexState) {
+				candidate.Segments[0].Index = nil
+			},
+			want: ErrLimitExceeded,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			candidate := *state
+			candidate.Segments = append([]semantic.SegmentState(nil), state.Segments...)
+			candidate.Segments[0].Rows = append([]semantic.VectorRow(nil), state.Segments[0].Rows...)
+			tt.mutate(&candidate)
+			root := filepath.Join(t.TempDir(), "store")
+
+			if _, err := saveCommittedState(ctx, root, &candidate, nil, 0, cfg); !errors.Is(err, tt.want) {
+				t.Fatalf("saveCommittedState() error = %v, want %v", err, tt.want)
+			}
+			if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("storage root error = %v, want os.ErrNotExist", err)
+			}
+		})
 	}
 }

@@ -61,11 +61,11 @@ func TestRecoverGenerationRejectsDifferentIndexLineage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	candidate, err := buildPersistenceState(ctx, candidateState, nil)
+	cfg, err := newSettings(Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := newSettings(Limits{})
+	stateData, stateRef, err := encodeCommittedState(ctx, candidateState, nil, cfg.limits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,10 @@ func TestRecoverGenerationRejectsDifferentIndexLineage(t *testing.T) {
 	if _, err := newGenerationFiles(newLayout(root), cfg).write(
 		ctx,
 		candidateID,
-		candidate.state,
+		stateData,
+		stateRef,
+		candidateState.Config.Dimensions,
+		len(candidateState.Segments),
 		nil,
 	); err != nil {
 		t.Fatal(err)

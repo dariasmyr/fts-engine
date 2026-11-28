@@ -13,50 +13,47 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
-type segmentSource struct {
-	state semantic.SegmentState
-}
-
-type persistenceState struct {
-	state    generationformat.IndexState
-	segments []segmentSource
-}
-
-func buildPersistenceState(
+func encodeCommittedState(
 	ctx context.Context,
 	committed *semantic.CommittedIndexState,
 	pipeline *service.PipelineConfig,
-) (persistenceState, error) {
+	limits Limits,
+) ([]byte, generationformat.FileRef, error) {
 	if committed == nil {
-		return persistenceState{}, ErrCorrupt
+		return nil, generationformat.FileRef{}, ErrCorrupt
 	}
 	segments := committed.Segments
-	result := persistenceState{
-		state: generationformat.IndexState{
-			ID:                   [16]byte(committed.ID),
-			Config:               indexConfigToFormat(committed.Config),
-			Revision:             uint64(committed.Revision),
-			MaxAllocatedVectorID: uint64(committed.MaxAllocatedVectorID),
-			NextSegmentID:        uint64(committed.NextSegmentID),
-			Segments:             make([]generationformat.SegmentState, len(segments)),
-		},
-		segments: make([]segmentSource, len(segments)),
+	state := generationformat.IndexState{
+		ID:                   [16]byte(committed.ID),
+		Config:               indexConfigToFormat(committed.Config),
+		Revision:             uint64(committed.Revision),
+		MaxAllocatedVectorID: uint64(committed.MaxAllocatedVectorID),
+		NextSegmentID:        uint64(committed.NextSegmentID),
+		Segments:             make([]generationformat.SegmentState, len(segments)),
 	}
 	if pipeline != nil {
 		config := pipelineConfigToFormat(*pipeline)
-		result.state.Pipeline = &config
+		state.Pipeline = &config
 	}
 	for i, segment := range segments {
 		if err := ctx.Err(); err != nil {
-			return persistenceState{}, err
+			return nil, generationformat.FileRef{}, err
 		}
-		result.segments[i] = segmentSource{state: segment}
-		result.state.Segments[i] = segmentStateToFormat(segment)
+		state.Segments[i] = segmentStateToFormat(segment)
 	}
-	if err := validateFormatState(result.state); err != nil {
-		return persistenceState{}, mapFormatError(err)
+	if err := validateFormatState(state); err != nil {
+		return nil, generationformat.FileRef{}, mapFormatError(err)
 	}
-	return result, nil
+	data, ref, err := generationformat.EncodeState(state, generationFormatConfig(limits))
+	if err != nil {
+		return nil, generationformat.FileRef{}, mapFormatError(err)
+	}
+	for _, segment := range segments {
+		if err := validateSegmentData(segment, committed.Config, limits); err != nil {
+			return nil, generationformat.FileRef{}, err
+		}
+	}
+	return data, ref, nil
 }
 
 func restoreIndex(

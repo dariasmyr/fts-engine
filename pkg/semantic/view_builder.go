@@ -69,7 +69,6 @@ func buildCommittedView(ctx context.Context, base *IndexView, locations location
 		segments,
 		base.spec,
 		base.searchLimits,
-		base.resultLimits,
 		base.searchConfig,
 	)
 	if err != nil {

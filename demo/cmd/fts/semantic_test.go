@@ -119,16 +119,12 @@ func TestPopulateSemanticDocumentsCheckpointsAndResumes(t *testing.T) {
 		t.Fatalf("generation = %d, want 2", runtimeState.generation.ID)
 	}
 
-	loader, err := semanticpersist.NewLoader(root, semanticpersist.LoadOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	loaded, generationID, err := service.Load(t.Context(), loader, client)
+	loaded, generation, err := semanticpersist.LoadService(t.Context(), root, client, semanticpersist.LoadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	resumed := &semanticRuntime{
-		service: loaded, generation: semanticpersist.Generation{ID: generationID},
+		service: loaded, generation: generation,
 		persistencePath: root, persistence: true, saveOnBuild: true,
 		workers: 2, checkpointDocs: 2, loadedFromDisk: true,
 	}

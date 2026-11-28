@@ -23,7 +23,7 @@ func (s *IndexView) collectChunkCandidates(
 		chunkID    ChunkID
 	}
 	result := DocumentSearchResult{Stats: hnsw.SearchStats{Termination: hnsw.TerminationComplete}}
-	candidateBudget, _ := resolveCandidateBudget(config.CandidateChunks, s.searchLimits.maxChunkCandidates)
+	candidateBudget, _ := resolveCandidateBudget(config.CandidateChunks, s.searchLimits.MaxCandidateChunks)
 	visitBudget := config.VisitLimit
 	if visitBudget == 0 {
 		visitBudget = s.searchConfig.VisitLimit

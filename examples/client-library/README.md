@@ -46,7 +46,7 @@ Standalone examples:
 - `rank-profile/main.go` - multi-field ranking with weighted field scoring
 - `hnsw-matrix/main.go` - direct HNSW use with the concrete in-memory `vector.Matrix`
 - `semantic-commit/main.go` - mutable document search and explicit `Commit` visibility
-- `semantic-persistence/main.go` - `service.New`, `CommitAndSaveService`, `Inspect`, mismatch rejection, and `service.Load`
+- `semantic-persistence/main.go` - `service.New`, `CommitAndSaveService`, `Inspect`, mismatch rejection, and `semanticpersist.LoadService`
 - `semantic-index-persistence/main.go` - raw `Index` persistence with `CommitAndSave`, `Load`, and request-local `QueryConfig`
 - `semantic-ollama/main.go` - external Ollama embeddings with separate document and query prompts
 

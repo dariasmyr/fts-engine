@@ -30,20 +30,26 @@ func newGenerationFiles(l layout, cfg settings) generationFiles {
 	return generationFiles{layout: l, limits: cfg.limits, checkpoints: cfg.checkpoints}
 }
 
-func (s generationFiles) write(ctx context.Context, id uint64, state generationformat.IndexState, segments []generationformat.SegmentRef) (persistedGeneration, error) {
-	if id == 0 || len(state.Segments) != len(segments) {
-		return persistedGeneration{}, ErrCorrupt
-	}
-	if err := validateFormatState(state); err != nil {
-		return persistedGeneration{}, mapFormatError(err)
+func (s generationFiles) write(
+	ctx context.Context,
+	id uint64,
+	stateData []byte,
+	stateRef generationformat.FileRef,
+	dimensions int,
+	stateSegmentCount int,
+	segments []generationformat.SegmentRef,
+) (generationformat.FileRef, error) {
+	if id == 0 || dimensions <= 0 || stateSegmentCount != len(segments) ||
+		stateRef.Size != uint64(len(stateData)) || stateRef.SHA256 != sha256.Sum256(stateData) {
+		return generationformat.FileRef{}, ErrCorrupt
 	}
 	manifestPreview := generationformat.GenerationManifest{GenerationID: id, Segments: segments}
 	if err := validateManifestObjectRefs(manifestPreview); err != nil {
-		return persistedGeneration{}, err
+		return generationformat.FileRef{}, err
 	}
 	generationTemp, err := os.MkdirTemp(s.layout.generations, ".tmp-gen-")
 	if err != nil {
-		return persistedGeneration{}, fmt.Errorf("semanticpersist: create generation temp: %w", err)
+		return generationformat.FileRef{}, fmt.Errorf("semanticpersist: create generation temp: %w", err)
 	}
 	owned := true
 	defer func() {
@@ -53,66 +59,62 @@ func (s generationFiles) write(ctx context.Context, id uint64, state generationf
 	}()
 
 	if err := s.checkpoints.before(ctx, checkpointWriteState); err != nil {
-		return persistedGeneration{}, err
-	}
-	stateData, stateRef, err := generationformat.EncodeState(state, generationFormatConfig(s.limits))
-	if err != nil {
-		return persistedGeneration{}, mapFormatError(err)
+		return generationformat.FileRef{}, err
 	}
 	if err := writeDataFile(filepath.Join(generationTemp, stateFileName), stateData); err != nil {
-		return persistedGeneration{}, err
+		return generationformat.FileRef{}, err
 	}
 	if err := s.checkpoints.after(checkpointWriteState); err != nil {
-		return persistedGeneration{}, err
+		return generationformat.FileRef{}, err
 	}
 
 	manifest := generationformat.GenerationManifest{GenerationID: id, State: stateRef, Segments: segments}
 	if err := s.checkpoints.before(ctx, checkpointWriteManifest); err != nil {
-		return persistedGeneration{}, err
+		return generationformat.FileRef{}, err
 	}
 	manifestData, manifestRef, err := generationformat.EncodeManifest(manifest, generationFormatConfig(s.limits))
 	if err != nil {
-		return persistedGeneration{}, mapFormatError(err)
+		return generationformat.FileRef{}, mapFormatError(err)
 	}
-	if err := validateOpenReferences(uint64(len(manifestData)), manifest, state.Config.Dimensions, s.limits); err != nil {
-		return persistedGeneration{}, err
+	if err := validateOpenReferences(uint64(len(manifestData)), manifest, dimensions, s.limits); err != nil {
+		return generationformat.FileRef{}, err
 	}
 	if err := writeDataFile(filepath.Join(generationTemp, manifestFileName), manifestData); err != nil {
-		return persistedGeneration{}, err
+		return generationformat.FileRef{}, err
 	}
 	if err := s.checkpoints.after(checkpointWriteManifest); err != nil {
-		return persistedGeneration{}, err
+		return generationformat.FileRef{}, err
 	}
 
 	if err := s.checkpoints.before(ctx, checkpointSyncGeneration); err != nil {
-		return persistedGeneration{}, err
+		return generationformat.FileRef{}, err
 	}
 	if err := persistfs.SyncDirectory(generationTemp); err != nil {
-		return persistedGeneration{}, err
+		return generationformat.FileRef{}, err
 	}
 	if err := s.checkpoints.after(checkpointSyncGeneration); err != nil {
-		return persistedGeneration{}, err
+		return generationformat.FileRef{}, err
 	}
 	finalPath := s.layout.generation(id)
 	if _, err := os.Lstat(finalPath); err == nil {
-		return persistedGeneration{}, ErrGenerationExists
+		return generationformat.FileRef{}, ErrGenerationExists
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return persistedGeneration{}, err
+		return generationformat.FileRef{}, err
 	}
 	if err := s.checkpoints.before(ctx, checkpointRenameGeneration); err != nil {
-		return persistedGeneration{}, err
+		return generationformat.FileRef{}, err
 	}
 	if err := os.Rename(generationTemp, finalPath); err != nil {
-		return persistedGeneration{}, fmt.Errorf("semanticpersist: install generation: %w", err)
+		return generationformat.FileRef{}, fmt.Errorf("semanticpersist: install generation: %w", err)
 	}
 	owned = false
 	if err := persistfs.SyncDirectory(s.layout.generations); err != nil {
-		return persistedGeneration{}, err
+		return generationformat.FileRef{}, err
 	}
 	if err := s.checkpoints.after(checkpointRenameGeneration); err != nil {
-		return persistedGeneration{}, err
+		return generationformat.FileRef{}, err
 	}
-	return persistedGeneration{id: id, manifest: manifest, manifestRef: manifestRef, state: state}, nil
+	return manifestRef, nil
 }
 
 func (s generationFiles) open(ctx context.Context, id uint64, expectedHash *[sha256.Size]byte) (persistedGeneration, error) {

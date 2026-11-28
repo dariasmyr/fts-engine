@@ -25,14 +25,13 @@ type Index struct {
 
 	id     IndexID
 	config IndexConfig
-	limits indexLimits
 	spec   vector.Spec
 	state  indexState
 }
 
 // NewIndex constructs an empty in-memory semantic index.
 func NewIndex(config IndexConfig) (*Index, error) {
-	config, err := config.normalized()
+	config, err := config.NormalizeForNew()
 	if err != nil {
 		return nil, err
 	}
@@ -42,14 +41,12 @@ func NewIndex(config IndexConfig) (*Index, error) {
 	}
 	hnswConfig := config.hnswConfig()
 
-	limits := config.runtimeLimits()
 	view, err := newIndexView(
 		context.Background(),
 		0,
 		nil,
 		spec,
-		limits.search,
-		limits.results,
+		config.Operational.Search,
 		hnswConfig.Search,
 	)
 	if err != nil {
@@ -63,7 +60,6 @@ func NewIndex(config IndexConfig) (*Index, error) {
 		mutationGate: make(chan struct{}, 1),
 		id:           id,
 		config:       config,
-		limits:       limits,
 		spec:         spec,
 		state: indexState{
 			view:          view,
@@ -89,7 +85,7 @@ func (i *Index) AddDocument(ctx context.Context, docID fts.DocID, batch []ChunkE
 		return err
 	}
 	err = i.applyMutation(ctx, func(state *indexState) error {
-		return state.addDocument(docID, chunks, i.limits.capacity)
+		return state.addDocument(docID, chunks, i.config.Operational.Capacity)
 	})
 	if err == ErrDocumentExists {
 		return fmt.Errorf("%w: %s", err, docID)
@@ -105,7 +101,7 @@ func (i *Index) ReplaceDocument(ctx context.Context, docID fts.DocID, batch []Ch
 		return err
 	}
 	err = i.applyMutation(ctx, func(state *indexState) error {
-		return state.replaceDocument(docID, chunks, i.limits.capacity)
+		return state.replaceDocument(docID, chunks, i.config.Operational.Capacity)
 	})
 	if err == ErrDocumentNotFound {
 		return fmt.Errorf("%w: %s", err, docID)
@@ -168,7 +164,7 @@ func (i *Index) prepareBatch(ctx context.Context, docID fts.DocID, batch []Chunk
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if len(batch) == 0 || len(batch) > i.limits.ingestion.maxChunksPerDocument {
+	if len(batch) == 0 || len(batch) > i.config.Operational.Ingestion.MaxChunksPerDocument {
 		return nil, ErrInvalidBatch
 	}
 	if docID == "" {

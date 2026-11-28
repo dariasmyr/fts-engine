@@ -14,7 +14,39 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
+
+func TestServiceLoadRejectsInvalidArguments(t *testing.T) {
+	client := persistentTestClient(t, "v1")
+	tests := []struct {
+		name   string
+		ctx    context.Context
+		root   string
+		client embedding.Client
+		want   error
+	}{
+		{name: "nil context", root: t.TempDir(), client: client, want: vector.ErrNilContext},
+		{name: "empty root", ctx: t.Context(), client: client, want: semanticpersist.ErrCorrupt},
+		{name: "nil client", ctx: t.Context(), root: t.TempDir(), want: service.ErrModelServiceUnavailable},
+		{name: "invalid client model", ctx: t.Context(), root: t.TempDir(), client: invalidPersistenceClient{}, want: service.ErrModelServiceUnavailable},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, _, err := semanticpersist.LoadService(tt.ctx, tt.root, tt.client, semanticpersist.LoadOptions{}); !errors.Is(err, tt.want) {
+				t.Fatalf("LoadService() error = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
+type invalidPersistenceClient struct{}
+
+func (invalidPersistenceClient) Model() embedding.Model { return embedding.Model{} }
+
+func (invalidPersistenceClient) Embed(context.Context, []string) ([][]float32, error) {
+	return nil, nil
+}
 
 func TestCommitAndSaveServiceLoadRoundTrip(t *testing.T) {
 	ctx := t.Context()
@@ -43,18 +75,24 @@ func TestCommitAndSaveServiceLoadRoundTrip(t *testing.T) {
 		t.Fatalf("generation = %d, want 1", generation.ID)
 	}
 	assertSearchHit(t, semanticService, "alpha", "alpha")
+	savedState, err := semanticService.ExportState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	loader, err := semanticpersist.NewLoader(root, semanticpersist.LoadOptions{})
+	loaded, loadedGeneration, err := semanticpersist.LoadService(ctx, root, client, semanticpersist.LoadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	loaded, loadedGenerationID, err := service.Load(ctx, loader, client)
-	if err != nil {
-		t.Fatal(err)
-	}
-	loadedGeneration := semanticpersist.Generation{ID: loadedGenerationID}
 	if loadedGeneration != generation {
 		t.Fatalf("loaded generation = %d, want %d", loadedGeneration.ID, generation.ID)
+	}
+	loadedState, err := loaded.ExportState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loadedState.ID != savedState.ID {
+		t.Fatalf("loaded index ID = %x, want %x", loadedState.ID, savedState.ID)
 	}
 	assertSearchHit(t, loaded, "alpha", "alpha")
 
@@ -106,7 +144,7 @@ func TestServiceLoadRestoresSavedConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	loaded, _, err := loadPersistedService(
+	loaded, _, err := semanticpersist.LoadService(
 		ctx,
 		root,
 		client,
@@ -123,7 +161,7 @@ func TestServiceLoadRestoresSavedConfig(t *testing.T) {
 		t.Fatalf("loaded config = %+v, want saved %+v", loadedConfig, config)
 	}
 
-	_, _, err = loadPersistedService(
+	_, _, err = semanticpersist.LoadService(
 		ctx,
 		root,
 		persistentTestClient(t, "v2"),
@@ -160,11 +198,7 @@ func TestServiceLoadRoundTripsUnicodeMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	loader, err := semanticpersist.NewLoader(root, semanticpersist.LoadOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	loaded, _, err := service.Load(ctx, loader, client)
+	loaded, _, err := semanticpersist.LoadService(ctx, root, client, semanticpersist.LoadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +260,7 @@ func TestServiceLoadChecksModelBeforeSegmentObjects(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, err := loadPersistedService(
+	if _, _, err := semanticpersist.LoadService(
 		ctx,
 		root,
 		persistentTestClient(t, "v2"),
@@ -234,7 +268,7 @@ func TestServiceLoadChecksModelBeforeSegmentObjects(t *testing.T) {
 	); !errors.Is(err, service.ErrModelServiceUnavailable) {
 		t.Fatalf("ServiceLoad() mismatch error = %v, want service.ErrModelServiceUnavailable", err)
 	}
-	if _, _, err := loadPersistedService(
+	if _, _, err := semanticpersist.LoadService(
 		ctx,
 		root,
 		client,
@@ -283,7 +317,7 @@ func TestServiceLoadChecksMetadataBeforeModel(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, err := loadPersistedService(
+	if _, _, err := semanticpersist.LoadService(
 		ctx,
 		root,
 		persistentTestClient(t, "v2"),
@@ -310,7 +344,7 @@ func TestServiceLoadRejectsRawIndexGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, err := loadPersistedService(
+	if _, _, err := semanticpersist.LoadService(
 		ctx,
 		root,
 		client,
@@ -325,7 +359,7 @@ func TestServiceLoadPreservesCancellationAndPersistenceLimits(t *testing.T) {
 	config := persistentTestConfig(t, client)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, _, err := loadPersistedService(
+	if _, _, err := semanticpersist.LoadService(
 		ctx,
 		t.TempDir(),
 		client,
@@ -349,7 +383,7 @@ func TestServiceLoadPreservesCancellationAndPersistenceLimits(t *testing.T) {
 	}
 	limits := semanticpersist.DefaultLimits()
 	limits.MaxDimensions = 1
-	_, _, err = loadPersistedService(
+	_, _, err = semanticpersist.LoadService(
 		t.Context(),
 		root,
 		client,
@@ -391,20 +425,6 @@ func persistentTestConfig(t *testing.T, client embedding.Client) service.Config 
 		t.Fatal(err)
 	}
 	return config
-}
-
-func loadPersistedService(
-	ctx context.Context,
-	root string,
-	client embedding.Client,
-	options semanticpersist.LoadOptions,
-) (*service.Service, semanticpersist.Generation, error) {
-	loader, err := semanticpersist.NewLoader(root, options)
-	if err != nil {
-		return nil, semanticpersist.Generation{}, err
-	}
-	loaded, generationID, err := service.Load(ctx, loader, client)
-	return loaded, semanticpersist.Generation{ID: generationID}, err
 }
 
 func exportedServiceIndex(

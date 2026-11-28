@@ -15,8 +15,7 @@ type IndexView struct {
 	segments     []segmentView
 	revision     Revision
 	liveCount    int
-	searchLimits searchBudgetLimits
-	resultLimits resultShapeLimits
+	searchLimits SearchLimits
 	searchConfig hnsw.SearchConfig
 	spec         vector.Spec
 }
@@ -26,8 +25,7 @@ func newIndexView(
 	revision Revision,
 	segments []segmentView,
 	spec vector.Spec,
-	searchLimits searchBudgetLimits,
-	resultLimits resultShapeLimits,
+	searchLimits SearchLimits,
 	search hnsw.SearchConfig,
 ) (*IndexView, error) {
 	if ctx == nil {
@@ -36,16 +34,13 @@ func newIndexView(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if spec.Dimensions() <= 0 || searchLimits.maxChunkCandidates < resultLimits.maxDocumentsPerSearch ||
-		searchLimits.maxQueryChunks <= 0 || searchLimits.maxEfSearch <= 0 || searchLimits.maxVisitLimit <= 0 ||
-		resultLimits.maxDocumentsPerSearch <= 0 || resultLimits.maxChunksPerDocumentHit <= 0 {
+	if spec.Dimensions() <= 0 {
 		return nil, ErrInvalidConfig
 	}
 	view := &IndexView{
 		segments:     segments,
 		revision:     revision,
 		searchLimits: searchLimits,
-		resultLimits: resultLimits,
 		searchConfig: search,
 		spec:         spec,
 	}

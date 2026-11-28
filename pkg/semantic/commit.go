@@ -6,6 +6,7 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
 // Commit publishes the complete pending batch in memory as one new immutable
@@ -109,7 +110,7 @@ type commitState struct {
 	pending   pendingBatch
 	locations locationTable
 	config    IndexConfig
-	limits    indexLimits
+	spec      vector.Spec
 }
 
 type commitCandidate struct {
@@ -139,7 +140,13 @@ func (i *Index) prepareCommitCandidate(ctx context.Context) (commitCandidate, er
 	if len(state.pending.additions) > 0 && state.segmentID == SegmentID(math.MaxUint64) {
 		return commitCandidate{}, ErrSegmentIDExhausted
 	}
-	pendingSegment, err := buildPendingSegment(ctx, state.segmentID, state.pending.additions, state.config)
+	pendingSegment, err := buildPendingSegment(
+		ctx,
+		state.segmentID,
+		state.pending.additions,
+		state.spec,
+		state.config.hnswConfig(),
+	)
 	if err != nil {
 		return commitCandidate{}, err
 	}
@@ -156,13 +163,11 @@ func (i *Index) prepareCommitCandidate(ctx context.Context) (commitCandidate, er
 		return commitCandidate{}, err
 	}
 	allocatedSegment := pendingSegment != nil
-	if exceedsLifecycleBounds(view, state.limits.capacity, state.limits.lifecycle) {
+	if exceedsLifecycleBounds(view, state.config.Operational.Capacity) {
 		if view.liveCount > 0 && state.segmentID == SegmentID(math.MaxUint64) {
 			return commitCandidate{}, ErrSegmentIDExhausted
 		}
-		view, locations, allocatedSegment, err = compactView(
-			ctx, view, state.segmentID, state.config,
-		)
+		view, locations, allocatedSegment, err = compactView(ctx, view, state.segmentID, state.config.hnswConfig())
 		if err != nil {
 			return commitCandidate{}, err
 		}
@@ -181,14 +186,13 @@ func (i *Index) prepareCommitCandidate(ctx context.Context) (commitCandidate, er
 
 func exceedsLifecycleBounds(
 	view *IndexView,
-	capacity capacityLimits,
-	lifecycle lifecycleLimits,
+	capacity CapacityLimits,
 ) bool {
 	stale := 0
 	for _, view := range view.segments {
 		stale += view.segment.len() - view.liveness.AllowedOrdinalCount()
 	}
-	return stale > capacity.maxStaleVectors || len(view.segments) > lifecycle.maxSegments
+	return stale > capacity.MaxStaleVectors || len(view.segments) > capacity.MaxSegments
 }
 
 func (i *Index) captureCommitState(ctx context.Context) (commitState, error) {
@@ -206,7 +210,7 @@ func (i *Index) captureCommitState(ctx context.Context) (commitState, error) {
 		},
 		locations: i.state.locations,
 		config:    i.config,
-		limits:    i.limits,
+		spec:      i.spec,
 	}, nil
 }
 
@@ -229,13 +233,15 @@ func (i *Index) exportCommitCandidate(
 	)
 }
 
-func buildPendingSegment(ctx context.Context, segmentID SegmentID, pending []pendingVector, config IndexConfig) (*segment, error) {
+func buildPendingSegment(
+	ctx context.Context,
+	segmentID SegmentID,
+	pending []pendingVector,
+	spec vector.Spec,
+	config hnsw.Config,
+) (*segment, error) {
 	if len(pending) == 0 {
 		return nil, nil
-	}
-	spec, err := vector.NewSpec(config.Dimensions, config.Metric)
-	if err != nil {
-		return nil, err
 	}
 	builder, err := vector.NewMatrixBuilder(spec.Dimensions(), spec.Metric(), len(pending))
 	if err != nil {
@@ -255,5 +261,5 @@ func buildPendingSegment(ctx context.Context, segmentID SegmentID, pending []pen
 	if err != nil {
 		return nil, err
 	}
-	return buildSegment(ctx, segmentID, spec, store, rows, config.hnswConfig())
+	return buildSegment(ctx, segmentID, spec, store, rows, config)
 }

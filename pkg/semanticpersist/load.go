@@ -14,18 +14,9 @@ func Load(
 	root string,
 	options LoadOptions,
 ) (*semantic.Index, Generation, error) {
-	index, generation, _, err := load(ctx, root, options)
-	return index, generation, err
-}
-
-func load(
-	ctx context.Context,
-	root string,
-	options LoadOptions,
-) (*semantic.Index, Generation, persistedGeneration, error) {
 	cfg, err := prepareLoad(ctx, root, options)
 	if err != nil {
-		return nil, Generation{}, persistedGeneration{}, err
+		return nil, Generation{}, err
 	}
 
 	loaded, err := withStorageOperationResult(root, operationLayoutExisting, func(operation *storageOperation) (loadOperationResult, error) {
@@ -44,13 +35,12 @@ func load(
 		return loadOperationResult{
 			index:      index,
 			generation: generation,
-			persisted:  persisted,
 		}, nil
 	})
 	if err != nil {
-		return nil, Generation{}, persistedGeneration{}, err
+		return nil, Generation{}, err
 	}
-	return loaded.index, loaded.generation, loaded.persisted, nil
+	return loaded.index, loaded.generation, nil
 }
 
 func prepareLoad(ctx context.Context, root string, options LoadOptions) (settings, error) {
@@ -89,5 +79,4 @@ func openCurrentGeneration(
 type loadOperationResult struct {
 	index      *semantic.Index
 	generation Generation
-	persisted  persistedGeneration
 }

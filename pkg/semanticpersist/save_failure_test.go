@@ -70,11 +70,7 @@ func TestLowLevelSaveFailureAfterExplicitCommitKeepsPreviousCurrent(t *testing.T
 	if len(result.Hits) != 1 || result.Hits[0].DocID != "beta" {
 		t.Fatalf("in-process Search() hits = %+v, want beta", result.Hits)
 	}
-	loader, err := NewLoader(root, LoadOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	loaded, _, err := service.Load(ctx, loader, client)
+	loaded, _, err := LoadService(ctx, root, client, LoadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

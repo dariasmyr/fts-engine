@@ -75,20 +75,15 @@ func BenchmarkServiceLoad(b *testing.B) {
 	}); err != nil {
 		b.Fatal(err)
 	}
-	loader, err := NewLoader(root, LoadOptions{})
-	if err != nil {
-		b.Fatal(err)
-	}
-
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		loaded, _, err := service.Load(ctx, loader, client)
+		loaded, _, err := LoadService(ctx, root, client, LoadOptions{})
 		if err != nil {
 			b.Fatal(err)
 		}
 		if loaded == nil {
-			b.Fatal("service.Load() returned nil service")
+			b.Fatal("LoadService() returned nil service")
 		}
 	}
 }
@@ -179,20 +174,15 @@ func BenchmarkServiceLoadSegments(b *testing.B) {
 			}); err != nil {
 				b.Fatal(err)
 			}
-			loader, err := NewLoader(root, LoadOptions{})
-			if err != nil {
-				b.Fatal(err)
-			}
-
 			b.Run("matching-model", func(b *testing.B) {
 				b.ReportAllocs()
 				for b.Loop() {
-					loaded, _, err := service.Load(ctx, loader, client)
+					loaded, _, err := LoadService(ctx, root, client, LoadOptions{})
 					if err != nil {
 						b.Fatal(err)
 					}
 					if loaded == nil {
-						b.Fatal("service.Load() returned nil service")
+						b.Fatal("LoadService() returned nil service")
 					}
 				}
 				b.ReportMetric(float64(segmentCount), "segments")
@@ -202,9 +192,9 @@ func BenchmarkServiceLoadSegments(b *testing.B) {
 			b.Run("mismatched-model", func(b *testing.B) {
 				b.ReportAllocs()
 				for b.Loop() {
-					_, _, err := service.Load(ctx, loader, mismatch)
+					_, _, err := LoadService(ctx, root, mismatch, LoadOptions{})
 					if !errors.Is(err, service.ErrModelServiceUnavailable) {
-						b.Fatalf("service.Load() error = %v, want ErrModelServiceUnavailable", err)
+						b.Fatalf("LoadService() error = %v, want ErrModelServiceUnavailable", err)
 					}
 				}
 				b.ReportMetric(float64(segmentCount), "segments")

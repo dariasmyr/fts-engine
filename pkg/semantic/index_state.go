@@ -58,14 +58,14 @@ func (v documentVectors) vectorID(index int) VectorID {
 	return v.first + VectorID(index)
 }
 
-func (s *indexState) addDocument(docID fts.DocID, chunks []chunkValue, capacity capacityLimits) error {
+func (s *indexState) addDocument(docID fts.DocID, chunks []chunkValue, capacity CapacityLimits) error {
 	if _, exists := s.documents[docID]; exists {
 		return ErrDocumentExists
 	}
 	return s.replaceVersion(docID, chunks, documentVectors{}, capacity)
 }
 
-func (s *indexState) replaceDocument(docID fts.DocID, chunks []chunkValue, capacity capacityLimits) error {
+func (s *indexState) replaceDocument(docID fts.DocID, chunks []chunkValue, capacity CapacityLimits) error {
 	old, exists := s.documents[docID]
 	if !exists {
 		return ErrDocumentNotFound
@@ -93,9 +93,9 @@ func (s *indexState) deleteDocument(docID fts.DocID) error {
 	return nil
 }
 
-func (s *indexState) replaceVersion(docID fts.DocID, chunks []chunkValue, old documentVectors, capacity capacityLimits) error {
+func (s *indexState) replaceVersion(docID fts.DocID, chunks []chunkValue, old documentVectors, capacity CapacityLimits) error {
 	nextLiveCount := s.liveVectorCount - old.count + len(chunks)
-	if nextLiveCount > capacity.maxLiveVectors {
+	if nextLiveCount > capacity.MaxLiveVectors {
 		return ErrCapacityExceeded
 	}
 	if s.revision == Revision(math.MaxUint64) {

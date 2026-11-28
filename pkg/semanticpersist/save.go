@@ -34,13 +34,23 @@ func Save(
 	if err != nil {
 		return Generation{}, err
 	}
-	generationID, err := save(ctx, root, index, nil, options.ExpectedGeneration.ID, cfg)
+	if index == nil {
+		return Generation{}, ErrCorrupt
+	}
+	generationID, err := save(
+		ctx,
+		root,
+		index.ExportState,
+		nil,
+		options.ExpectedGeneration.ID,
+		cfg,
+	)
 	return Generation{ID: generationID}, err
 }
 
 // SaveService persists one committed model-backed service generation. The
-// saved pipeline config is restored by service.Load through a Loader and cannot
-// be replaced by the caller during loading.
+// saved pipeline config is restored by LoadService and cannot be replaced by
+// the caller during loading.
 func SaveService(
 	ctx context.Context,
 	root string,
@@ -50,7 +60,7 @@ func SaveService(
 	if options.ExpectedGeneration == nil {
 		return Generation{}, ErrExpectedGenerationRequired
 	}
-	serviceConfig, err := persistedService(semanticService)
+	pipeline, err := persistedPipeline(semanticService)
 	if err != nil {
 		return Generation{}, err
 	}
@@ -58,16 +68,13 @@ func SaveService(
 	if err != nil {
 		return Generation{}, err
 	}
-	committed, err := semanticService.ExportState(ctx)
-	if err != nil {
-		return Generation{}, err
-	}
-	if committed.Config != serviceConfig.Index {
-		return Generation{}, ErrCorrupt
-	}
-	generationID, err := saveCommittedState(
-		ctx, root, committed, &serviceConfig.Pipeline,
-		options.ExpectedGeneration.ID, cfg,
+	generationID, err := save(
+		ctx,
+		root,
+		semanticService.ExportState,
+		&pipeline,
+		options.ExpectedGeneration.ID,
+		cfg,
 	)
 	return Generation{ID: generationID}, err
 }
@@ -89,10 +96,13 @@ func CommitAndSave(
 	if err != nil {
 		return Generation{}, err
 	}
+	if index == nil {
+		return Generation{}, ErrCorrupt
+	}
 	generationID, err := commitAndSave(
 		ctx,
 		root,
-		index,
+		index.CommitWithState,
 		nil,
 		options.ExpectedGeneration.ID,
 		cfg,
@@ -101,7 +111,7 @@ func CommitAndSave(
 }
 
 // CommitAndSaveService atomically commits and persists a model-backed service,
-// including the immutable pipeline config required by service.Load.
+// including the immutable pipeline config required by LoadService.
 func CommitAndSaveService(
 	ctx context.Context,
 	root string,
@@ -111,7 +121,7 @@ func CommitAndSaveService(
 	if options.ExpectedGeneration == nil {
 		return Generation{}, ErrExpectedGenerationRequired
 	}
-	serviceConfig, err := persistedService(semanticService)
+	pipeline, err := persistedPipeline(semanticService)
 	if err != nil {
 		return Generation{}, err
 	}
@@ -119,63 +129,29 @@ func CommitAndSaveService(
 	if err != nil {
 		return Generation{}, err
 	}
-	generationID, err := commitAndSaveService(
-		ctx, root, semanticService, serviceConfig,
+	generationID, err := commitAndSave(
+		ctx, root, semanticService.CommitWithState, &pipeline,
 		options.ExpectedGeneration.ID, cfg,
 	)
 	return Generation{ID: generationID}, err
 }
 
-func commitAndSaveService(
-	ctx context.Context,
-	root string,
-	semanticService *service.Service,
-	serviceConfig service.Config,
-	expectedGenerationID uint64,
-	cfg settings,
-) (uint64, error) {
-	var generationID uint64
-	var saveErr error
-	err := semanticService.CommitWithState(ctx, func(committed *semantic.CommittedIndexState) error {
-		if committed == nil || committed.Config != serviceConfig.Index {
-			return ErrCorrupt
-		}
-		generationID, saveErr = saveCommittedState(
-			ctx, root, committed, &serviceConfig.Pipeline,
-			expectedGenerationID, cfg,
-		)
-		if errors.Is(saveErr, ErrIndeterminate) {
-			// CURRENT may already reference this exact candidate, so publish the
-			// matching in-memory view before returning the indeterminate error.
-			return nil
-		}
-		return saveErr
-	})
-	if err != nil {
-		return generationID, err
-	}
-	return generationID, saveErr
-}
-
-func persistedService(semanticService *service.Service) (service.Config, error) {
+func persistedPipeline(semanticService *service.Service) (service.PipelineConfig, error) {
 	if semanticService == nil {
-		return service.Config{}, ErrCorrupt
+		return service.PipelineConfig{}, ErrCorrupt
 	}
 	config, ok := semanticService.Config()
 	if !ok {
-		return service.Config{}, service.ErrModelServiceUnavailable
+		return service.PipelineConfig{}, service.ErrModelServiceUnavailable
 	}
-	if config.Index != semanticService.IndexConfig() {
-		return service.Config{}, ErrCorrupt
-	}
-	return config, nil
+	return config.Pipeline, nil
 }
 
 func commitAndSave(
 	ctx context.Context,
 	root string,
-	index *semantic.Index,
-	serviceConfig *service.PipelineConfig,
+	commit func(context.Context, func(*semantic.CommittedIndexState) error) error,
+	pipeline *service.PipelineConfig,
 	expectedGenerationID uint64,
 	cfg settings,
 ) (uint64, error) {
@@ -185,18 +161,18 @@ func commitAndSave(
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	if root == "" || index == nil {
+	if root == "" || commit == nil {
 		return 0, ErrCorrupt
 	}
 
 	var generationID uint64
 	var saveErr error
-	err := index.CommitWithState(ctx, func(committed *semantic.CommittedIndexState) error {
+	err := commit(ctx, func(committed *semantic.CommittedIndexState) error {
 		generationID, saveErr = saveCommittedState(
 			ctx,
 			root,
 			committed,
-			serviceConfig,
+			pipeline,
 			expectedGenerationID,
 			cfg,
 		)
@@ -216,8 +192,8 @@ func commitAndSave(
 func save(
 	ctx context.Context,
 	root string,
-	index *semantic.Index,
-	serviceConfig *service.PipelineConfig,
+	export func(context.Context) (*semantic.CommittedIndexState, error),
+	pipeline *service.PipelineConfig,
 	expectedGenerationID uint64,
 	cfg settings,
 ) (uint64, error) {
@@ -227,21 +203,21 @@ func save(
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	if root == "" || index == nil {
+	if root == "" || export == nil {
 		return 0, ErrCorrupt
 	}
-	committed, err := index.ExportState(ctx)
+	committed, err := export(ctx)
 	if err != nil {
 		return 0, err
 	}
-	return saveCommittedState(ctx, root, committed, serviceConfig, expectedGenerationID, cfg)
+	return saveCommittedState(ctx, root, committed, pipeline, expectedGenerationID, cfg)
 }
 
 func saveCommittedState(
 	ctx context.Context,
 	root string,
 	committed *semantic.CommittedIndexState,
-	serviceConfig *service.PipelineConfig,
+	pipeline *service.PipelineConfig,
 	expectedGenerationID uint64,
 	cfg settings,
 ) (uint64, error) {
@@ -255,9 +231,9 @@ func saveCommittedState(
 		return 0, ErrCorrupt
 	}
 
-	// Validation boundary: convert the detached domain state into the wire DTO
-	// before acquiring filesystem resources.
-	state, err := buildPersistenceState(ctx, committed, serviceConfig)
+	// Validation boundary: validate and encode the detached domain state before
+	// acquiring filesystem resources. The wire DTO does not escape this call.
+	stateData, stateRef, err := encodeCommittedState(ctx, committed, pipeline, cfg.limits)
 	if err != nil {
 		return 0, err
 	}
@@ -283,7 +259,7 @@ func saveCommittedState(
 			return 0, ErrStaleGeneration
 		}
 		if hasCurrent {
-			if err := validateImmutableLineage(current.state, state.state); err != nil {
+			if err := validateCommittedLineage(current.state, committed, pipeline); err != nil {
 				return 0, err
 			}
 		}
@@ -305,7 +281,7 @@ func saveCommittedState(
 			return 0, err
 		}
 		writer := generationWriter{layout: l, reusable: reusable}
-		generationID, err := writer.write(ctx, state, nextID, cfg)
+		generationID, err := writer.write(ctx, committed, stateData, stateRef, nextID, cfg)
 		if err != nil {
 			return 0, err
 		}
@@ -362,22 +338,21 @@ func nextGenerationID(l layout) (uint64, error) {
 
 func (w *generationWriter) write(
 	ctx context.Context,
-	state persistenceState,
+	committed *semantic.CommittedIndexState,
+	stateData []byte,
+	stateRef generationformat.FileRef,
 	nextID uint64,
 	cfg settings,
 ) (uint64, error) {
 	segments := newSegmentStore(w.layout, cfg)
-	indexConfig, err := indexConfigFromFormat(state.state.Config)
-	if err != nil {
-		return 0, mapFormatError(err)
+	if committed == nil {
+		return 0, ErrCorrupt
 	}
-	segmentRefs := make([]generationformat.SegmentRef, len(state.segments))
+	indexConfig := committed.Config
+	segmentRefs := make([]generationformat.SegmentRef, len(committed.Segments))
 	reused := false
-	for i, segment := range state.segments {
-		if err := validateSegmentData(segment.state, indexConfig, cfg.limits); err != nil {
-			return 0, err
-		}
-		if ref, ok := w.reusable[segment.state.ID]; ok {
+	for i, segment := range committed.Segments {
+		if ref, ok := w.reusable[segment.ID]; ok {
 			if err := segments.verify(ref); err != nil {
 				return 0, err
 			}
@@ -387,7 +362,7 @@ func (w *generationWriter) write(
 		}
 		ref, err := segments.put(
 			ctx,
-			segment.state,
+			segment,
 			indexConfig.Operational.Search.MaxCandidateChunks,
 		)
 		if err != nil {
@@ -407,10 +382,13 @@ func (w *generationWriter) write(
 		}
 	}
 
-	generation, err := newGenerationFiles(w.layout, cfg).write(
+	manifestRef, err := newGenerationFiles(w.layout, cfg).write(
 		ctx,
 		nextID,
-		state.state,
+		stateData,
+		stateRef,
+		indexConfig.Dimensions,
+		len(committed.Segments),
 		segmentRefs,
 	)
 	if err != nil {
@@ -418,7 +396,7 @@ func (w *generationWriter) write(
 	}
 	err = newCurrentFile(w.layout, cfg).publishToStorage(ctx, generationformat.Head{
 		GenerationID: nextID,
-		ManifestHash: generation.manifestRef.SHA256,
+		ManifestHash: manifestRef.SHA256,
 	})
 	if err != nil {
 		return 0, err

@@ -1,8 +1,15 @@
 package semanticpersist
 
-import "github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
+import (
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
+)
 
-func validateImmutableLineage(current, candidate generationformat.IndexState) error {
+func validateImmutableLineage(
+	current generationformat.IndexState,
+	candidate generationformat.IndexState,
+) error {
 	if current.ID != candidate.ID {
 		return ErrIndexIdentityMismatch
 	}
@@ -16,4 +23,23 @@ func validateImmutableLineage(current, candidate generationformat.IndexState) er
 		return ErrImmutableConfigMismatch
 	}
 	return nil
+}
+
+func validateCommittedLineage(
+	current generationformat.IndexState,
+	committed *semantic.CommittedIndexState,
+	pipeline *service.PipelineConfig,
+) error {
+	if committed == nil {
+		return ErrCorrupt
+	}
+	candidate := generationformat.IndexState{
+		ID:     [16]byte(committed.ID),
+		Config: indexConfigToFormat(committed.Config),
+	}
+	if pipeline != nil {
+		wirePipeline := pipelineConfigToFormat(*pipeline)
+		candidate.Pipeline = &wirePipeline
+	}
+	return validateImmutableLineage(current, candidate)
 }

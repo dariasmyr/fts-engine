@@ -66,20 +66,16 @@ func buildSemanticRuntime(ctx context.Context, log *slog.Logger, cfg config.Sema
 	currentPath := filepath.Join(cfg.Persistence.Path, "CURRENT")
 	if cfg.Persistence.Enabled && cfg.Persistence.LoadOnStart {
 		if _, statErr := os.Stat(currentPath); statErr == nil {
-			loader, loadErr := semanticpersist.NewLoader(cfg.Persistence.Path, semanticpersist.LoadOptions{
+			loaded, generation, loadErr := semanticpersist.LoadService(ctx, cfg.Persistence.Path, client, semanticpersist.LoadOptions{
 				Limits: runtimeState.persistenceLimits,
 			})
-			if loadErr != nil {
-				return nil, fmt.Errorf("configure semantic persistence loader: %w", loadErr)
-			}
-			loaded, generationID, loadErr := service.Load(ctx, loader, client)
 			if loadErr != nil {
 				return nil, fmt.Errorf("load semantic index: %w", loadErr)
 			}
 			runtimeState.service = loaded
-			runtimeState.generation = semanticpersist.Generation{ID: generationID}
+			runtimeState.generation = generation
 			runtimeState.loadedFromDisk = true
-			log.Info("Loaded semantic index", "path", cfg.Persistence.Path, "generation", generationID)
+			log.Info("Loaded semantic index", "path", cfg.Persistence.Path, "generation", generation.ID)
 			return runtimeState, nil
 		} else if !os.IsNotExist(statErr) {
 			return nil, fmt.Errorf("inspect semantic persistence: %w", statErr)

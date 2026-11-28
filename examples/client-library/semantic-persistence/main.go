@@ -86,11 +86,8 @@ func main() {
 	}
 	fmt.Println("save with another index identity was rejected")
 
-	loader, err := semanticpersist.NewLoader(root, semanticpersist.LoadOptions{})
+	loaded, generation, err := semanticpersist.LoadService(ctx, root, persistenceEmbedder{}, semanticpersist.LoadOptions{})
 	must(err)
-	loaded, generationID, err := service.Load(ctx, loader, persistenceEmbedder{})
-	must(err)
-	generation = semanticpersist.Generation{ID: generationID}
 	fmt.Printf("reopened generation=%d\n", generation.ID)
 	search(ctx, loaded, "query-v2", "after reopen")
 
