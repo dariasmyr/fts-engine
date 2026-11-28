@@ -18,14 +18,11 @@ func Restore(
 	}
 
 	config := Config{Index: index.Config(), Pipeline: saved}
-	components, err := prepareRestoredModelService(client, config)
+	encoder, err := newBuiltInEncoder(client, config)
 	if err != nil {
 		return nil, err
 	}
-	if components.config != config {
-		return nil, ErrModelServiceUnavailable
-	}
-	service, err := NewService(index, components.encoder, components.encoder)
+	service, err := NewService(index, encoder, encoder)
 	if err != nil {
 		return nil, err
 	}

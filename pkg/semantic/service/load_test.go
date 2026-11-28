@@ -39,7 +39,7 @@ func TestRestoreRejectsInvalidState(t *testing.T) {
 	mismatch := config.Pipeline
 	mismatch.Model = embedding.Model{}
 	nonCanonical := config.Pipeline
-	nonCanonical.Operational.Encoding = EncodingLimits{}
+	nonCanonical.Limits = EncodingLimits{}
 
 	tests := []struct {
 		name     string

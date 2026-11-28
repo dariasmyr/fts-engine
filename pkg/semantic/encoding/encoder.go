@@ -1,6 +1,8 @@
 package encoding
 
 import (
+	"math"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 )
@@ -47,12 +49,13 @@ type Encoder struct {
 // NewEncoder constructs one encoder for document and query preparation. A nil
 // splitter encodes each field or query as one whole chunk.
 func NewEncoder(config EncoderConfig) (*Encoder, error) {
-	if config.Client == nil || validateInputLimits(config.DocumentLimits) != nil ||
-		validateInputLimits(config.QueryLimits) != nil {
+	if config.Client == nil {
 		return nil, ErrInvalidConfig
 	}
 	model := config.Client.Model()
-	if err := model.Validate(); err != nil {
+	if err := model.Validate(); err != nil ||
+		validateInputLimits(config.DocumentLimits, model.Dimensions) != nil ||
+		validateInputLimits(config.QueryLimits, model.Dimensions) != nil {
 		return nil, ErrInvalidConfig
 	}
 	return &Encoder{
@@ -66,9 +69,14 @@ func NewEncoder(config EncoderConfig) (*Encoder, error) {
 	}, nil
 }
 
-func validateInputLimits(limits InputLimits) error {
+func validateInputLimits(limits InputLimits, dimensions int) error {
 	if limits.MaxFields <= 0 || limits.MaxSourceBytes == 0 || limits.MaxChunks <= 0 ||
-		limits.MaxEmbeddingBytes == 0 {
+		limits.MaxEmbeddingBytes == 0 || dimensions <= 0 || uint64(dimensions) > math.MaxUint64/4 {
+		return ErrInvalidConfig
+	}
+	bytesPerVector := uint64(dimensions) * 4
+	if limits.MaxEmbeddingBytes < bytesPerVector ||
+		uint64(limits.MaxChunks) > math.MaxUint64/bytesPerVector {
 		return ErrInvalidConfig
 	}
 	return nil

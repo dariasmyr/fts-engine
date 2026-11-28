@@ -177,10 +177,10 @@ func pipelineConfigToFormat(config service.PipelineConfig) generationformat.Pipe
 			TargetBytes: config.Chunking.TargetBytes, MaxBytes: config.Chunking.MaxBytes, OverlapBytes: config.Chunking.OverlapBytes,
 		},
 		EncodingBehaviorVersion: config.EncodingBehaviorVersion,
-		Operational: generationformat.PipelineOperationalLimits{Encoding: generationformat.EncodingLimits{
-			MaxFields: config.Operational.Encoding.MaxFields, MaxSourceBytes: config.Operational.Encoding.MaxSourceBytes,
-			MaxEmbeddingBytes: config.Operational.Encoding.MaxEmbeddingBytes,
-		}},
+		Limits: generationformat.EncodingLimits{
+			MaxFields: config.Limits.MaxFields, MaxSourceBytes: config.Limits.MaxSourceBytes,
+			MaxEmbeddingBytes: config.Limits.MaxEmbeddingBytes,
+		},
 	}
 }
 
@@ -197,10 +197,10 @@ func pipelineConfigFromFormat(config generationformat.PipelineConfig, index sema
 			TargetBytes: config.Chunking.TargetBytes, MaxBytes: config.Chunking.MaxBytes, OverlapBytes: config.Chunking.OverlapBytes,
 		},
 		EncodingBehaviorVersion: config.EncodingBehaviorVersion,
-		Operational: service.PipelineOperationalLimits{Encoding: service.EncodingLimits{
-			MaxFields: config.Operational.Encoding.MaxFields, MaxSourceBytes: config.Operational.Encoding.MaxSourceBytes,
-			MaxEmbeddingBytes: config.Operational.Encoding.MaxEmbeddingBytes,
-		}},
+		Limits: service.EncodingLimits{
+			MaxFields: config.Limits.MaxFields, MaxSourceBytes: config.Limits.MaxSourceBytes,
+			MaxEmbeddingBytes: config.Limits.MaxEmbeddingBytes,
+		},
 	}
 	if err := result.ValidateCanonical(index); err != nil {
 		return service.PipelineConfig{}, generationformat.ErrCorrupt

@@ -71,7 +71,7 @@ type PipelineConfig struct {
 	Model                   Model
 	Chunking                ChunkingConfig
 	EncodingBehaviorVersion uint32
-	Operational             PipelineOperationalLimits
+	Limits                  EncodingLimits
 }
 
 type Model struct {
@@ -87,10 +87,6 @@ type ChunkingConfig struct {
 	TargetBytes  int
 	MaxBytes     int
 	OverlapBytes int
-}
-
-type PipelineOperationalLimits struct {
-	Encoding EncodingLimits
 }
 
 type EncodingLimits struct {
@@ -274,10 +270,10 @@ func encodePipelineConfig(e *encoder, c *PipelineConfig, maxString int) {
 	e.writeUint32(uint32(c.Chunking.TargetBytes))
 	e.writeUint32(uint32(c.Chunking.MaxBytes))
 	e.writeUint32(uint32(c.Chunking.OverlapBytes))
-	e.writeUint32(uint32(c.Operational.Encoding.MaxFields))
+	e.writeUint32(uint32(c.Limits.MaxFields))
 	e.writeUint32(c.EncodingBehaviorVersion)
-	e.writeUint64(c.Operational.Encoding.MaxSourceBytes)
-	e.writeUint64(c.Operational.Encoding.MaxEmbeddingBytes)
+	e.writeUint64(c.Limits.MaxSourceBytes)
+	e.writeUint64(c.Limits.MaxEmbeddingBytes)
 	e.writeString(c.Model.ID, maxString)
 	e.writeString(c.Model.Revision, maxString)
 	e.writeString(c.Model.DocumentPrefix, maxString)
@@ -299,10 +295,10 @@ func decodePipelineConfig(d *decoder) *PipelineConfig {
 	c.Chunking.TargetBytes = int(d.readUint32())
 	c.Chunking.MaxBytes = int(d.readUint32())
 	c.Chunking.OverlapBytes = int(d.readUint32())
-	c.Operational.Encoding.MaxFields = int(d.readUint32())
+	c.Limits.MaxFields = int(d.readUint32())
 	c.EncodingBehaviorVersion = d.readUint32()
-	c.Operational.Encoding.MaxSourceBytes = d.readUint64()
-	c.Operational.Encoding.MaxEmbeddingBytes = d.readUint64()
+	c.Limits.MaxSourceBytes = d.readUint64()
+	c.Limits.MaxEmbeddingBytes = d.readUint64()
 	c.Model.ID = d.readString()
 	c.Model.Revision = d.readString()
 	c.Model.DocumentPrefix = d.readString()

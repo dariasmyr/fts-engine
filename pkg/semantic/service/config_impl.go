@@ -33,11 +33,8 @@ type PipelineConfig struct {
 	Model                   embedding.Model
 	Chunking                chunk.Config
 	EncodingBehaviorVersion uint32
-	Operational             PipelineOperationalLimits
+	Limits                  EncodingLimits
 }
-
-// PipelineOperationalLimits groups frozen limits owned by the encoding pipeline.
-type PipelineOperationalLimits struct{ Encoding EncodingLimits }
 
 // EncodingLimits bounds source text and embedding material per encoding call.
 type EncodingLimits struct {
@@ -119,11 +116,11 @@ func (p PipelineConfig) normalized(index semantic.IndexConfig) (PipelineConfig, 
 		index.Operational.Ingestion.MaxChunksPerDocument,
 		index.Operational.Search.MaxQueryChunks,
 	)
-	encoding, err := p.Operational.Encoding.normalized(index.Dimensions, maxChunks)
+	limits, err := p.Limits.normalized(index.Dimensions, maxChunks)
 	if err != nil {
 		return PipelineConfig{}, err
 	}
-	p.Operational.Encoding = encoding
+	p.Limits = limits
 	return p, nil
 }
 func (p PipelineConfig) validateCanonical(index semantic.IndexConfig) error {

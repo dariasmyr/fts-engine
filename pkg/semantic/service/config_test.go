@@ -31,11 +31,11 @@ func TestDefaultConfigReturnsEffectiveConfig(t *testing.T) {
 		config.Index.Operational.Search.MaxVisitLimit != defaultMaxLiveVectors {
 		t.Fatalf("default search policy = %+v", config.Index.Operational.Search)
 	}
-	if config.Pipeline.Operational.Encoding != (EncodingLimits{
+	if config.Pipeline.Limits != (EncodingLimits{
 		MaxFields: defaultMaxFields, MaxSourceBytes: defaultMaxSourceBytes,
 		MaxEmbeddingBytes: uint64(defaultMaxChunksPerDocument * client.Model().Dimensions * 4),
 	}) {
-		t.Fatalf("default encoding limits = %+v", config.Pipeline.Operational.Encoding)
+		t.Fatalf("default encoding limits = %+v", config.Pipeline.Limits)
 	}
 }
 

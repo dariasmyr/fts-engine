@@ -21,19 +21,26 @@ type Service struct {
 
 // New constructs a model-backed service with the built-in chunk splitter.
 func New(client embedding.Client, config Config) (*Service, error) {
-	components, err := prepareStandardModelService(client, config)
+	if client == nil || client.Model() != config.Pipeline.Model {
+		return nil, ErrInvalidConfig
+	}
+	config, err := config.normalized()
 	if err != nil {
 		return nil, err
 	}
-	index, err := semantic.NewIndex(components.config.Index)
+	encoder, err := newBuiltInEncoder(client, config)
 	if err != nil {
 		return nil, err
 	}
-	service, err := NewService(index, components.encoder, components.encoder)
+	index, err := semantic.NewIndex(config.Index)
 	if err != nil {
 		return nil, err
 	}
-	service.pipeline = &components.config.Pipeline
+	service, err := NewService(index, encoder, encoder)
+	if err != nil {
+		return nil, err
+	}
+	service.pipeline = &config.Pipeline
 	return service, nil
 }
 

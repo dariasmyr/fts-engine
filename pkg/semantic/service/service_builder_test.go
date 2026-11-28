@@ -62,7 +62,7 @@ func TestNewAcceptsCompleteConfig(t *testing.T) {
 	config.Index.Operational.Capacity.MaxLiveVectors = 256
 	config.Index.Operational.Capacity.MaxStaleVectors = 256
 	config.Index.Operational.Ingestion.MaxChunksPerDocument = 128
-	config.Pipeline.Operational.Encoding.MaxEmbeddingBytes = uint64(128 * client.Model().Dimensions * 4)
+	config.Pipeline.Limits.MaxEmbeddingBytes = uint64(128 * client.Model().Dimensions * 4)
 	config.Index.Operational.Search = SearchLimits{
 		MaxResults: 12, MaxCandidateChunks: 128, MaxChunksPerResult: 6,
 		MaxQueryChunks: 128, MaxEfSearch: 128, MaxVisitLimit: config.Index.Operational.SearchDefaults.VisitLimit,
@@ -75,6 +75,48 @@ func TestNewAcceptsCompleteConfig(t *testing.T) {
 	got, ok := service.Config()
 	if !ok || got != config || service.index.Config() != config.Index {
 		t.Fatalf("config = %+v/%+v, want %+v", got, service.index.Config(), config)
+	}
+}
+
+func TestNewNormalizesPipelineLimits(t *testing.T) {
+	t.Parallel()
+
+	client, _ := modelServiceTestClient(t, 512)
+	config := defaultModelConfig(t, client)
+	config.Pipeline.Limits = EncodingLimits{}
+
+	semanticService, err := New(client, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := semanticService.Config()
+	if !ok || got.Pipeline.Limits.MaxFields != defaultMaxFields ||
+		got.Pipeline.Limits.MaxSourceBytes != defaultMaxSourceBytes ||
+		got.Pipeline.Limits.MaxEmbeddingBytes == 0 {
+		t.Fatalf("normalized pipeline limits = %+v", got.Pipeline.Limits)
+	}
+}
+
+func TestNewRejectsUnavailableModel(t *testing.T) {
+	t.Parallel()
+
+	client, _ := modelServiceTestClient(t, 512)
+	config := defaultModelConfig(t, client)
+	other, _ := modelServiceTestClient(t, 256)
+	tests := []struct {
+		name   string
+		client embedding.Client
+	}{
+		{name: "nil client"},
+		{name: "model mismatch", client: other},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := New(tt.client, config); !errors.Is(err, ErrInvalidConfig) {
+				t.Fatalf("New() error = %v, want ErrInvalidConfig", err)
+			}
+		})
 	}
 }
 
@@ -274,7 +316,7 @@ func TestNewUsesIndependentDocumentAndQueryChunkLimits(t *testing.T) {
 func TestNewUsesConfiguredEncodingLimits(t *testing.T) {
 	client, _ := modelServiceTestClient(t, 512)
 	config := defaultModelConfig(t, client)
-	config.Pipeline.Operational.Encoding = EncodingLimits{
+	config.Pipeline.Limits = EncodingLimits{
 		MaxFields: 2, MaxSourceBytes: 128, MaxEmbeddingBytes: 16,
 	}
 	service, err := New(client, config)

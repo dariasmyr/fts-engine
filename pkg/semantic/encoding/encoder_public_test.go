@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 
@@ -117,12 +118,35 @@ func TestNewEncoderRejectsInvalidConfig(t *testing.T) {
 	validLimits := InputLimits{
 		MaxFields: 1, MaxSourceBytes: 16, MaxChunks: 1, MaxEmbeddingBytes: 8,
 	}
-	tests := []struct {
+	type testCase struct {
 		name   string
 		config EncoderConfig
-	}{
+	}
+	tests := []testCase{
 		{name: "nil client", config: EncoderConfig{DocumentLimits: validLimits, QueryLimits: validLimits}},
 		{name: "zero limits", config: EncoderConfig{Client: client}},
+		{
+			name: "embedding budget below one vector",
+			config: EncoderConfig{
+				Client: client,
+				DocumentLimits: InputLimits{
+					MaxFields: 1, MaxSourceBytes: 16, MaxChunks: 1, MaxEmbeddingBytes: 4,
+				},
+				QueryLimits: validLimits,
+			},
+		},
+	}
+	if strconv.IntSize == 64 {
+		tests = append(tests, testCase{
+			name: "maximum chunks overflow embedding bytes",
+			config: EncoderConfig{
+				Client: client,
+				DocumentLimits: InputLimits{
+					MaxFields: 1, MaxSourceBytes: 16, MaxChunks: int(^uint(0) >> 1), MaxEmbeddingBytes: 8,
+				},
+				QueryLimits: validLimits,
+			},
+		})
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

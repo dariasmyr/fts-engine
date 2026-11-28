@@ -135,9 +135,9 @@ config.Index.Operational.Search = semantic.SearchLimits{
 	MaxEfSearch:        500,
 	MaxVisitLimit:      2_000_000,
 }
-config.Pipeline.Operational.Encoding.MaxFields = 16
-config.Pipeline.Operational.Encoding.MaxSourceBytes = 1 << 20
-config.Pipeline.Operational.Encoding.MaxEmbeddingBytes = uint64(96 * client.Model().Dimensions * 4)
+config.Pipeline.Limits.MaxFields = 16
+config.Pipeline.Limits.MaxSourceBytes = 1 << 20
+config.Pipeline.Limits.MaxEmbeddingBytes = uint64(96 * client.Model().Dimensions * 4)
 semanticService, err := service.New(client, config)
 ```
 

@@ -25,9 +25,9 @@ func TestValidateImmutableLineage(t *testing.T) {
 		},
 		Chunking:                chunk.Config{TargetBytes: 32, MaxBytes: 48, OverlapBytes: 4},
 		EncodingBehaviorVersion: service.CurrentEncodingBehaviorVersion,
-		Operational: service.PipelineOperationalLimits{Encoding: service.EncodingLimits{
+		Limits: service.EncodingLimits{
 			MaxFields: 4, MaxSourceBytes: 1024, MaxEmbeddingBytes: 64,
-		}},
+		},
 	})
 	base := generationformat.IndexState{
 		ID:       [16]byte{1},
@@ -175,7 +175,7 @@ func TestValidateImmutableLineage(t *testing.T) {
 			name: "pipeline field limit",
 			mutate: func(state *generationformat.IndexState) {
 				pipeline := *state.Pipeline
-				pipeline.Operational.Encoding.MaxFields++
+				pipeline.Limits.MaxFields++
 				state.Pipeline = &pipeline
 			},
 			want: ErrImmutableConfigMismatch,
@@ -184,7 +184,7 @@ func TestValidateImmutableLineage(t *testing.T) {
 			name: "pipeline source limit",
 			mutate: func(state *generationformat.IndexState) {
 				pipeline := *state.Pipeline
-				pipeline.Operational.Encoding.MaxSourceBytes++
+				pipeline.Limits.MaxSourceBytes++
 				state.Pipeline = &pipeline
 			},
 			want: ErrImmutableConfigMismatch,
@@ -193,7 +193,7 @@ func TestValidateImmutableLineage(t *testing.T) {
 			name: "pipeline embedding limit",
 			mutate: func(state *generationformat.IndexState) {
 				pipeline := *state.Pipeline
-				pipeline.Operational.Encoding.MaxEmbeddingBytes++
+				pipeline.Limits.MaxEmbeddingBytes++
 				state.Pipeline = &pipeline
 			},
 			want: ErrImmutableConfigMismatch,
@@ -279,7 +279,7 @@ func TestSaveRejectsPipelineAndPersistenceModeChanges(t *testing.T) {
 			t.Fatal(err)
 		}
 		changedConfig := config
-		changedConfig.Pipeline.Operational.Encoding.MaxSourceBytes++
+		changedConfig.Pipeline.Limits.MaxSourceBytes++
 		changedIndex := serviceIndexCopy(t, ctx, semanticService)
 		changedService, err := service.Restore(changedIndex, client, changedConfig.Pipeline)
 		if err != nil {

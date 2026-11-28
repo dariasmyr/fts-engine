@@ -156,7 +156,7 @@ func testIndexState(tb testing.TB) IndexState {
 				DocumentPrefix: "document: ", QueryPrefix: "query: ",
 			},
 			Chunking:                ChunkingConfig{TargetBytes: 8, MaxBytes: 16, OverlapBytes: 2},
-			Operational:             PipelineOperationalLimits{Encoding: EncodingLimits{MaxFields: 5, MaxSourceBytes: 2048, MaxEmbeddingBytes: 24}},
+			Limits:                  EncodingLimits{MaxFields: 5, MaxSourceBytes: 2048, MaxEmbeddingBytes: 24},
 			EncodingBehaviorVersion: 1,
 		},
 		Revision:             11,

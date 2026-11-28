@@ -59,7 +59,7 @@ func validateStateAndEncodedSize(value IndexState, limits Config) (uint64, error
 			{name: "model context tokens", value: pipeline.Model.ContextTokens},
 			{name: "chunk target bytes", value: pipeline.Chunking.TargetBytes},
 			{name: "chunk max bytes", value: pipeline.Chunking.MaxBytes},
-			{name: "maximum encoding fields", value: pipeline.Operational.Encoding.MaxFields},
+			{name: "maximum encoding fields", value: pipeline.Limits.MaxFields},
 		}
 		for _, field := range pipelineIntegers {
 			if field.value <= 0 {
@@ -70,7 +70,7 @@ func validateStateAndEncodedSize(value IndexState, limits Config) (uint64, error
 			}
 		}
 		if pipeline.Chunking.OverlapBytes < 0 || uint64(pipeline.Chunking.OverlapBytes) > math.MaxUint32 ||
-			pipeline.Operational.Encoding.MaxSourceBytes == 0 || pipeline.Operational.Encoding.MaxEmbeddingBytes == 0 {
+			pipeline.Limits.MaxSourceBytes == 0 || pipeline.Limits.MaxEmbeddingBytes == 0 {
 			return 0, codecErrorf(ErrCorrupt, "state pipeline config limits are invalid")
 		}
 		if !accumulateEncodedSize(&encodedSize, statePipelineFixedSize) {
