@@ -10,6 +10,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
@@ -63,7 +64,7 @@ func TestNewAcceptsCompleteConfig(t *testing.T) {
 	config.Index.Operational.Capacity.MaxStaleVectors = 256
 	config.Index.Operational.Ingestion.MaxChunksPerDocument = 128
 	config.Pipeline.Limits.MaxEmbeddingBytes = uint64(128 * client.Model().Dimensions * 4)
-	config.Index.Operational.Search = SearchLimits{
+	config.Index.Operational.Search = semantic.SearchLimits{
 		MaxResults: 12, MaxCandidateChunks: 128, MaxChunksPerResult: 6,
 		MaxQueryChunks: 128, MaxEfSearch: 128, MaxVisitLimit: config.Index.Operational.SearchDefaults.VisitLimit,
 	}
@@ -148,7 +149,7 @@ func TestQueryConfigIsRequestLocal(t *testing.T) {
 	if !ok {
 		t.Fatal("Config() unavailable")
 	}
-	_, _ = service.SearchWithConfig(t.Context(), "query", 1, QueryConfig{CandidateChunks: 10})
+	_, _ = service.SearchWithConfig(t.Context(), "query", 1, semantic.QueryConfig{CandidateChunks: 10})
 	after, ok := service.Config()
 	if !ok || after != before {
 		t.Fatal("request-local query config changed static semantic config")
@@ -260,11 +261,11 @@ func TestNewRejectsInvalidConfig(t *testing.T) {
 		{name: "invalid metric", mutate: func(c *Config) { c.Index.Metric = 255 }},
 		{name: "invalid indexed vectors", mutate: func(c *Config) { c.Index.Operational.Capacity.MaxLiveVectors = 0 }},
 		{name: "invalid document chunks", mutate: func(c *Config) { c.Index.Operational.Ingestion.MaxChunksPerDocument = 0 }},
-		{name: "invalid search config", mutate: func(c *Config) { c.Index.Operational.Search = SearchLimits{} }},
+		{name: "invalid search config", mutate: func(c *Config) { c.Index.Operational.Search = semantic.SearchLimits{} }},
 		{name: "search candidates exceed capacity", mutate: func(c *Config) {
 			c.Index.Operational.Capacity.MaxLiveVectors = 10
 			c.Index.Operational.Capacity.MaxStaleVectors = 10
-			c.Index.Operational.Search = SearchLimits{MaxResults: 5, MaxCandidateChunks: 11, MaxChunksPerResult: 1}
+			c.Index.Operational.Search = semantic.SearchLimits{MaxResults: 5, MaxCandidateChunks: 11, MaxChunksPerResult: 1}
 		}},
 		{name: "invalid built-in chunking", mutate: func(c *Config) { c.Pipeline.Chunking = chunk.Config{} }},
 	}
@@ -284,7 +285,7 @@ func TestNewUsesIndependentDocumentAndQueryChunkLimits(t *testing.T) {
 	client, _ := modelServiceTestClient(t, 512)
 	config := defaultModelConfig(t, client)
 	config.Index.Operational.Ingestion.MaxChunksPerDocument = 7
-	config.Index.Operational.Search = SearchLimits{
+	config.Index.Operational.Search = semantic.SearchLimits{
 		MaxResults:         5,
 		MaxCandidateChunks: 10,
 		MaxChunksPerResult: 2,

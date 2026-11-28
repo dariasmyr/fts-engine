@@ -54,16 +54,12 @@ func saveAtomicWithOptions(path string, opts SaveOptions, write func(w io.Writer
 		return fmt.Errorf("ftspersist: save atomic: rename temp file: %w", err)
 	}
 	if opts.SyncFile {
-		if err = syncDir(dir); err != nil {
+		if err = persistfs.SyncDirectory(dir); err != nil {
 			return fmt.Errorf("ftspersist: save atomic: sync directory %q: %w", dir, err)
 		}
 	}
 
 	return nil
-}
-
-func syncDir(path string) error {
-	return persistfs.SyncDirectory(path)
 }
 
 func readFileLimited(path string, configuredMax, defaultMax int64) ([]byte, error) {

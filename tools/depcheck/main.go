@@ -215,10 +215,20 @@ var architectureRules = []architectureRule{
 		restrictRepositoryImports: true,
 		allowedRepositoryImports: []string{
 			rootModule + "/internal/format",
+			rootModule + "/pkg/fts",
+			rootModule + "/pkg/semantic",
+			rootModule + "/pkg/semantic/service",
+			rootModule + "/pkg/vector",
 		},
-		forbiddenImports: []string{"os", "path/filepath", "syscall"},
-		rule:             "generationformat must contain wire-format logic only",
-		hint:             "move filesystem persistence orchestration into pkg/semanticpersist",
+		forbiddenImports: []string{
+			"os",
+			"path/filepath",
+			"syscall",
+			rootModule + "/pkg/semantic/encoding",
+			rootModule + "/pkg/semanticpersist",
+		},
+		rule: "generationformat may use immutable domain value types but must contain wire-format logic only",
+		hint: "keep encoding and filesystem persistence orchestration outside generationformat",
 	},
 	{
 		owner:                     rootModule + "/pkg/semanticpersist/internal/hnswformat",

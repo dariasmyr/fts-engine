@@ -10,17 +10,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
-type ChunkEmbedding = semantic.ChunkEmbedding
-type Ref = semantic.Ref
-type IndexConfig = semantic.IndexConfig
-type OperationalLimits = semantic.OperationalLimits
-type CapacityLimits = semantic.CapacityLimits
-type IngestionLimits = semantic.IngestionLimits
-type SearchLimits = semantic.SearchLimits
-type QueryConfig = semantic.QueryConfig
-
-var ErrInvalidQueryConfig = semantic.ErrInvalidQueryConfig
-
 type serviceTestEncoder struct {
 	value              []float32
 	documentCalls      int
@@ -28,7 +17,7 @@ type serviceTestEncoder struct {
 	queryDocumentCalls int
 }
 
-func (e *serviceTestEncoder) EncodeDocument(_ context.Context, document fts.Document) ([]ChunkEmbedding, error) {
+func (e *serviceTestEncoder) EncodeDocument(_ context.Context, document fts.Document) ([]semantic.ChunkEmbedding, error) {
 	e.documentCalls++
 	return e.encoded(document.ID), nil
 }
@@ -43,9 +32,9 @@ func (e *serviceTestEncoder) EncodeQueryDocument(_ context.Context, _ fts.Docume
 	return [][]float32{append([]float32(nil), e.value...)}, nil
 }
 
-func (e *serviceTestEncoder) encoded(docID fts.DocID) []ChunkEmbedding {
-	return []ChunkEmbedding{{
-		Ref:       Ref{ID: "whole", DocID: docID, Field: fts.DefaultField, EndByte: 1},
+func (e *serviceTestEncoder) encoded(docID fts.DocID) []semantic.ChunkEmbedding {
+	return []semantic.ChunkEmbedding{{
+		Ref:       semantic.Ref{ID: "whole", DocID: docID, Field: fts.DefaultField, EndByte: 1},
 		Embedding: append([]float32(nil), e.value...),
 	}}
 }
@@ -110,10 +99,10 @@ func TestServiceValidatesSearchBeforeEncoding(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := service.SearchWithConfig(t.Context(), "query", 3, QueryConfig{}); err == nil {
+	if _, err := service.SearchWithConfig(t.Context(), "query", 3, semantic.QueryConfig{}); err == nil {
 		t.Fatal("SearchWithConfig() with excessive result count returned nil error")
 	}
-	if _, err := service.SearchWithConfig(t.Context(), "query", 1, QueryConfig{CandidateChunks: 9}); err == nil {
+	if _, err := service.SearchWithConfig(t.Context(), "query", 1, semantic.QueryConfig{CandidateChunks: 9}); err == nil {
 		t.Fatal("SearchWithConfig() with excessive candidate budget returned nil error")
 	}
 	if encoder.queryCalls != 0 {
@@ -212,14 +201,14 @@ func TestServiceCommitWithStatePreservesPendingOnFailure(t *testing.T) {
 	}
 }
 
-func serviceTestConfig() IndexConfig {
-	return IndexConfig{
+func serviceTestConfig() semantic.IndexConfig {
+	return semantic.IndexConfig{
 		Dimensions: 2,
 		Metric:     vector.MetricCosine,
-		Operational: OperationalLimits{
-			Capacity:  CapacityLimits{MaxLiveVectors: 8},
-			Ingestion: IngestionLimits{MaxChunksPerDocument: 2},
-			Search:    SearchLimits{MaxResults: 2, MaxCandidateChunks: 8, MaxChunksPerResult: 1},
+		Operational: semantic.OperationalLimits{
+			Capacity:  semantic.CapacityLimits{MaxLiveVectors: 8},
+			Ingestion: semantic.IngestionLimits{MaxChunksPerDocument: 2},
+			Search:    semantic.SearchLimits{MaxResults: 2, MaxCandidateChunks: 8, MaxChunksPerResult: 1},
 		},
 	}
 }

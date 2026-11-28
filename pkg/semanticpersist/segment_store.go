@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -145,33 +146,42 @@ func (s segmentStore) put(ctx context.Context, index *hnsw.Index, maxK int) (gen
 }
 
 func (s segmentStore) writeVectors(ctx context.Context, path string, source *vector.Matrix, maxK int) (generationformat.FileRef, error) {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	ref, err := writeSegmentFile(path, func(writer io.Writer) (generationformat.FileRef, error) {
+		metadata, err := hnswformat.WriteVectorFile(ctx, writer, source, maxK, vectorFormatConfig(s.limits))
+		return metadata.FileRef, err
+	})
 	if err != nil {
 		return generationformat.FileRef{}, err
 	}
-	metadata, writeErr := hnswformat.WriteVectorFile(ctx, file, source, maxK, vectorFormatConfig(s.limits))
-	if writeErr == nil {
-		writeErr = persistfs.SyncFile(file)
-	}
-	closeErr := file.Close()
-	if writeErr != nil {
-		return generationformat.FileRef{}, mapFormatError(writeErr)
-	}
-	if closeErr != nil {
-		return generationformat.FileRef{}, closeErr
-	}
-	if metadata.Size > s.limits.MaxFileBytes || metadata.Size > s.limits.MaxVectorBytes+128 {
+	if ref.Size > s.limits.MaxFileBytes || ref.Size > s.limits.MaxVectorBytes+128 {
 		return generationformat.FileRef{}, ErrLimitExceeded
 	}
-	return metadata.FileRef, nil
+	return ref, nil
 }
 
 func (s segmentStore) writeGraph(ctx context.Context, path string, index *hnsw.Index, vectors generationformat.FileRef) (generationformat.FileRef, error) {
+	ref, err := writeSegmentFile(path, func(writer io.Writer) (generationformat.FileRef, error) {
+		metadata, err := index.WriteGraph(ctx, writer, graphBinding(vectors))
+		return generationformat.FileRef{Size: metadata.Size, SHA256: metadata.SHA256}, err
+	})
+	if err != nil {
+		return generationformat.FileRef{}, err
+	}
+	if ref.Size > min(s.limits.MaxFileBytes, s.limits.MaxGraphBytes) {
+		return generationformat.FileRef{}, ErrLimitExceeded
+	}
+	return ref, nil
+}
+
+func writeSegmentFile(
+	path string,
+	write func(io.Writer) (generationformat.FileRef, error),
+) (generationformat.FileRef, error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return generationformat.FileRef{}, err
 	}
-	metadata, writeErr := index.WriteGraph(ctx, file, graphBinding(vectors))
+	ref, writeErr := write(file)
 	if writeErr == nil {
 		writeErr = persistfs.SyncFile(file)
 	}
@@ -181,10 +191,6 @@ func (s segmentStore) writeGraph(ctx context.Context, path string, index *hnsw.I
 	}
 	if closeErr != nil {
 		return generationformat.FileRef{}, closeErr
-	}
-	ref := generationformat.FileRef{Size: metadata.Size, SHA256: metadata.SHA256}
-	if ref.Size > min(s.limits.MaxFileBytes, s.limits.MaxGraphBytes) {
-		return generationformat.FileRef{}, ErrLimitExceeded
 	}
 	return ref, nil
 }

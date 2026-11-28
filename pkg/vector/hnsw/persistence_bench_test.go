@@ -20,7 +20,7 @@ var (
 	benchmarkGraph         *Index
 )
 
-func BenchmarkWriteGraphFile(b *testing.B) {
+func BenchmarkWriteGraph(b *testing.B) {
 	index, _, vectorRef, _, _ := newGraphBenchmark(b)
 
 	b.ReportAllocs()
@@ -34,7 +34,7 @@ func BenchmarkWriteGraphFile(b *testing.B) {
 	}
 }
 
-func BenchmarkOpenGraphFile(b *testing.B) {
+func BenchmarkReadGraph(b *testing.B) {
 	index, vectors, vectorRef, config, limits := newGraphBenchmark(b)
 	var encoded bytes.Buffer
 	if _, err := index.WriteGraph(context.Background(), &encoded, vectorRef); err != nil {

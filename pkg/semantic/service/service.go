@@ -99,14 +99,7 @@ func (s *Service) AddDocument(
 	ctx context.Context,
 	document fts.Document,
 ) error {
-	if ctx == nil {
-		return vector.ErrNilContext
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	batch, err := s.documentEncoder.EncodeDocument(ctx, document)
+	batch, err := s.encodeDocument(ctx, document)
 	if err != nil {
 		return err
 	}
@@ -120,19 +113,22 @@ func (s *Service) ReplaceDocument(
 	ctx context.Context,
 	document fts.Document,
 ) error {
-	if ctx == nil {
-		return vector.ErrNilContext
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	batch, err := s.documentEncoder.EncodeDocument(ctx, document)
+	batch, err := s.encodeDocument(ctx, document)
 	if err != nil {
 		return err
 	}
 
 	return s.index.ReplaceDocument(ctx, document.ID, batch)
+}
+
+func (s *Service) encodeDocument(ctx context.Context, document fts.Document) ([]semantic.ChunkEmbedding, error) {
+	if ctx == nil {
+		return nil, vector.ErrNilContext
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return s.documentEncoder.EncodeDocument(ctx, document)
 }
 
 // DeleteDocument stages deletion of an indexed document.
@@ -166,13 +162,7 @@ func (s *Service) SearchDocumentsWithConfig(
 	maxResultCount int,
 	config semantic.QueryConfig,
 ) (semantic.DocumentSearchResult, error) {
-	if ctx == nil {
-		return semantic.DocumentSearchResult{}, vector.ErrNilContext
-	}
-	if err := ctx.Err(); err != nil {
-		return semantic.DocumentSearchResult{}, err
-	}
-	if err := s.index.ValidateSearchRequest(ctx, maxResultCount, config); err != nil {
+	if err := s.validateSearchRequest(ctx, maxResultCount, config); err != nil {
 		return semantic.DocumentSearchResult{}, err
 	}
 
@@ -206,13 +196,7 @@ func (s *Service) SearchWithConfig(
 	maxResultCount int,
 	config semantic.QueryConfig,
 ) (semantic.DocumentSearchResult, error) {
-	if ctx == nil {
-		return semantic.DocumentSearchResult{}, vector.ErrNilContext
-	}
-	if err := ctx.Err(); err != nil {
-		return semantic.DocumentSearchResult{}, err
-	}
-	if err := s.index.ValidateSearchRequest(ctx, maxResultCount, config); err != nil {
+	if err := s.validateSearchRequest(ctx, maxResultCount, config); err != nil {
 		return semantic.DocumentSearchResult{}, err
 	}
 	queries, err := s.queryEncoder.EncodeQuery(ctx, query)
@@ -220,6 +204,16 @@ func (s *Service) SearchWithConfig(
 		return semantic.DocumentSearchResult{}, err
 	}
 	return s.index.Search(ctx, queries, maxResultCount, config)
+}
+
+func (s *Service) validateSearchRequest(ctx context.Context, maxResultCount int, config semantic.QueryConfig) error {
+	if ctx == nil {
+		return vector.ErrNilContext
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.index.ValidateSearchRequest(ctx, maxResultCount, config)
 }
 
 // Commit publishes pending document mutations to the in-memory searchable view.
@@ -238,9 +232,4 @@ func (s *Service) Compact(ctx context.Context) error {
 // Statistics returns a snapshot of index counters.
 func (s *Service) Statistics() semantic.Statistics {
 	return s.index.Statistics()
-}
-
-// View returns the current immutable searchable index view.
-func (s *Service) View() *semantic.IndexView {
-	return s.index.View()
 }

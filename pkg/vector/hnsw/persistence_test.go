@@ -79,7 +79,7 @@ func TestGraphFileV2Compatibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(roundTrip.Bytes(), wantBytes) {
-		t.Fatal("OpenGraphFile/WriteGraphFile changed graph v2 bytes")
+		t.Fatal("ReadGraph/WriteGraph changed graph v2 bytes")
 	}
 	if roundTripMetadata != writtenMetadata {
 		t.Fatalf("round-trip metadata = %+v, want %+v", roundTripMetadata, writtenMetadata)

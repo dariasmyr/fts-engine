@@ -92,13 +92,6 @@ func (c Config) normalized() (Config, error) {
 	c.Pipeline = pipeline
 	return c, nil
 }
-func (c Config) validateCanonical() error {
-	n, err := c.normalized()
-	if err != nil || n != c {
-		return ErrInvalidConfig
-	}
-	return nil
-}
 func (p PipelineConfig) normalized(index semantic.IndexConfig) (PipelineConfig, error) {
 	if p.EncodingBehaviorVersion == 0 {
 		p.EncodingBehaviorVersion = CurrentEncodingBehaviorVersion
@@ -123,17 +116,14 @@ func (p PipelineConfig) normalized(index semantic.IndexConfig) (PipelineConfig, 
 	p.Limits = limits
 	return p, nil
 }
-func (p PipelineConfig) validateCanonical(index semantic.IndexConfig) error {
+
+// ValidateCanonical checks a persisted pipeline without applying defaults.
+func (p PipelineConfig) ValidateCanonical(index semantic.IndexConfig) error {
 	n, err := p.normalized(index)
 	if err != nil || n != p {
 		return ErrInvalidConfig
 	}
 	return nil
-}
-
-// ValidateCanonical checks a persisted pipeline without applying defaults.
-func (p PipelineConfig) ValidateCanonical(index semantic.IndexConfig) error {
-	return p.validateCanonical(index)
 }
 func (c EncodingLimits) normalized(dimensions, maxChunks int) (EncodingLimits, error) {
 	if c.MaxFields < 0 || dimensions <= 0 || maxChunks <= 0 || uint64(dimensions) > math.MaxUint64/4 {

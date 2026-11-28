@@ -84,6 +84,10 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 				"bytes",
 				"io",
 				rootModule + "/internal/format",
+				rootModule + "/pkg/fts",
+				rootModule + "/pkg/semantic",
+				rootModule + "/pkg/semantic/service",
+				rootModule + "/pkg/vector",
 			},
 		},
 		{
@@ -171,9 +175,9 @@ func TestArchitectureRulesRejectForbiddenEdges(t *testing.T) {
 			rule: "generationformat",
 		},
 		{
-			name: "generation format to semantic runtime",
+			name: "generation format to semantic encoding",
 			from: rootModule + "/pkg/semanticpersist/internal/generationformat",
-			to:   rootModule + "/pkg/semantic/service",
+			to:   rootModule + "/pkg/semantic/encoding",
 			rule: "generationformat",
 		},
 		{

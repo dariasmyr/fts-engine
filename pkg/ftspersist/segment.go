@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dariasmyr/fts-engine/v2/internal/persistfs"
 	"github.com/dariasmyr/fts-engine/v2/internal/sealedstate"
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 	"github.com/dariasmyr/fts-engine/v2/pkg/ftse"
@@ -211,7 +212,7 @@ func SaveSegment(ctx context.Context, paths SegmentPaths, svc *fts.Service, filt
 	}
 
 	if opts.SyncFile {
-		if err := syncDir(generationDir); err != nil {
+		if err := persistfs.SyncDirectory(generationDir); err != nil {
 			return fmt.Errorf("ftspersist: save segment: sync generation: %w", err)
 		}
 	}
@@ -234,7 +235,7 @@ func SaveSegment(ctx context.Context, paths SegmentPaths, svc *fts.Service, filt
 		}
 	}
 	if opts.SyncFile {
-		if err := syncDir(generationsDir); err != nil {
+		if err := persistfs.SyncDirectory(generationsDir); err != nil {
 			return fmt.Errorf("ftspersist: save segment: sync generations directory: %w", err)
 		}
 	}
@@ -547,7 +548,7 @@ func LoadSegment(paths SegmentPaths, keyGen fts.KeyGenerator, load SegmentLoadOp
 		lockErr := rootLock.Close()
 		return nil, errors.Join(err, lockErr)
 	}
-	var generationLease *fileLock
+	var generationLease *persistfs.FileLock
 	if loadedSegment.Generation != "" {
 		generationLease, _, err = acquireFileLock(
 			filepath.Join(paths.Dir, segmentGenerationsDir, loadedSegment.Generation, segmentLeaseFile),
