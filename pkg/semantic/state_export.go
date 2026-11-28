@@ -137,14 +137,14 @@ func Restore(ctx context.Context, state CommittedIndexState) (*Index, error) {
 	views := make([]segmentView, len(state.Segments))
 	locations := newLocationTable()
 	documents := make(map[fts.DocID]documentVectors)
-	type chunkKey struct {
-		documentID fts.DocID
-		chunkID    ChunkID
-	}
-	liveChunks := make(map[chunkKey]struct{})
+	segmentIDs := make(map[SegmentID]struct{}, len(state.Segments))
 	var maxVectorID VectorID
 	var maxSegmentID SegmentID
+	var previousVectorID VectorID
 
+	// newSegment validates every physical row, including stale rows, within one
+	// segment. This loop adds only cross-segment invariants while it constructs
+	// the restored locations and document versions, avoiding a second row scan.
 	for segmentIndex, persisted := range state.Segments {
 		if segmentIndex%16 == 0 {
 			if err := ctx.Err(); err != nil {
@@ -172,30 +172,37 @@ func Restore(ctx context.Context, state CommittedIndexState) (*Index, error) {
 		views[segmentIndex] = segmentView{segment: physical, liveness: liveness}
 
 		segmentID := physical.segmentID()
+		if _, exists := segmentIDs[segmentID]; exists {
+			return nil, ErrInvalidSegment
+		}
+		segmentIDs[segmentID] = struct{}{}
 		maxSegmentID = max(maxSegmentID, segmentID)
+		if len(physical.rows) > 0 {
+			if previousVectorID >= physical.rows[0].VectorID {
+				return nil, ErrInvalidSegment
+			}
+			previousVectorID = physical.rows[len(physical.rows)-1].VectorID
+			maxVectorID = previousVectorID
+		}
 		for ordinal, row := range physical.rows {
 			if err := contextcheck.PeriodicError(ctx, ordinal); err != nil {
 				return nil, err
 			}
-			maxVectorID = max(maxVectorID, row.VectorID)
 			if !liveness.Allows(vector.Ordinal(ordinal)) {
 				continue
-			}
-
-			key := chunkKey{documentID: row.Chunk.DocID, chunkID: row.Chunk.ID}
-			if _, exists := liveChunks[key]; exists {
-				return nil, ErrInvalidSegment
-			}
-			liveChunks[key] = struct{}{}
-			if err := locations.set(row.VectorID, vectorLocation{segment: segmentID, ordinal: vector.Ordinal(ordinal)}); err != nil {
-				return nil, err
 			}
 
 			version := documents[row.Chunk.DocID]
 			if version.count == 0 {
 				version.first = row.VectorID
-			} else if row.VectorID != version.vectorID(version.count) {
-				return nil, ErrInvalidSegment
+			} else {
+				first, exists := locations.get(version.first)
+				if !exists || first.segment != segmentID || row.VectorID != version.vectorID(version.count) {
+					return nil, ErrInvalidSegment
+				}
+			}
+			if err := locations.set(row.VectorID, vectorLocation{segment: segmentID, ordinal: vector.Ordinal(ordinal)}); err != nil {
+				return nil, err
 			}
 			version.count++
 			documents[row.Chunk.DocID] = version
@@ -208,9 +215,6 @@ func Restore(ctx context.Context, state CommittedIndexState) (*Index, error) {
 
 	hnswConfig := config.hnswConfig()
 
-	if err := validateLoadedSegments(ctx, views); err != nil {
-		return nil, err
-	}
 	view, err := newIndexView(
 		ctx,
 		state.Revision,

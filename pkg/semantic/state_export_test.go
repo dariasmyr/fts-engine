@@ -270,6 +270,141 @@ func TestRestoreRejectsInvalidCommittedIndexState(t *testing.T) {
 	}
 }
 
+func TestRestoreRejectsCrossSegmentInvariantViolations(t *testing.T) {
+	t.Parallel()
+
+	multiSegment := newTestIndex(t)
+	addTestDocument(t, multiSegment, "doc-a", testChunk("doc-a", "a-1", 0, 0))
+	mustCommit(t, multiSegment)
+	addTestDocument(t, multiSegment, "doc-b", testChunk("doc-b", "b-1", 1, 0))
+	mustCommit(t, multiSegment)
+	multiSegmentState, err := multiSegment.ExportState(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	multiChunk := newTestIndex(t)
+	addTestDocument(
+		t,
+		multiChunk,
+		"doc-a",
+		testChunk("doc-a", "a-1", 0, 0),
+		testChunk("doc-a", "a-2", 1, 0),
+	)
+	mustCommit(t, multiChunk)
+	multiChunkState, err := multiChunk.ExportState(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	staleRows := newTestIndex(t)
+	addTestDocument(
+		t,
+		staleRows,
+		"doc-a",
+		testChunk("doc-a", "old-1", 0, 0),
+		testChunk("doc-a", "old-2", 1, 0),
+	)
+	mustCommit(t, staleRows)
+	replaceTestDocument(t, staleRows, "doc-a", testChunk("doc-a", "new-1", 2, 0))
+	mustCommit(t, staleRows)
+	staleState, err := staleRows.ExportState(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name   string
+		base   CommittedIndexState
+		mutate func(*CommittedIndexState)
+		want   error
+	}{
+		{
+			name: "duplicate segment ID",
+			base: *multiSegmentState,
+			mutate: func(state *CommittedIndexState) {
+				state.Segments[1].ID = state.Segments[0].ID
+			},
+			want: ErrInvalidSegment,
+		},
+		{
+			name: "global vector order includes stale rows",
+			base: *staleState,
+			mutate: func(state *CommittedIndexState) {
+				state.Segments[1].Rows[0].VectorID = state.Segments[0].Rows[1].VectorID
+			},
+			want: ErrInvalidSegment,
+		},
+		{
+			name: "local vector order within segment",
+			base: *multiChunkState,
+			mutate: func(state *CommittedIndexState) {
+				state.Segments[0].Rows[1].VectorID = state.Segments[0].Rows[0].VectorID
+			},
+			want: ErrInvalidSegment,
+		},
+		{
+			name: "live document spans segments",
+			base: *multiSegmentState,
+			mutate: func(state *CommittedIndexState) {
+				state.Segments[1].Rows[0].Chunk.DocID = state.Segments[0].Rows[0].Chunk.DocID
+			},
+			want: ErrInvalidSegment,
+		},
+		{
+			name: "duplicate live chunk across segments",
+			base: *multiSegmentState,
+			mutate: func(state *CommittedIndexState) {
+				state.Segments[1].Rows[0].Chunk = state.Segments[0].Rows[0].Chunk
+			},
+			want: ErrInvalidSegment,
+		},
+		{
+			name: "non-contiguous document vector IDs",
+			base: *multiChunkState,
+			mutate: func(state *CommittedIndexState) {
+				state.Segments[0].Rows[1].VectorID++
+				state.MaxAllocatedVectorID++
+			},
+			want: ErrInvalidSegment,
+		},
+		{
+			name: "next segment watermark not above stored ID",
+			base: *multiSegmentState,
+			mutate: func(state *CommittedIndexState) {
+				state.NextSegmentID = state.Segments[1].ID
+			},
+			want: ErrInternalState,
+		},
+		{
+			name: "invalid stale row metadata",
+			base: *staleState,
+			mutate: func(state *CommittedIndexState) {
+				state.Segments[0].Rows[0].Chunk.ID = ""
+			},
+			want: ErrInvalidSegment,
+		},
+		{
+			name: "duplicate stale chunks within segment",
+			base: *staleState,
+			mutate: func(state *CommittedIndexState) {
+				state.Segments[0].Rows[1].Chunk.ID = state.Segments[0].Rows[0].Chunk.ID
+			},
+			want: ErrInvalidSegment,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			state := cloneTestState(tt.base)
+			tt.mutate(&state)
+			if _, err := Restore(context.Background(), state); !errors.Is(err, tt.want) {
+				t.Fatalf("Restore() error = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
 func cloneTestState(state CommittedIndexState) CommittedIndexState {
 	state.Segments = append([]SegmentState(nil), state.Segments...)
 	for i := range state.Segments {
