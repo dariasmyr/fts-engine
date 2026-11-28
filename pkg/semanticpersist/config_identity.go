@@ -34,12 +34,9 @@ func validateCommittedLineage(
 		return ErrCorrupt
 	}
 	candidate := generationformat.IndexState{
-		ID:     [16]byte(committed.ID),
-		Config: indexConfigToFormat(committed.Config),
-	}
-	if pipeline != nil {
-		wirePipeline := pipelineConfigToFormat(*pipeline)
-		candidate.Pipeline = &wirePipeline
+		ID:       committed.ID,
+		Config:   committed.Config,
+		Pipeline: pipeline,
 	}
 	return validateImmutableLineage(current, candidate)
 }

@@ -31,21 +31,13 @@ func Inspect(ctx context.Context, root string, options LoadOptions) (StoredInfo,
 		if err != nil {
 			return StoredInfo{}, err
 		}
-		indexConfig, err := indexConfigFromFormat(persisted.state.Config)
-		if err != nil {
-			return StoredInfo{}, mapFormatError(err)
-		}
 		info := StoredInfo{
 			Generation:  generation,
-			IndexID:     semantic.IndexID(persisted.state.ID),
-			IndexConfig: indexConfig,
+			IndexID:     persisted.state.ID,
+			IndexConfig: persisted.state.Config,
 		}
 		if persisted.state.Pipeline != nil {
-			pipeline, err := pipelineConfigFromFormat(*persisted.state.Pipeline, indexConfig)
-			if err != nil {
-				return StoredInfo{}, mapFormatError(err)
-			}
-			info.Pipeline = pipeline
+			info.Pipeline = *persisted.state.Pipeline
 			info.HasPipeline = true
 		}
 		return info, nil

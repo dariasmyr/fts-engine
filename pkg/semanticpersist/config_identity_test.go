@@ -18,7 +18,7 @@ func TestValidateImmutableLineage(t *testing.T) {
 	t.Parallel()
 
 	index := newTestIndex(t)
-	pipeline := pipelineConfigToFormat(service.PipelineConfig{
+	pipeline := service.PipelineConfig{
 		Model: embedding.Model{
 			ID: "model", Revision: "v1", Dimensions: 2, ContextTokens: 128,
 			DocumentPrefix: "document: ", QueryPrefix: "query: ",
@@ -28,10 +28,10 @@ func TestValidateImmutableLineage(t *testing.T) {
 		Limits: service.EncodingLimits{
 			MaxFields: 4, MaxSourceBytes: 1024, MaxEmbeddingBytes: 64,
 		},
-	})
+	}
 	base := generationformat.IndexState{
-		ID:       [16]byte{1},
-		Config:   indexConfigToFormat(index.Config()),
+		ID:       semantic.IndexID{1},
+		Config:   index.Config(),
 		Pipeline: &pipeline,
 	}
 
@@ -57,7 +57,7 @@ func TestValidateImmutableLineage(t *testing.T) {
 		{
 			name: "index metric",
 			mutate: func(state *generationformat.IndexState) {
-				state.Config.Metric = uint8(vector.MetricCosine)
+				state.Config.Metric = vector.MetricCosine
 			},
 			want: ErrImmutableConfigMismatch,
 		},

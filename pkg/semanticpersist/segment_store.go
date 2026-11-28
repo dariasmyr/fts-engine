@@ -264,20 +264,14 @@ func (s segmentStore) open(
 }
 
 func validateSegmentIndex(index *hnsw.Index, config semantic.IndexConfig, limits Limits) error {
-	semanticLimits := config.Operational.Capacity
 	if index == nil || index.Matrix() == nil {
 		return ErrLimitExceeded
 	}
 	dimensions := index.Dimensions()
 	length := index.Len()
 	graphStats := index.Stats()
-	if dimensions <= 0 || dimensions > limits.MaxDimensions || length < 0 || length > limits.MaxVectors ||
-		semanticLimits.MaxLiveVectors <= 0 || semanticLimits.MaxStaleVectors < 0 ||
-		semanticLimits.MaxLiveVectors > limits.MaxVectors-semanticLimits.MaxStaleVectors ||
-		semanticLimits.MaxSegments <= 0 || semanticLimits.MaxSegments > limits.MaxVectors ||
-		config.Operational.Search.MaxResults <= 0 || config.Operational.Search.MaxResults > limits.MaxK ||
-		config.Operational.Search.MaxCandidateChunks < config.Operational.Search.MaxResults || config.Operational.Search.MaxCandidateChunks > limits.MaxK ||
-		config.Operational.Search.MaxChunksPerResult <= 0 || config.Operational.Search.MaxChunksPerResult > limits.MaxChunksPerDocument {
+	if dimensions != config.Dimensions || index.Metric() != config.Metric ||
+		dimensions <= 0 || dimensions > limits.MaxDimensions || length < 0 || length > limits.MaxVectors {
 		return ErrLimitExceeded
 	}
 	components, ok := format.CheckedMultiplyUint64(uint64(length), uint64(dimensions))
@@ -289,8 +283,7 @@ func validateSegmentIndex(index *hnsw.Index, config semantic.IndexConfig, limits
 		return ErrLimitExceeded
 	}
 	directedLinks, ok := format.CheckedAddUint64(uint64(graphStats.Level0LinkCount), uint64(graphStats.UpperLinkCount))
-	if !ok || config.Operational.Search.MaxEfSearch > limits.MaxEfSearch || config.Operational.Search.MaxVisitLimit > limits.MaxVisitLimit ||
-		graphStats.MaxNeighbors != config.Build.MaxNeighbors || graphStats.LevelZeroMaxNeighbors != config.Build.MaxNeighbors*2 ||
+	if !ok || graphStats.MaxNeighbors != config.Build.MaxNeighbors || graphStats.LevelZeroMaxNeighbors != config.Build.MaxNeighbors*2 ||
 		graphStats.EfConstruction != config.Build.EfConstruction || graphStats.Seed != config.Build.Seed ||
 		directedLinks > limits.MaxGraphLinks {
 		return ErrLimitExceeded

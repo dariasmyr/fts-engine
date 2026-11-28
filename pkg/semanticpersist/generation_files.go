@@ -160,7 +160,7 @@ func (s generationFiles) open(ctx context.Context, id uint64, expectedHash *[sha
 	if err != nil {
 		return persistedGeneration{}, mapFormatError(err)
 	}
-	if err := validateFormatState(state); err != nil {
+	if err := validatePersistedConfig(state); err != nil {
 		return persistedGeneration{}, mapFormatError(err)
 	}
 	if len(state.Segments) != len(manifest.Segments) {

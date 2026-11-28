@@ -6,6 +6,14 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
+	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
+	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
 func TestStateVersionAndLifecycleLimitsRoundTrip(t *testing.T) {
@@ -89,7 +97,7 @@ func TestStatePreservesEncodingBehaviorVersion(t *testing.T) {
 	}
 }
 
-func TestStateLifecycleLimitsValidation(t *testing.T) {
+func TestStateGenerationConfigLimitsValidation(t *testing.T) {
 	tests := []struct {
 		name   string
 		mutate func(*IndexState)
@@ -105,6 +113,36 @@ func TestStateLifecycleLimitsValidation(t *testing.T) {
 			name: "segments",
 			mutate: func(value *IndexState) {
 				value.Config.Operational.Capacity.MaxSegments = 17
+			},
+		},
+		{
+			name: "dimensions",
+			mutate: func(value *IndexState) {
+				value.Config.Dimensions = 129
+			},
+		},
+		{
+			name: "query chunks",
+			mutate: func(value *IndexState) {
+				value.Config.Operational.Search.MaxQueryChunks = 17
+			},
+		},
+		{
+			name: "search results",
+			mutate: func(value *IndexState) {
+				value.Config.Operational.Search.MaxResults = 129
+			},
+		},
+		{
+			name: "ef search",
+			mutate: func(value *IndexState) {
+				value.Config.Operational.Search.MaxEfSearch = 129
+			},
+		},
+		{
+			name: "visit limit",
+			mutate: func(value *IndexState) {
+				value.Config.Operational.Search.MaxVisitLimit = 129
 			},
 		},
 	}
@@ -138,25 +176,25 @@ func TestDecodeStateRejectsSegmentLimit(t *testing.T) {
 func testIndexState(tb testing.TB) IndexState {
 	tb.Helper()
 	return IndexState{
-		ID: [16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
-		Config: IndexConfig{
+		ID: semantic.IndexID{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
+		Config: semantic.IndexConfig{
 			Dimensions: 2,
-			Metric:     2,
-			Build:      BuildConfig{MaxNeighbors: 4, EfConstruction: 8, Seed: 99},
-			Operational: OperationalLimits{
-				Capacity:       CapacityLimits{MaxLiveVectors: 8, MaxStaleVectors: 7, MaxSegments: 3},
-				Ingestion:      IngestionLimits{MaxChunksPerDocument: 2},
-				Search:         SearchLimits{MaxResults: 2, MaxCandidateChunks: 8, MaxChunksPerResult: 1, MaxQueryChunks: 3, MaxEfSearch: 8, MaxVisitLimit: 8},
-				SearchDefaults: SearchConfig{EfSearch: 4, VisitLimit: 8},
+			Metric:     vector.MetricL2Squared,
+			Build:      hnsw.BuildConfig{MaxNeighbors: 4, EfConstruction: 8, Seed: 99},
+			Operational: semantic.OperationalLimits{
+				Capacity:       semantic.CapacityLimits{MaxLiveVectors: 8, MaxStaleVectors: 7, MaxSegments: 3},
+				Ingestion:      semantic.IngestionLimits{MaxChunksPerDocument: 2},
+				Search:         semantic.SearchLimits{MaxResults: 2, MaxCandidateChunks: 8, MaxChunksPerResult: 1, MaxQueryChunks: 3, MaxEfSearch: 8, MaxVisitLimit: 8},
+				SearchDefaults: hnsw.SearchConfig{EfSearch: 4, VisitLimit: 8},
 			},
 		},
-		Pipeline: &PipelineConfig{
-			Model: Model{
+		Pipeline: &service.PipelineConfig{
+			Model: embedding.Model{
 				ID: "model", Revision: "v1", Dimensions: 2, ContextTokens: 16,
 				DocumentPrefix: "document: ", QueryPrefix: "query: ",
 			},
-			Chunking:                ChunkingConfig{TargetBytes: 8, MaxBytes: 16, OverlapBytes: 2},
-			Limits:                  EncodingLimits{MaxFields: 5, MaxSourceBytes: 2048, MaxEmbeddingBytes: 24},
+			Chunking:                chunk.Config{TargetBytes: 8, MaxBytes: 16, OverlapBytes: 2},
+			Limits:                  service.EncodingLimits{MaxFields: 5, MaxSourceBytes: 2048, MaxEmbeddingBytes: 24},
 			EncodingBehaviorVersion: 1,
 		},
 		Revision:             11,
@@ -164,9 +202,9 @@ func testIndexState(tb testing.TB) IndexState {
 		NextSegmentID:        2,
 		Segments: []SegmentState{{
 			ID: 1,
-			Rows: []VectorRow{
-				{VectorID: 1, Chunk: Ref{ID: "chunk-1", DocID: "doc-1", Field: "title", Ordinal: 0, StartByte: 0, EndByte: 5}},
-				{VectorID: 2, Chunk: Ref{ID: "chunk-2", DocID: "doc-1", Field: "body", Ordinal: 1, StartByte: 6, EndByte: 12}},
+			Rows: []semantic.VectorRow{
+				{VectorID: 1, Chunk: semantic.Ref{ID: "chunk-1", DocID: fts.DocID("doc-1"), Field: "title", Ordinal: 0, StartByte: 0, EndByte: 5}},
+				{VectorID: 2, Chunk: semantic.Ref{ID: "chunk-2", DocID: fts.DocID("doc-1"), Field: "body", Ordinal: 1, StartByte: 6, EndByte: 12}},
 			},
 			LivenessWords: []uint64{3},
 		}},

@@ -13,9 +13,10 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
-func TestRuntimeConfigWireMappingRoundTrip(t *testing.T) {
+func TestPersistedConfigRoundTrip(t *testing.T) {
 	t.Parallel()
 
 	config, err := service.DefaultConfig(embedding.Model{
@@ -26,23 +27,31 @@ func TestRuntimeConfigWireMappingRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	index, err := indexConfigFromFormat(indexConfigToFormat(config.Index))
+	settings, err := newSettings(Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if index != config.Index {
-		t.Fatalf("index config round trip = %+v, want %+v", index, config.Index)
+	pipeline := config.Pipeline
+	value := generationformat.IndexState{
+		ID:            semantic.IndexID{1},
+		Config:        config.Index,
+		Pipeline:      &pipeline,
+		NextSegmentID: 1,
 	}
-	pipeline, err := pipelineConfigFromFormat(pipelineConfigToFormat(config.Pipeline), index)
+	data, _, err := generationformat.EncodeState(value, generationFormatConfig(settings.limits))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pipeline != config.Pipeline {
-		t.Fatalf("pipeline config round trip = %+v, want %+v", pipeline, config.Pipeline)
+	decoded, err := generationformat.DecodeState(data, generationFormatConfig(settings.limits))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Config != config.Index || decoded.Pipeline == nil || *decoded.Pipeline != config.Pipeline {
+		t.Fatalf("persisted config round trip = %+v/%+v, want %+v/%+v", decoded.Config, decoded.Pipeline, config.Index, config.Pipeline)
 	}
 }
 
-func TestSegmentStateWireMappingRoundTrip(t *testing.T) {
+func TestPersistedSegmentMetadataRoundTrip(t *testing.T) {
 	t.Parallel()
 
 	state := semantic.SegmentState{
@@ -55,46 +64,60 @@ func TestSegmentStateWireMappingRoundTrip(t *testing.T) {
 		}},
 		LivenessWords: []uint64{1},
 	}
-	encoded := segmentStateToFormat(state)
-	decoded := segmentStateFromFormat(encoded)
-	if !reflect.DeepEqual(decoded, state) {
-		t.Fatalf("segment state round trip = %+v, want %+v", decoded, state)
+	settings, err := newSettings(Limits{})
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	state.LivenessWords[0] = 0
-	if encoded.LivenessWords[0] != 1 {
-		t.Fatal("wire state shares liveness storage with semantic state")
+	config := newTestIndex(t).Config()
+	value := generationformat.IndexState{
+		ID:                   semantic.IndexID{1},
+		Config:               config,
+		MaxAllocatedVectorID: 11,
+		NextSegmentID:        8,
+		Segments: []generationformat.SegmentState{{
+			ID: state.ID, Rows: state.Rows, LivenessWords: state.LivenessWords,
+		}},
 	}
-	encoded.LivenessWords[0] = 0
-	if decoded.LivenessWords[0] != 1 {
-		t.Fatal("semantic state shares liveness storage with wire state")
+	data, _, err := generationformat.EncodeState(value, generationFormatConfig(settings.limits))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := generationformat.DecodeState(data, generationFormatConfig(settings.limits))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := semantic.SegmentState{
+		ID: decoded.Segments[0].ID, Rows: decoded.Segments[0].Rows, LivenessWords: decoded.Segments[0].LivenessWords,
+	}
+	if !reflect.DeepEqual(got, state) {
+		t.Fatalf("segment state round trip = %+v, want %+v", got, state)
 	}
 }
 
-func TestValidateFormatStateRejectsRuntimeContractMismatch(t *testing.T) {
+func TestValidatePersistedConfigRejectsRuntimeContractMismatch(t *testing.T) {
 	t.Parallel()
 
 	config, err := service.DefaultConfig(embedding.Model{ID: "model", Revision: "v1", Dimensions: 4, ContextTokens: 512})
 	if err != nil {
 		t.Fatal(err)
 	}
-	pipeline := pipelineConfigToFormat(config.Pipeline)
+	pipeline := config.Pipeline
 	state := generationformat.IndexState{
-		ID:            [16]byte{1},
-		Config:        indexConfigToFormat(config.Index),
+		ID:            semantic.IndexID{1},
+		Config:        config.Index,
 		Pipeline:      &pipeline,
 		NextSegmentID: 1,
 	}
 
 	state.Pipeline.EncodingBehaviorVersion++
-	if err := validateFormatState(state); !errors.Is(err, generationformat.ErrUnsupportedVersion) {
-		t.Fatalf("validateFormatState() error = %v, want ErrUnsupportedVersion", err)
+	if err := validatePersistedConfig(state); !errors.Is(err, generationformat.ErrUnsupportedVersion) {
+		t.Fatalf("validatePersistedConfig() error = %v, want ErrUnsupportedVersion", err)
 	}
 
 	state.Pipeline.EncodingBehaviorVersion = service.CurrentEncodingBehaviorVersion
 	state.Config.Metric = 255
-	if err := validateFormatState(state); !errors.Is(err, generationformat.ErrCorrupt) {
-		t.Fatalf("validateFormatState() error = %v, want ErrCorrupt", err)
+	if err := validatePersistedConfig(state); !errors.Is(err, generationformat.ErrCorrupt) {
+		t.Fatalf("validatePersistedConfig() error = %v, want ErrCorrupt", err)
 	}
 }
 
@@ -117,9 +140,9 @@ func TestSaveValidatesCommittedStateBeforeCreatingStorage(t *testing.T) {
 		want   error
 	}{
 		{
-			name: "invalid wire metadata",
+			name: "invalid reference metadata",
 			mutate: func(candidate *semantic.CommittedIndexState) {
-				candidate.Segments[0].Rows[0].VectorID = 0
+				candidate.Segments[0].Rows[0].Chunk.ID = ""
 			},
 			want: ErrCorrupt,
 		},
@@ -144,6 +167,51 @@ func TestSaveValidatesCommittedStateBeforeCreatingStorage(t *testing.T) {
 			}
 			if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("storage root error = %v, want os.ErrNotExist", err)
+			}
+		})
+	}
+}
+
+func TestValidateSegmentIndexChecksPhysicalConfigCompatibility(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	index := newTestIndex(t)
+	addTestDocumentSegment(t, ctx, index, "doc", []float32{1, 2})
+	state, err := index.ExportState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := newSettings(Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name   string
+		mutate func(*semantic.IndexConfig)
+	}{
+		{
+			name: "dimensions",
+			mutate: func(config *semantic.IndexConfig) {
+				config.Dimensions++
+			},
+		},
+		{
+			name: "metric",
+			mutate: func(config *semantic.IndexConfig) {
+				config.Metric = vector.MetricCosine
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			config := state.Config
+			test.mutate(&config)
+			if err := validateSegmentIndex(state.Segments[0].Index, config, settings.limits); !errors.Is(err, ErrLimitExceeded) {
+				t.Fatalf("validateSegmentIndex() error = %v, want ErrLimitExceeded", err)
 			}
 		})
 	}

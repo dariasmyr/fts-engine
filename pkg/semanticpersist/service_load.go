@@ -32,14 +32,7 @@ func LoadService(
 		if err != nil {
 			return serviceLoadResult{}, err
 		}
-		indexConfig, err := indexConfigFromFormat(persisted.state.Config)
-		if err != nil {
-			return serviceLoadResult{}, mapFormatError(err)
-		}
-		pipeline, err := optionalPipelineFromFormat(persisted.state.Pipeline, indexConfig)
-		if err != nil {
-			return serviceLoadResult{}, mapFormatError(err)
-		}
+		pipeline := persisted.state.Pipeline
 		if pipeline == nil || pipeline.Model != model {
 			return serviceLoadResult{}, service.ErrModelServiceUnavailable
 		}
