@@ -6,9 +6,10 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnswgraph"
 )
 
-func TestIndex_TopologyStats(t *testing.T) {
+func TestGraphStats(t *testing.T) {
 	t.Parallel()
 
 	spec, err := vector.NewSpec(2, vector.MetricL2Squared)
@@ -28,22 +29,22 @@ func TestIndex_TopologyStats(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	topology := index.Topology()
-	build := topology.BuildInfo()
-	want := hnsw.TopologyStats{
-		NodeCount:             topology.Levels().Len(),
-		Level0LinkCount:       topology.Level0Links().Len(),
-		UpperLayerNodeCount:   topology.UpperLinkOffsets().Len() - 1,
-		UpperLinkCount:        topology.UpperLinks().Len(),
+	graph := index.Graph()
+	build := graph.BuildInfo()
+	want := hnswgraph.Stats{
+		NodeCount:             graph.Levels().Len(),
+		Level0LinkCount:       graph.Level0Neighbors().Len(),
+		UpperLayerNodeCount:   graph.UpperLinkOffsets().Len() - 1,
+		UpperLinkCount:        graph.UpperNeighbors().Len(),
 		MaxNeighbors:          build.MaxNeighbors,
 		LevelZeroMaxNeighbors: build.LevelZeroMaxNeighbors,
 		EfConstruction:        build.EfConstruction,
 		Seed:                  build.Seed,
 	}
-	if got := index.TopologyStats(); got != want {
-		t.Fatalf("TopologyStats() = %+v, want %+v", got, want)
+	if got := index.Graph().Stats(); got != want {
+		t.Fatalf("Stats() = %+v, want %+v", got, want)
 	}
-	if got := (*hnsw.Index)(nil).TopologyStats(); got != (hnsw.TopologyStats{}) {
-		t.Fatalf("nil TopologyStats() = %+v", got)
+	if got := (*hnswgraph.Graph)(nil).Stats(); got != (hnswgraph.Stats{}) {
+		t.Fatalf("nil Stats() = %+v", got)
 	}
 }

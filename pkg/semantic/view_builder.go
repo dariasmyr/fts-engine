@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
+	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -51,7 +52,7 @@ func buildCommittedView(ctx context.Context, base *IndexView, locations location
 		addedLocations = make(map[VectorID]vectorLocation, len(pending.rows))
 		segments = append(segments, segmentView{
 			segment:  pending,
-			liveness: vector.NewFullBitSet(uint32(pending.len())),
+			liveness: ordinalset.Full(uint32(pending.len())),
 		})
 		for ordinal, row := range pending.rows {
 			addedLocations[row.VectorID] = vectorLocation{segment: pendingSegmentID, ordinal: vector.Ordinal(ordinal)}

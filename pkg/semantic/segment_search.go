@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
@@ -14,7 +15,7 @@ const defaultCandidateChunks = 20
 // liveness filter. The filter is view state, not mutable segment state.
 type segmentView struct {
 	segment  *segment
-	liveness vector.BitSet
+	liveness ordinalset.Set
 }
 
 type chunkSearchResult struct {
@@ -54,9 +55,9 @@ func resolveEfSearch(efSearch int, defaults hnsw.SearchConfig) int {
 	return efSearch
 }
 
-func searchSegmentChunksPrepared(ctx context.Context, spec vector.Spec, view segmentView, query vector.Prepared, k int, searchOptions hnsw.QueryConfig) (chunkSearchResult, error) {
+func searchSegmentChunksValue(ctx context.Context, spec vector.Spec, view segmentView, query vector.Value, k int, searchOptions hnsw.QueryConfig) (chunkSearchResult, error) {
 	if k <= 0 {
-		return chunkSearchResult{}, fmt.Errorf("%w: got %d", vector.ErrInvalidK, k)
+		return chunkSearchResult{}, fmt.Errorf("%w: k must be positive: got %d", ErrInvalidQueryConfig, k)
 	}
 	if ctx == nil {
 		return chunkSearchResult{}, vector.ErrNilContext
@@ -64,14 +65,14 @@ func searchSegmentChunksPrepared(ctx context.Context, spec vector.Spec, view seg
 	if err := ctx.Err(); err != nil {
 		return chunkSearchResult{}, err
 	}
-	if err := spec.ValidatePrepared(query); err != nil {
+	if err := spec.ValidateValue(query); err != nil {
 		return chunkSearchResult{}, err
 	}
 	if view.liveness.AllowedOrdinalCount() == 0 {
 		return chunkSearchResult{Hits: []ChunkHit{}}, nil
 	}
 	searchOptions.ResultFilter = view.liveness
-	result, err := view.segment.searchPrepared(ctx, query, k, searchOptions)
+	result, err := view.segment.searchValue(ctx, query, k, searchOptions)
 	if err != nil {
 		return chunkSearchResult{}, err
 	}

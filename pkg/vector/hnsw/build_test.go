@@ -12,9 +12,10 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnswgraph"
 )
 
-func TestBuildProducesDeterministicValidTopology(t *testing.T) {
+func TestBuildProducesDeterministicValidGraph(t *testing.T) {
 	t.Parallel()
 
 	values := make([][]float32, 32)
@@ -42,14 +43,14 @@ func TestBuildProducesDeterministicValidTopology(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstTopology := dumpTopology(first.Topology())
-	if secondTopology := dumpTopology(second.Topology()); !reflect.DeepEqual(secondTopology, firstTopology) {
-		t.Fatal("Build() topology differs for identical source, config, and seed")
+	firstGraph := dumpGraph(first.Graph())
+	if secondGraph := dumpGraph(second.Graph()); !reflect.DeepEqual(secondGraph, firstGraph) {
+		t.Fatal("Build() graph differs for identical source, config, and seed")
 	}
-	assertTopologyInvariants(t, first.Topology())
+	assertGraphInvariants(t, first.Graph())
 }
 
-func TestBuildMatchesReversePruningBaselineTopology(t *testing.T) {
+func TestBuildMatchesReversePruningBaselineGraph(t *testing.T) {
 	t.Parallel()
 
 	const rows = 512
@@ -78,10 +79,10 @@ func TestBuildMatchesReversePruningBaselineTopology(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	fingerprint := sha256.Sum256([]byte(fmt.Sprintf("%#v", dumpTopology(index.Topology()))))
-	const baseline = "4b75252310bb8511ebdc676f65809bd89d26ba87a13bae9798ee03ff4eab1494"
+	fingerprint := sha256.Sum256([]byte(fmt.Sprintf("%#v", dumpGraph(index.Graph()))))
+	const baseline = "3428eb32841de5eed21224df1c76451f89ffcd523427ac2948e8d384a45ade33"
 	if got := fmt.Sprintf("%x", fingerprint); got != baseline {
-		t.Fatalf("topology fingerprint = %s, want baseline %s", got, baseline)
+		t.Fatalf("graph fingerprint = %s, want baseline %s", got, baseline)
 	}
 }
 
@@ -119,12 +120,11 @@ func TestBuildRecallAtTen(t *testing.T) {
 	exact := make([][]nodeOrdinal, queries)
 	for queryIndex := range queries {
 		queryNode := queryIndex * (rows / queries)
-		query := values[queryNode*dimensions : (queryNode+1)*dimensions]
 		candidates := make([]candidate, rows)
 		for row := range rows {
 			candidates[row] = candidate{
 				node:     nodeOrdinal(row),
-				distance: spec.DistancePreparedValues(query, values[row*dimensions:(row+1)*dimensions]),
+				distance: mustDistanceRows(t, store, vector.Ordinal(queryNode), vector.Ordinal(row)),
 			}
 		}
 		slices.SortFunc(candidates, func(a, c candidate) int {
@@ -175,7 +175,16 @@ func TestBuildRecallAtTen(t *testing.T) {
 	}
 }
 
-func TestBuildCosineTopologyAndRecallAtTen(t *testing.T) {
+func mustDistanceRows(t *testing.T, matrix *vector.Matrix, a, b vector.Ordinal) float64 {
+	t.Helper()
+	distance, err := matrix.DistanceRows(a, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return distance
+}
+
+func TestBuildCosineGraphAndRecallAtTen(t *testing.T) {
 	t.Parallel()
 
 	const (
@@ -215,16 +224,16 @@ func TestBuildCosineTopologyAndRecallAtTen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstTopology := dumpTopology(first.Topology())
-	secondTopology := dumpTopology(second.Topology())
-	if !reflect.DeepEqual(firstTopology, secondTopology) {
+	firstGraph := dumpGraph(first.Graph())
+	secondGraph := dumpGraph(second.Graph())
+	if !reflect.DeepEqual(firstGraph, secondGraph) {
 		t.Fatal("cosine builds with identical inputs and seed produced different topologies")
 	}
-	assertTopologyInvariants(t, first.Topology())
-	fingerprint := sha256.Sum256([]byte(fmt.Sprintf("%#v", firstTopology)))
-	const baseline = "84105ac08202977081fbeb0e4816ee192aadb3d5cb86698401ebcfc22e6ad365"
+	assertGraphInvariants(t, first.Graph())
+	fingerprint := sha256.Sum256([]byte(fmt.Sprintf("%#v", firstGraph)))
+	const baseline = "74a17708031c8c127e26da2c18532685ceac49fef3f356f68efc6216ed2265b4"
 	if got := fmt.Sprintf("%x", fingerprint); got != baseline {
-		t.Fatalf("cosine topology fingerprint = %s, want baseline %s", got, baseline)
+		t.Fatalf("cosine graph fingerprint = %s, want baseline %s", got, baseline)
 	}
 
 	matches := 0
@@ -235,7 +244,7 @@ func TestBuildCosineTopologyAndRecallAtTen(t *testing.T) {
 		for row := range rows {
 			candidates[row] = candidate{
 				node:     nodeOrdinal(row),
-				distance: spec.DistancePreparedValues(query, values[row*dimensions:(row+1)*dimensions]),
+				distance: mustDistanceRows(t, store, vector.Ordinal(queryNode), vector.Ordinal(row)),
 			}
 		}
 		slices.SortFunc(candidates, func(a, c candidate) int {
@@ -344,16 +353,16 @@ func TestBuildBorrowedMatrixLifetimeAndConcurrentReads(t *testing.T) {
 	}
 }
 
-func assertTopologyInvariants(t *testing.T, topology TopologyView) {
+func assertGraphInvariants(t *testing.T, graph *hnswgraph.Graph) {
 	t.Helper()
 
-	levels := topology.Levels()
-	level0Offsets := topology.Level0Offsets()
-	level0Links := topology.Level0Links()
-	upperNodeOffsets := topology.UpperNodeOffsets()
-	upperLinkOffsets := topology.UpperLinkOffsets()
-	upperLinks := topology.UpperLinks()
-	entry, hasEntry := topology.Entry()
+	levels := graph.Levels()
+	level0Offsets := graph.Level0Offsets()
+	level0Links := graph.Level0Neighbors()
+	upperNodeOffsets := graph.UpperNodeOffsets()
+	upperLinkOffsets := graph.UpperLinkOffsets()
+	upperLinks := graph.UpperNeighbors()
+	entry, hasEntry := graph.Entry()
 	nodes := levels.Len()
 	if nodes == 0 || !hasEntry || int(entry) >= nodes {
 		t.Fatalf("entry = (%d, %t), nodes = %d", entry, hasEntry, nodes)
@@ -383,9 +392,9 @@ func assertTopologyInvariants(t *testing.T, topology TopologyView) {
 			t.Fatalf("node %d upper offset = %d, want %d", node, upperNodeOffsets.At(node), placements)
 		}
 		placements += int(level)
-		assertNeighborList(t, topology, node, 0)
+		assertNeighborList(t, graph, node, 0)
 		for upperLevel := 1; upperLevel <= int(level); upperLevel++ {
-			assertNeighborList(t, topology, node, upperLevel)
+			assertNeighborList(t, graph, node, upperLevel)
 		}
 	}
 	if int(upperNodeOffsets.At(nodes)) != placements || upperLinkOffsets.Len() != placements+1 {
@@ -394,43 +403,29 @@ func assertTopologyInvariants(t *testing.T, topology TopologyView) {
 	if levels.At(int(entry)) != maxLevel {
 		t.Fatalf("entry level = %d, max level = %d", levels.At(int(entry)), maxLevel)
 	}
-	assertLevel0Connected(t, topology)
+	assertLevel0Connected(t, graph)
 }
 
-func assertNeighborList(t *testing.T, topology TopologyView, node, level int) {
+func assertNeighborList(t *testing.T, graph *hnswgraph.Graph, node, level int) {
 	t.Helper()
 
-	levels := topology.Levels()
-	var neighbors Uint32View
-	var start, end uint32
-	build := topology.BuildInfo()
+	levels := graph.Levels()
+	build := graph.BuildInfo()
 	limit := build.MaxNeighbors
 	if level == 0 {
-		offsets := topology.Level0Offsets()
-		neighbors = topology.Level0Links()
-		start = offsets.At(node)
-		end = offsets.At(node + 1)
-		if end < start || int(end) > neighbors.Len() {
-			t.Fatalf("node %d has invalid level-0 range [%d:%d]", node, start, end)
-		}
 		limit = build.LevelZeroMaxNeighbors
-	} else {
-		placement := topology.UpperNodeOffsets().At(node) + uint32(level-1)
-		offsets := topology.UpperLinkOffsets()
-		neighbors = topology.UpperLinks()
-		start = offsets.At(int(placement))
-		end = offsets.At(int(placement) + 1)
-		if end < start || int(end) > neighbors.Len() {
-			t.Fatalf("node %d has invalid level-%d range [%d:%d]", node, level, start, end)
-		}
 	}
-	degree := int(end - start)
+	neighbors, ok := graph.Neighbors(uint32(node), level)
+	if !ok {
+		t.Fatalf("node %d has no level %d", node, level)
+	}
+	degree := neighbors.Len()
 	if degree > limit {
 		t.Fatalf("node %d level %d degree = %d, limit = %d", node, level, degree, limit)
 	}
 	seen := make(map[uint32]struct{}, degree)
-	for position := start; position < end; position++ {
-		neighbor := neighbors.At(int(position))
+	for position := range neighbors.Len() {
+		neighbor := neighbors.At(position)
 		if int(neighbor) >= levels.Len() || int(neighbor) == node || int(levels.At(int(neighbor))) < level {
 			t.Fatalf("node %d level %d has invalid neighbor %d", node, level, neighbor)
 		}
@@ -441,15 +436,15 @@ func assertNeighborList(t *testing.T, topology TopologyView, node, level int) {
 	}
 }
 
-func assertLevel0Connected(t *testing.T, topology TopologyView) {
+func assertLevel0Connected(t *testing.T, graph *hnswgraph.Graph) {
 	t.Helper()
 
-	levels := topology.Levels()
-	offsets := topology.Level0Offsets()
-	links := topology.Level0Links()
-	entry, hasEntry := topology.Entry()
+	levels := graph.Levels()
+	offsets := graph.Level0Offsets()
+	links := graph.Level0Neighbors()
+	entry, hasEntry := graph.Entry()
 	if !hasEntry {
-		t.Fatal("topology has no entry")
+		t.Fatal("graph has no entry")
 	}
 	reachable := make([]bool, levels.Len())
 	reachable[entry] = true
@@ -474,11 +469,11 @@ func assertLevel0Connected(t *testing.T, topology TopologyView) {
 	}
 }
 
-type topologyDump struct {
+type graphDump struct {
 	Dimensions       int
 	Metric           vector.Metric
 	Normalization    vector.Normalization
-	Build            TopologyBuildInfo
+	Build            hnswgraph.BuildInfo
 	Entry            uint32
 	HasEntry         bool
 	Levels           []uint8
@@ -489,31 +484,32 @@ type topologyDump struct {
 	UpperLinks       []uint32
 }
 
-func dumpTopology(topology TopologyView) topologyDump {
-	entry, hasEntry := topology.Entry()
-	return topologyDump{
-		Dimensions:       topology.Dimensions(),
-		Metric:           topology.Metric(),
-		Normalization:    topology.Normalization(),
-		Build:            topology.BuildInfo(),
+func dumpGraph(graph *hnswgraph.Graph) graphDump {
+	entry, hasEntry := graph.Entry()
+	spec := graph.Spec()
+	return graphDump{
+		Dimensions:       spec.Dimensions(),
+		Metric:           spec.Metric(),
+		Normalization:    spec.Normalization(),
+		Build:            graph.BuildInfo(),
 		Entry:            entry,
 		HasEntry:         hasEntry,
-		Levels:           copyUint8View(topology.Levels()),
-		Level0Offsets:    copyUint32View(topology.Level0Offsets()),
-		Level0Links:      copyUint32View(topology.Level0Links()),
-		UpperNodeOffsets: copyUint32View(topology.UpperNodeOffsets()),
-		UpperLinkOffsets: copyUint32View(topology.UpperLinkOffsets()),
-		UpperLinks:       copyUint32View(topology.UpperLinks()),
+		Levels:           copyUint8View(graph.Levels()),
+		Level0Offsets:    copyUint32View(graph.Level0Offsets()),
+		Level0Links:      copyUint32View(graph.Level0Neighbors()),
+		UpperNodeOffsets: copyUint32View(graph.UpperNodeOffsets()),
+		UpperLinkOffsets: copyUint32View(graph.UpperLinkOffsets()),
+		UpperLinks:       copyUint32View(graph.UpperNeighbors()),
 	}
 }
 
-func copyUint8View(view Uint8View) []uint8 {
+func copyUint8View(view hnswgraph.Uint8View) []uint8 {
 	values := make([]uint8, view.Len())
 	view.CopyTo(values, 0)
 	return values
 }
 
-func copyUint32View(view Uint32View) []uint32 {
+func copyUint32View(view hnswgraph.Uint32View) []uint32 {
 	values := make([]uint32, view.Len())
 	view.CopyTo(values, 0)
 	return values

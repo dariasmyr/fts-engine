@@ -74,8 +74,8 @@ func TestDuplicateDatasetContainsDuplicatesAndHeldOutQueries(t *testing.T) {
 }
 
 func TestStrictRecallAtKUsesOrdinalIntersectionAndStrictDenominator(t *testing.T) {
-	want := []vector.Hit{{Ordinal: 1}, {Ordinal: 2}, {Ordinal: 3}, {Ordinal: 4}}
-	got := []vector.Hit{{Ordinal: 4}, {Ordinal: 2}, {Ordinal: 9}}
+	want := []Hit{{Ordinal: 1}, {Ordinal: 2}, {Ordinal: 3}, {Ordinal: 4}}
+	got := []Hit{{Ordinal: 4}, {Ordinal: 2}, {Ordinal: 9}}
 	if recall := StrictRecallAtK(got, want, 4); recall != 0.5 {
 		t.Fatalf("recall = %v, want 0.5", recall)
 	}
@@ -117,8 +117,8 @@ func TestDeterministicFilterSelectivityAndNesting(t *testing.T) {
 }
 
 func TestDocumentRecallAndCardinality(t *testing.T) {
-	want := []vector.Hit{{Ordinal: 0}, {Ordinal: 1}, {Ordinal: 4}, {Ordinal: 2}}
-	got := []vector.Hit{{Ordinal: 1}, {Ordinal: 5}, {Ordinal: 8}}
+	want := []Hit{{Ordinal: 0}, {Ordinal: 1}, {Ordinal: 4}, {Ordinal: 2}}
+	got := []Hit{{Ordinal: 1}, {Ordinal: 5}, {Ordinal: 8}}
 	if recall := DocumentRecallAtK(got, want, 3, 2); recall != 2.0/3.0 {
 		t.Fatalf("document recall = %v, want %v", recall, 2.0/3.0)
 	}

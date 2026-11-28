@@ -1,7 +1,7 @@
 package hnswformat
 
 // Config is the complete static validation configuration for persisted HNSW
-// vectors and graph topology.
+// vectors and graph data.
 type Config struct {
 	MaxFileBytes   uint64
 	MaxGraphBytes  uint64

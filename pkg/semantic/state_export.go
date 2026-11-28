@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
+	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
@@ -167,7 +168,7 @@ func Restore(ctx context.Context, state CommittedIndexState) (*Index, error) {
 		if err != nil {
 			return nil, err
 		}
-		liveness, err := vector.NewBitSetFromWords(uint32(physical.len()), persisted.LivenessWords)
+		liveness, err := ordinalset.FromWords(uint32(physical.len()), persisted.LivenessWords)
 		if err != nil {
 			return nil, ErrInvalidSegment
 		}

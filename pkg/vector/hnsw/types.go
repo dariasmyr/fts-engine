@@ -7,11 +7,26 @@ const (
 	TerminationVisitLimit = "visit_limit"
 )
 
+// ResultFilter controls which local vector ordinals may appear in search
+// results.
+type ResultFilter interface {
+	Allows(vector.Ordinal) bool
+	AllowedOrdinalCount() int
+	TotalOrdinalCount() uint32
+}
+
+// Hit is one HNSW result. Hits are ordered by ascending Distance and then
+// ascending Ordinal.
+type Hit struct {
+	Ordinal  vector.Ordinal
+	Distance float64
+}
+
 // QueryConfig contains request-local HNSW tuning.
 type QueryConfig struct {
 	EfSearch     int
 	VisitLimit   int
-	ResultFilter vector.ResultFilter
+	ResultFilter ResultFilter
 }
 
 // Validate checks request-local HNSW tuning independently of index size and
@@ -42,7 +57,7 @@ type SearchStats struct {
 
 // SearchResult contains ordered vector hits and HNSW execution details.
 type SearchResult struct {
-	Hits       []vector.Hit
+	Hits       []Hit
 	Stats      SearchStats
 	Incomplete bool
 }

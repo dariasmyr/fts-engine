@@ -7,7 +7,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnswgraph"
 )
 
 func TestResolveSearchRequestAppliesDefaultsOverridesAndBounds(t *testing.T) {
@@ -109,7 +111,7 @@ func TestSearchUsesRejectedNodesForFilteredNavigation(t *testing.T) {
 	t.Parallel()
 
 	index := newCompleteTestIndex(t, [][]float32{{10}, {3}, {2}, {1}})
-	filter, err := vector.NewBitSet(4, vector.Ordinal(3))
+	filter, err := ordinalset.New(4, vector.Ordinal(3))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,22 +131,22 @@ func TestSearchUsesRejectedNodesForFilteredNavigation(t *testing.T) {
 		t.Fatalf("stats = %+v, want rejected navigation nodes", result.Stats)
 	}
 
-	wrongSize, err := vector.NewBitSet(3, 0)
+	wrongSize, err := ordinalset.New(3, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = index.Search(context.Background(), []float32{0}, 1, QueryConfig{ResultFilter: wrongSize})
-	if !errors.Is(err, vector.ErrResultFilterSizeMismatch) {
-		t.Fatalf("filter size error = %v, want ErrResultFilterSizeMismatch", err)
+	if !errors.Is(err, ErrFilterSizeMismatch) {
+		t.Fatalf("filter size error = %v, want ErrFilterSizeMismatch", err)
 	}
 }
 
-func TestSearchAndSearchPreparedAgree(t *testing.T) {
+func TestSearchAndSearchValueAgree(t *testing.T) {
 	t.Parallel()
 
 	index := newCompleteTestIndex(t, [][]float32{{-2}, {-1}, {1}, {2}})
 	query := []float32{0.25}
-	prepared, err := index.PrepareQuery(query)
+	value, err := index.PrepareQuery(query)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,12 +154,12 @@ func TestSearchAndSearchPreparedAgree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ready, err := index.SearchPrepared(context.Background(), prepared, 3, QueryConfig{EfSearch: 4, VisitLimit: 4})
+	ready, err := index.SearchValue(context.Background(), value, 3, QueryConfig{EfSearch: 4, VisitLimit: 4})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(ready, raw) {
-		t.Fatalf("SearchPrepared() = %+v, Search() = %+v", ready, raw)
+		t.Fatalf("SearchValue() = %+v, Search() = %+v", ready, raw)
 	}
 }
 
@@ -168,11 +170,11 @@ func TestSearchMemoryFastPathIsConcurrentSafe(t *testing.T) {
 	)
 	index := newCompleteTestIndex(t, [][]float32{{-3}, {-2}, {-1}, {0}, {1}, {2}, {3}})
 	query := []float32{0.25}
-	prepared, err := index.PrepareQuery(query)
+	value, err := index.PrepareQuery(query)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := index.SearchPrepared(t.Context(), prepared, 4, QueryConfig{})
+	want, err := index.SearchValue(t.Context(), value, 4, QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +191,7 @@ func TestSearchMemoryFastPathIsConcurrentSafe(t *testing.T) {
 				if (worker+iteration)%2 == 0 {
 					got, searchErr = index.Search(t.Context(), query, 4, QueryConfig{})
 				} else {
-					got, searchErr = index.SearchPrepared(t.Context(), prepared, 4, QueryConfig{})
+					got, searchErr = index.SearchValue(t.Context(), value, 4, QueryConfig{})
 				}
 				if searchErr != nil {
 					errCh <- searchErr
@@ -265,16 +267,23 @@ func newLinkedTestIndex(t *testing.T, values [][]float32, links [][]nodeOrdinal)
 		Build:  BuildConfig{MaxNeighbors: max(2, nodes), EfConstruction: max(2, nodes), Seed: 1},
 		Search: SearchConfig{EfSearch: max(1, nodes), VisitLimit: max(1, nodes)},
 	}
-	index, err := newIndex(topology{
-		build:            config.Build.info(),
-		levels:           make([]uint8, nodes),
-		entry:            0,
-		hasEntry:         nodes > 0,
-		level0Offsets:    offsets,
-		level0Neighbors:  neighbors,
-		upperNodeOffsets: make([]uint32, nodes+1),
-		upperLinkOffsets: []uint32{0},
-	}, store, config)
+	graph, err := hnswgraph.New(
+		t.Context(),
+		spec,
+		config.Build.info(),
+		0,
+		nodes > 0,
+		make([]uint8, nodes),
+		offsets,
+		neighbors,
+		make([]uint32, nodes+1),
+		[]uint32{0},
+		[]uint32{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := newIndex(graph, store, config)
 	if err != nil {
 		t.Fatal(err)
 	}

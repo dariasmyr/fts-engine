@@ -51,51 +51,49 @@ func (s Spec) Normalization() Normalization { return s.normalization }
 
 // Prepare validates value, creates an owned defensive copy,
 // canonicalizes signed zero, and applies the spec's storage normalization.
-// Later caller mutations therefore cannot change the prepared vector.
-func (s Spec) Prepare(value []float32) (Prepared, error) {
+// Later caller mutations therefore cannot change the returned value.
+func (s Spec) Prepare(value []float32) (Value, error) {
 	normSquared, err := s.validate(value)
 	if err != nil {
-		return Prepared{}, err
+		return Value{}, err
 	}
 
-	prepared := make([]float32, len(value))
-	s.prepareIntoValidated(prepared, value, normSquared)
-	return Prepared{
-		value:         prepared,
+	components := make([]float32, len(value))
+	s.prepareIntoValidated(components, value, normSquared)
+	return Value{
+		value:         components,
 		metric:        s.metric,
 		normalization: s.normalization,
 	}, nil
 }
 
-// ValidatePrepared checks that prepared belongs to this spec without
+// ValidateValue checks that value belongs to this spec without
 // rescanning its components.
-func (s Spec) ValidatePrepared(prepared Prepared) error {
-	if !s.compatiblePrepared(prepared) {
+func (s Spec) ValidateValue(value Value) error {
+	if !s.compatibleValue(value) {
 		return ErrDimensionMismatch
 	}
 	return nil
 }
 
-// DistancePrepared calculates distance from a validated Prepared
-// to one compatible prepared row.
-func (s Spec) DistancePrepared(prepared Prepared, stored []float32) float64 {
-	return s.DistancePreparedValues(prepared.value, stored)
+func (s Spec) distanceValue(value Value, stored []float32) float64 {
+	return s.distanceValues(value.value, stored)
 }
 
 // PrepareInto validates value and writes its copied, canonicalized, normalized
-// representation into dst without allocating. It returns a Prepared view over
-// dst, which must not be mutated while that Prepared value is in use. dst must
+// representation into dst without allocating. It returns a Value view over
+// dst, which must not be mutated while that Value is in use. dst must
 // have Spec.Dimensions elements and may alias value.
-func (s Spec) PrepareInto(dst, value []float32) (Prepared, error) {
+func (s Spec) PrepareInto(dst, value []float32) (Value, error) {
 	if len(dst) != s.dimensions {
-		return Prepared{}, fmt.Errorf("%w: destination has %d, want %d", ErrDimensionMismatch, len(dst), s.dimensions)
+		return Value{}, fmt.Errorf("%w: destination has %d, want %d", ErrDimensionMismatch, len(dst), s.dimensions)
 	}
 	normSquared, err := s.validate(value)
 	if err != nil {
-		return Prepared{}, err
+		return Value{}, err
 	}
 	s.prepareIntoValidated(dst, value, normSquared)
-	return Prepared{
+	return Value{
 		value:         dst,
 		metric:        s.metric,
 		normalization: s.normalization,
@@ -104,29 +102,26 @@ func (s Spec) PrepareInto(dst, value []float32) (Prepared, error) {
 
 // Distance validates and prepares both values before calculating their
 // distance. Index implementations should prepare stored vectors and queries
-// once, then use DistancePrepared in their hot loops.
+// once, then use Value-aware matrix operations in their hot loops.
 func (s Spec) Distance(a, b []float32) (float64, error) {
-	preparedA, err := s.Prepare(a)
+	valueA, err := s.Prepare(a)
 	if err != nil {
 		return 0, err
 	}
-	preparedB, err := s.Prepare(b)
+	valueB, err := s.Prepare(b)
 	if err != nil {
 		return 0, err
 	}
-	return s.DistancePreparedValues(preparedA.value, preparedB.value), nil
+	return s.distanceValues(valueA.value, valueB.value), nil
 }
 
-func (s Spec) compatiblePrepared(prepared Prepared) bool {
+func (s Spec) compatibleValue(value Value) bool {
 	return s.dimensions > 0 && s.metric.Valid() &&
-		len(prepared.value) == s.dimensions &&
-		prepared.metric == s.metric && prepared.normalization == s.normalization
+		len(value.value) == s.dimensions &&
+		value.metric == s.metric && value.normalization == s.normalization
 }
 
-// DistancePrepared calculates distance without validation or allocation. Both
-// vectors must have Spec.Dimensions elements and must have been produced by
-// Prepare or PrepareInto for this spec.
-func (s Spec) DistancePreparedValues(a, b []float32) float64 {
+func (s Spec) distanceValues(a, b []float32) float64 {
 	switch s.metric {
 	case MetricCosine:
 		// Example:
@@ -146,15 +141,8 @@ func (s Spec) DistancePreparedValues(a, b []float32) float64 {
 		}
 		return distance
 	default:
-		panic("vector: DistancePreparedValues called with an invalid Spec")
+		panic("vector: distanceValues called with an invalid Spec")
 	}
-}
-
-// Validate checks whether value can be prepared for this spec without
-// allocating or retaining it.
-func (s Spec) Validate(value []float32) error {
-	_, err := s.validate(value)
-	return err
 }
 
 func (s Spec) validate(value []float32) (float64, error) {
@@ -202,7 +190,7 @@ func (s Spec) copyCanonical(dst, value []float32) error {
 			return fmt.Errorf("%w at dimension %d", ErrNonFinite, i)
 		}
 		if math.Float32bits(component) == 1<<31 {
-			return errors.New("vector: prepared vector contains negative zero")
+			return errors.New("vector: value contains negative zero")
 		}
 		dst[i] = component
 		if s.normalization == NormalizationUnitLength {
@@ -210,7 +198,7 @@ func (s Spec) copyCanonical(dst, value []float32) error {
 		}
 	}
 	if s.normalization == NormalizationUnitLength && math.Abs(normSquared-1) > 1e-4 {
-		return errors.New("vector: prepared vector is not unit length")
+		return errors.New("vector: value is not unit length")
 	}
 	return nil
 }

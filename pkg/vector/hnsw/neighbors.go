@@ -16,15 +16,15 @@ type neighborSelection struct {
 	skippedChecks  uint64
 }
 
-func (b *builder) distanceNodes(a, c nodeOrdinal) float64 {
+func (b *buildState) distanceNodes(a, c nodeOrdinal) float64 {
 	distance, err := b.matrix.DistanceRows(vector.Ordinal(a), vector.Ordinal(c))
 	if err != nil {
-		panic("vector/hnsw: builder referenced an invalid matrix row")
+		panic("vector/hnsw: build state referenced an invalid matrix row")
 	}
 	return distance
 }
 
-func (b *builder) distanceNodesBatch(
+func (b *buildState) distanceNodesBatch(
 	target nodeOrdinal,
 	nodes [4]nodeOrdinal,
 	count int,
@@ -37,17 +37,17 @@ func (b *builder) distanceNodesBatch(
 	}
 	distances, err := b.matrix.DistanceRowsBatch(vector.Ordinal(target), ordinals, count)
 	if err != nil {
-		panic("vector/hnsw: builder referenced an invalid matrix row")
+		panic("vector/hnsw: build state referenced an invalid matrix row")
 	}
 	return distances
 }
 
-func (b *builder) selectClosestNeighbors(ctx context.Context, candidates []candidate, limit int) ([]buildNeighbor, error) {
+func (b *buildState) selectClosestNeighbors(ctx context.Context, candidates []candidate, limit int) ([]buildNeighbor, error) {
 	selection, err := b.selectNeighbors(ctx, candidates, limit, true, nil)
 	return selection.neighbors, err
 }
 
-func (b *builder) selectNeighbors(
+func (b *buildState) selectNeighbors(
 	ctx context.Context,
 	candidates []candidate,
 	limit int,
@@ -56,7 +56,7 @@ func (b *builder) selectNeighbors(
 ) (neighborSelection, error) {
 	// The returned neighbors reuse selectedBuffer when it has enough capacity.
 	// Callers that install the result in the graph therefore transfer that
-	// buffer to the graph; rejected candidates remain builder scratch.
+	// buffer to the graph; rejected candidates remain build scratch.
 	// sort candidates by distance, then by node ordinal
 	if err := b.sortNeighbors(ctx, candidates); err != nil {
 		return neighborSelection{}, err
@@ -173,7 +173,7 @@ func invalidateDuplicateVerification(candidates []candidate) {
 	}
 }
 
-func (b *builder) sortNeighbors(ctx context.Context, candidates []candidate) error {
+func (b *buildState) sortNeighbors(ctx context.Context, candidates []candidate) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -198,7 +198,7 @@ func (b *builder) sortNeighbors(ctx context.Context, candidates []candidate) err
 
 // addReverseLink adds existingNode → newNode. If existingNode is full, its
 // links are selected again using distances from existingNode.
-func (b *builder) addReverseLink(ctx context.Context, existingNode, newNode nodeOrdinal, level int) error {
+func (b *buildState) addReverseLink(ctx context.Context, existingNode, newNode nodeOrdinal, level int) error {
 	existingLinks := b.graph.nodes[existingNode].links[level]
 	candidates := prepareEmptyBuffer(b.workspace.reverseLinkCandidates, len(existingLinks)+1)
 	for i, link := range existingLinks {
@@ -263,11 +263,11 @@ func (b *builder) addReverseLink(ctx context.Context, existingNode, newNode node
 	return ctx.Err()
 }
 
-func (b *builder) linkVerified(node nodeOrdinal, level, linkIndex int) bool {
+func (b *buildState) linkVerified(node nodeOrdinal, level, linkIndex int) bool {
 	return verifiedBit(b.verifiedLinkBitsAtLevel(node, level), linkIndex)
 }
 
-func (b *builder) setVerifiedPrefix(node nodeOrdinal, level, count int) {
+func (b *buildState) setVerifiedPrefix(node nodeOrdinal, level, count int) {
 	bits := b.ensureVerifiedLinkBitsAtLevel(node, level)
 	clear(bits)
 	for index := 0; index < count; index++ {
@@ -275,7 +275,7 @@ func (b *builder) setVerifiedPrefix(node nodeOrdinal, level, count int) {
 	}
 }
 
-func (b *builder) setVerifiedCandidates(node nodeOrdinal, level int, candidates []candidate) {
+func (b *buildState) setVerifiedCandidates(node nodeOrdinal, level int, candidates []candidate) {
 	bits := b.ensureVerifiedLinkBitsAtLevel(node, level)
 	clear(bits)
 	for index, candidate := range candidates {
@@ -285,11 +285,11 @@ func (b *builder) setVerifiedCandidates(node nodeOrdinal, level int, candidates 
 	}
 }
 
-func (b *builder) clearVerifiedLinks(node nodeOrdinal, level int) {
+func (b *buildState) clearVerifiedLinks(node nodeOrdinal, level int) {
 	clear(b.verifiedLinkBitsAtLevel(node, level))
 }
 
-func (b *builder) ensureVerifiedLinkBitsAtLevel(node nodeOrdinal, level int) []uint64 {
+func (b *buildState) ensureVerifiedLinkBitsAtLevel(node nodeOrdinal, level int) []uint64 {
 	bits := b.verifiedLinkBitsAtLevel(node, level)
 	if len(bits) != 0 {
 		return bits
@@ -299,7 +299,7 @@ func (b *builder) ensureVerifiedLinkBitsAtLevel(node nodeOrdinal, level int) []u
 	return b.verifiedLinkBitsAtLevel(node, level)
 }
 
-func (b *builder) verifiedLinkBitsAtLevel(node nodeOrdinal, level int) []uint64 {
+func (b *buildState) verifiedLinkBitsAtLevel(node nodeOrdinal, level int) []uint64 {
 	bits := b.graph.nodes[node].verifiedLinkBits
 	offset := 0
 	if level > 0 {
@@ -312,11 +312,11 @@ func (b *builder) verifiedLinkBitsAtLevel(node nodeOrdinal, level int) []uint64 
 	return bits[offset:end]
 }
 
-func (b *builder) verifiedLinkStorageWords(level int) int {
+func (b *buildState) verifiedLinkStorageWords(level int) int {
 	return b.verifiedLinkWordCount(0) + level*b.verifiedLinkWordCount(1)
 }
 
-func (b *builder) verifiedLinkWordCount(level int) int {
+func (b *buildState) verifiedLinkWordCount(level int) int {
 	limit := b.config.MaxNeighbors
 	if level == 0 {
 		limit *= 2

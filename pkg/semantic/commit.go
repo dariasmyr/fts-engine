@@ -246,7 +246,7 @@ func buildPendingSegment(ctx context.Context, segmentID SegmentID, pending []pen
 		if err := contextcheck.PeriodicError(ctx, n); err != nil {
 			return nil, err
 		}
-		if err := builder.AddPrepared(item.vector); err != nil {
+		if err := builder.AddValue(item.vector); err != nil {
 			return nil, err
 		}
 		rows[n] = item.row

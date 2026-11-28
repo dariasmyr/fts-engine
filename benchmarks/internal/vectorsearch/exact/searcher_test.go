@@ -50,15 +50,12 @@ func TestSearchFiltersOrdersAndCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	filter, err := vector.NewBitSet(4, 0, 1, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
+	filter := testFilter{allowed: []bool{true, true, true, false}, count: 3}
 	result, err := searcher.Search(context.Background(), []float32{0, 0}, 3, exact.Options{ResultFilter: filter})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []vector.Hit{{Ordinal: 1, Distance: 1}, {Ordinal: 2, Distance: 1}, {Ordinal: 0, Distance: 4}}
+	want := []exact.Hit{{Ordinal: 1, Distance: 1}, {Ordinal: 2, Distance: 1}, {Ordinal: 0, Distance: 4}}
 	if !slices.Equal(result.Hits, want) {
 		t.Fatalf("hits = %+v, want %+v", result.Hits, want)
 	}
@@ -79,7 +76,7 @@ func TestSearchValidationCancellationAndVisitLimit(t *testing.T) {
 	if !result.Incomplete || result.Stats.Termination != exact.TerminationVisitLimit || result.Stats.VisitedNodes != 1 {
 		t.Fatalf("limited result = %+v", result)
 	}
-	if _, err := searcher.Search(context.Background(), []float32{0, 0}, 1, exact.Options{ResultFilter: vector.NewFullBitSet(2)}); !errors.Is(err, vector.ErrResultFilterSizeMismatch) {
+	if _, err := searcher.Search(context.Background(), []float32{0, 0}, 1, exact.Options{ResultFilter: testFilter{allowed: []bool{true, true}, count: 2}}); !errors.Is(err, exact.ErrFilterSizeMismatch) {
 		t.Fatalf("filter size error = %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -88,6 +85,19 @@ func TestSearchValidationCancellationAndVisitLimit(t *testing.T) {
 		t.Fatalf("canceled error = %v", err)
 	}
 }
+
+type testFilter struct {
+	allowed []bool
+	count   int
+}
+
+func (f testFilter) Allows(ordinal vector.Ordinal) bool {
+	return uint64(ordinal) < uint64(len(f.allowed)) && f.allowed[ordinal]
+}
+
+func (f testFilter) AllowedOrdinalCount() int { return f.count }
+
+func (f testFilter) TotalOrdinalCount() uint32 { return uint32(len(f.allowed)) }
 
 type invalidCountFilter struct{ count int }
 
@@ -122,13 +132,13 @@ func TestSearchMatchesFullSort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	all := make([]vector.Hit, len(vectors))
+	all := make([]exact.Hit, len(vectors))
 	for i, value := range vectors {
 		dx := float64(query[0] - value[0])
 		dy := float64(query[1] - value[1])
-		all[i] = vector.Hit{Ordinal: vector.Ordinal(i), Distance: dx*dx + dy*dy}
+		all[i] = exact.Hit{Ordinal: vector.Ordinal(i), Distance: dx*dx + dy*dy}
 	}
-	slices.SortFunc(all, func(a, b vector.Hit) int {
+	slices.SortFunc(all, func(a, b exact.Hit) int {
 		if a.Distance < b.Distance {
 			return -1
 		}

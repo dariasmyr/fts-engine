@@ -7,7 +7,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/dot"
 )
 
-// Matrix is an immutable contiguous in-memory matrix of prepared vectors.
+// Matrix is an immutable contiguous in-memory matrix of canonical vector values.
 // Rows are addressed by Ordinal. Matrix owns its storage and is safe for
 // concurrent reads.
 type Matrix struct {
@@ -71,29 +71,29 @@ func (m *Matrix) ReadInto(ctx context.Context, ordinal Ordinal, dst []float32) e
 	return nil
 }
 
-// DistancePrepared returns the distance from a prepared query to one row.
-func (m *Matrix) DistancePrepared(query Prepared, ordinal Ordinal) (float64, error) {
-	if m == nil || !m.spec.compatiblePrepared(query) {
+// Distance returns the distance from a query value to one row.
+func (m *Matrix) Distance(query Value, ordinal Ordinal) (float64, error) {
+	if m == nil || !m.spec.compatibleValue(query) {
 		return 0, ErrDimensionMismatch
 	}
 	row, err := m.row(ordinal)
 	if err != nil {
 		return 0, err
 	}
-	return m.spec.DistancePrepared(query, row), nil
+	return m.spec.distanceValue(query, row), nil
 }
 
-// DistancePreparedBatch returns distances from a prepared query to a batch of
+// DistanceBatch returns distances from a query value to a batch of
 // up to four matrix rows. Only the first count ordinals are read; remaining
 // results are zero.
-func (m *Matrix) DistancePreparedBatch(query Prepared, ordinals [4]Ordinal, count int) ([4]float64, error) {
-	if m == nil || !m.spec.compatiblePrepared(query) {
+func (m *Matrix) DistanceBatch(query Value, ordinals [4]Ordinal, count int) ([4]float64, error) {
+	if m == nil || !m.spec.compatibleValue(query) {
 		return [4]float64{}, ErrDimensionMismatch
 	}
 	if err := validateBatchCount(count); err != nil {
 		return [4]float64{}, err
 	}
-	return m.distancePreparedValuesBatch(query.value, ordinals, count)
+	return m.distanceValuesBatch(query.value, ordinals, count)
 }
 
 // DistanceRows returns the distance between two rows.
@@ -109,7 +109,7 @@ func (m *Matrix) DistanceRows(a, b Ordinal) (float64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return m.spec.DistancePreparedValues(left, right), nil
+	return m.spec.distanceValues(left, right), nil
 }
 
 // DistanceRowsBatch returns distances from one row to a batch of up to four
@@ -127,10 +127,10 @@ func (m *Matrix) DistanceRowsBatch(a Ordinal, bs [4]Ordinal, count int) ([4]floa
 	if err != nil {
 		return [4]float64{}, err
 	}
-	return m.distancePreparedValuesBatch(target, bs, count)
+	return m.distanceValuesBatch(target, bs, count)
 }
 
-func (m *Matrix) distancePreparedValuesBatch(target []float32, ordinals [4]Ordinal, count int) ([4]float64, error) {
+func (m *Matrix) distanceValuesBatch(target []float32, ordinals [4]Ordinal, count int) ([4]float64, error) {
 	var rows [4][]float32
 	for i := range count {
 		row, err := m.row(ordinals[i])
@@ -144,7 +144,7 @@ func (m *Matrix) distancePreparedValuesBatch(target []float32, ordinals [4]Ordin
 		// metrics retain their existing scalar distance implementation.
 		var result [4]float64
 		for i := range count {
-			result[i] = m.spec.DistancePreparedValues(target, rows[i])
+			result[i] = m.spec.distanceValues(target, rows[i])
 		}
 		return result, nil
 	}

@@ -20,7 +20,7 @@ func (v *IndexView) validateSearchLimits(ctx context.Context, maxResultCount int
 		return err
 	}
 	if maxResultCount <= 0 || maxResultCount > v.resultLimits.maxDocumentsPerSearch {
-		return fmt.Errorf("%w: got %d, max %d", vector.ErrInvalidK, maxResultCount, v.resultLimits.maxDocumentsPerSearch)
+		return fmt.Errorf("%w: result count %d, max %d", ErrInvalidQueryConfig, maxResultCount, v.resultLimits.maxDocumentsPerSearch)
 	}
 	candidateBudget, err := resolveCandidateBudget(config.CandidateChunks, v.searchLimits.maxChunkCandidates)
 	if err != nil {

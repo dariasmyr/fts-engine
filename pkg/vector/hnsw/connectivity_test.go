@@ -27,7 +27,7 @@ func TestRepairLevel0ConnectivityLeavesConnectedGraphUnchanged(t *testing.T) {
 		t.Fatalf("repair stats = %+v, want no changes", stats)
 	}
 	if got := cloneLevel0Links(b.graph); !reflect.DeepEqual(got, before) {
-		t.Fatalf("connected topology changed: got %v, want %v", got, before)
+		t.Fatalf("connected graph changed: got %v, want %v", got, before)
 	}
 }
 
@@ -78,14 +78,14 @@ func TestStandardConstructionRepairsOnlyObservedDisconnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := newBuilder(
+	b := newBuildState(
 		BuildConfig{MaxNeighbors: 2, EfConstruction: 16, Seed: 1},
 		spec,
 		matrix,
 		vectorCount,
 	)
 	for range vectorCount {
-		if err := b.add(t.Context()); err != nil {
+		if err := b.addNextNode(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -280,7 +280,7 @@ func newConnectivityTestBuilder(
 	values []float32,
 	links [][]nodeOrdinal,
 	maxNeighbors int,
-) *builder {
+) *buildState {
 	t.Helper()
 	spec, err := vector.NewSpec(1, vector.MetricL2Squared)
 	if err != nil {
@@ -290,7 +290,7 @@ func newConnectivityTestBuilder(
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := newBuilder(
+	b := newBuildState(
 		BuildConfig{MaxNeighbors: maxNeighbors, EfConstruction: max(1, maxNeighbors), Seed: 1},
 		spec,
 		matrix,
@@ -306,7 +306,7 @@ func newConnectivityTestBuilder(
 	return b
 }
 
-func cloneLevel0Links(graph graphData) [][]nodeOrdinal {
+func cloneLevel0Links(graph mutableGraph) [][]nodeOrdinal {
 	result := make([][]nodeOrdinal, len(graph.nodes))
 	for node := range graph.nodes {
 		result[node] = neighborOrdinals(graph.nodes[node].links[0])
@@ -314,7 +314,7 @@ func cloneLevel0Links(graph graphData) [][]nodeOrdinal {
 	return result
 }
 
-func buildNeighborsFromOrdinals(b *builder, owner nodeOrdinal, nodes []nodeOrdinal) []buildNeighbor {
+func buildNeighborsFromOrdinals(b *buildState, owner nodeOrdinal, nodes []nodeOrdinal) []buildNeighbor {
 	neighbors := make([]buildNeighbor, len(nodes))
 	for i, node := range nodes {
 		neighbors[i] = buildNeighbor{
@@ -333,7 +333,7 @@ func neighborOrdinals(neighbors []buildNeighbor) []nodeOrdinal {
 	return nodes
 }
 
-func assertMutableGraphReachable(t *testing.T, b *builder) {
+func assertMutableGraphReachable(t *testing.T, b *buildState) {
 	t.Helper()
 	state, err := validateLevel0Reachability(t.Context(), b.graph)
 	if err != nil {

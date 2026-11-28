@@ -9,6 +9,7 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnswgraph"
 )
 
 const (
@@ -18,7 +19,7 @@ const (
 
 var (
 	benchmarkGraphMetadata FileMetadata
-	benchmarkGraphIndex    *hnsw.Index
+	benchmarkGraph         *hnswgraph.Graph
 )
 
 func BenchmarkWriteGraphFile(b *testing.B) {
@@ -27,7 +28,7 @@ func BenchmarkWriteGraphFile(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		metadata, err := WriteGraphFile(context.Background(), io.Discard, index, vectorRef)
+		metadata, err := WriteGraphFile(context.Background(), io.Discard, index.Graph(), vectorRef)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -36,9 +37,9 @@ func BenchmarkWriteGraphFile(b *testing.B) {
 }
 
 func BenchmarkOpenGraphFile(b *testing.B) {
-	index, vectors, vectorRef, config, limits := newGraphBenchmark(b)
+	index, vectors, vectorRef, _, limits := newGraphBenchmark(b)
 	var encoded bytes.Buffer
-	if _, err := WriteGraphFile(context.Background(), &encoded, index, vectorRef); err != nil {
+	if _, err := WriteGraphFile(context.Background(), &encoded, index.Graph(), vectorRef); err != nil {
 		b.Fatal(err)
 	}
 	data := encoded.Bytes()
@@ -47,11 +48,11 @@ func BenchmarkOpenGraphFile(b *testing.B) {
 	b.SetBytes(int64(len(data)))
 	b.ResetTimer()
 	for b.Loop() {
-		opened, metadata, err := OpenGraphFile(context.Background(), data, vectors, vectorRef, config, limits)
+		opened, metadata, err := OpenGraphFile(context.Background(), data, vectors, vectorRef, limits)
 		if err != nil {
 			b.Fatal(err)
 		}
-		benchmarkGraphIndex = opened
+		benchmarkGraph = opened
 		benchmarkGraphMetadata = metadata
 	}
 }

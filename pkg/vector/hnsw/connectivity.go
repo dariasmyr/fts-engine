@@ -36,7 +36,7 @@ type level0LinkChange struct {
 // direction. reachedFrom records the first arrow used to reach each node. For
 // example, reachedFrom[C] == B means that preserving B → C preserves the
 // known path to C while repair changes other links.
-func validateLevel0Reachability(ctx context.Context, graph graphData) (level0Reachability, error) {
+func validateLevel0Reachability(ctx context.Context, graph mutableGraph) (level0Reachability, error) {
 	if err := ctx.Err(); err != nil {
 		return level0Reachability{}, err
 	}
@@ -106,7 +106,7 @@ func validateLevel0Reachability(ctx context.Context, graph graphData) (level0Rea
 // repairLevel0Connectivity keeps adding reachable → unreachable arrows until
 // every node can be reached from entry. It never publishes partial work:
 // freeze validates the finished graph again before packing it.
-func (b *builder) repairLevel0Connectivity(
+func (b *buildState) repairLevel0Connectivity(
 	ctx context.Context,
 	state level0Reachability,
 ) (connectivityRepairStats, error) {
@@ -197,7 +197,7 @@ func (b *builder) repairLevel0Connectivity(
 // It first uses the normal HNSW level search to prefer nearby vectors. The
 // linear scan is only a fallback when those nearby nodes are full and cannot
 // safely replace a link.
-func (b *builder) findLinkToUnreachableNode(
+func (b *buildState) findLinkToUnreachableNode(
 	ctx context.Context,
 	unreachableNode nodeOrdinal,
 	state level0Reachability,
@@ -269,7 +269,7 @@ func (b *builder) findLinkToUnreachableNode(
 // findClosestReachableNodeWithLinkSpace is the exhaustive fallback. A node is
 // usable when it either has a free level-0 slot or has an old arrow that can be
 // replaced without losing any currently reachable node.
-func (b *builder) findClosestReachableNodeWithLinkSpace(
+func (b *buildState) findClosestReachableNodeWithLinkSpace(
 	ctx context.Context,
 	unreachableNode nodeOrdinal,
 	state level0Reachability,
@@ -308,7 +308,7 @@ func (b *builder) findClosestReachableNodeWithLinkSpace(
 // HNSW neighbor selection gets the first chance to choose which arrow to drop.
 // During the exhaustive fallback, allowDirectSafeReplacement permits replacing
 // the farthest arrow that is not needed by the known paths from entry.
-func (b *builder) planLinkToUnreachableNode(
+func (b *buildState) planLinkToUnreachableNode(
 	ctx context.Context,
 	reachableNode, unreachableNode nodeOrdinal,
 	state level0Reachability,
@@ -386,7 +386,7 @@ func (b *builder) planLinkToUnreachableNode(
 
 // canAddOrReplaceLink reports whether reachableNode can provide the left side
 // of reachableNode → unreachableNode without exceeding the level-0 limit.
-func (b *builder) canAddOrReplaceLink(reachableNode nodeOrdinal, state level0Reachability) bool {
+func (b *buildState) canAddOrReplaceLink(reachableNode nodeOrdinal, state level0Reachability) bool {
 	links := b.graph.nodes[reachableNode].links[0]
 	limit := b.config.MaxNeighbors * 2
 	if len(links) < limit {
@@ -408,7 +408,7 @@ func (b *builder) canAddOrReplaceLink(reachableNode nodeOrdinal, state level0Rea
 //
 // C → E is not removable when reachedFrom[E] == C, because it is the recorded
 // path to E. C → D is removable when reachedFrom[D] == A.
-func (b *builder) findReplaceableLink(
+func (b *buildState) findReplaceableLink(
 	reachableNode nodeOrdinal,
 	state level0Reachability,
 ) (int, bool) {
@@ -464,7 +464,7 @@ func containsBuildNeighbor(links []buildNeighbor, node nodeOrdinal) bool {
 // into a two-way connection. The forward arrow above restores reachability;
 // the reverse arrow is only a navigation improvement, so it is skipped rather
 // than pruning another link when newlyReachableNode is full.
-func (b *builder) addReverseRepairLinkIfSpace(
+func (b *buildState) addReverseRepairLinkIfSpace(
 	ctx context.Context,
 	newlyReachableNode, reachableNode nodeOrdinal,
 ) (bool, error) {
@@ -490,7 +490,7 @@ func (b *builder) addReverseRepairLinkIfSpace(
 //
 //	before: entry A → C     D → E → F
 //	after:  entry A → C → D → E → F
-func (b *builder) markNodesReachableFrom(
+func (b *buildState) markNodesReachableFrom(
 	ctx context.Context,
 	state *level0Reachability,
 	startNode, reachedFrom nodeOrdinal,

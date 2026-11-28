@@ -40,7 +40,7 @@ func TestIndexOwnsMetricPreparation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if math.Abs(float64(stored[0])-0.6) > 1e-6 || math.Abs(float64(stored[1])-0.8) > 1e-6 {
-		t.Fatalf("prepared embedding = %v, want [0.6 0.8]", stored)
+		t.Fatalf("canonical embedding = %v, want [0.6 0.8]", stored)
 	}
 	result, err := index.Search(t.Context(), []ChunkEmbedding{{Embedding: []float32{6, 8}}}, 1, QueryConfig{})
 	if err != nil {

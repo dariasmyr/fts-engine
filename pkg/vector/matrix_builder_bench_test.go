@@ -17,10 +17,10 @@ func BenchmarkMatrixBuilderBulk(b *testing.B) {
 	for i := range flat {
 		flat[i] = float32(i%101) / 101
 	}
-	prepared := make([]Prepared, rows)
+	values := make([]Value, rows)
 	for row := range rows {
 		start := row * dimensions
-		prepared[row], err = spec.Prepare(flat[start : start+dimensions])
+		values[row], err = spec.Prepare(flat[start : start+dimensions])
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -35,7 +35,7 @@ func BenchmarkMatrixBuilderBulk(b *testing.B) {
 		b.Fatal(err)
 	}
 
-	b.Run("canonical-import-validates", func(b *testing.B) {
+	b.Run("AddCanonical", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
 			builder, err := NewMatrixBuilder(dimensions, MetricL2Squared, rows)
@@ -55,7 +55,7 @@ func BenchmarkMatrixBuilderBulk(b *testing.B) {
 		}
 	})
 
-	b.Run("opaque-prepared-no-scan", func(b *testing.B) {
+	b.Run("AddValue", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
 			builder, err := NewMatrixBuilder(dimensions, MetricL2Squared, rows)
@@ -63,7 +63,7 @@ func BenchmarkMatrixBuilderBulk(b *testing.B) {
 				b.Fatal(err)
 			}
 			for row := range rows {
-				if err := builder.AddPrepared(prepared[row]); err != nil {
+				if err := builder.AddValue(values[row]); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -74,7 +74,7 @@ func BenchmarkMatrixBuilderBulk(b *testing.B) {
 		}
 	})
 
-	b.Run("immutable-matrix-no-scan", func(b *testing.B) {
+	b.Run("AddRow", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
 			builder, err := NewMatrixBuilder(dimensions, MetricL2Squared, rows)
@@ -82,7 +82,7 @@ func BenchmarkMatrixBuilderBulk(b *testing.B) {
 				b.Fatal(err)
 			}
 			for row := range rows {
-				if err := builder.AddMatrixRow(source, Ordinal(row)); err != nil {
+				if err := builder.AddRow(source, Ordinal(row)); err != nil {
 					b.Fatal(err)
 				}
 			}

@@ -10,7 +10,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
-func recallAtK(got, want []vector.Hit) float64 {
+func recallAtK(got, want []Hit) float64 {
 	if len(want) == 0 {
 		return 1
 	}
@@ -53,7 +53,7 @@ func TestDifferentialRecallAgainstExactSearcherUsingPublicAPIs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		totalRecall += recallAtK(ann.Hits, exactResult.Hits)
+		totalRecall += recallAtK(hnswHits(ann.Hits), exactHits(exactResult.Hits))
 	}
 	if meanRecall := totalRecall / 20; meanRecall < 0.9 {
 		t.Fatalf("mean recall@%d = %.3f, want >= 0.9", k, meanRecall)

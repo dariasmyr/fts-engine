@@ -3,23 +3,21 @@ package exact
 import (
 	"math"
 	"slices"
-
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 type topK struct {
 	limit int
 	// hits is a max-heap: hits[0] is the worst retained result. The heap stays
 	// bounded by limit while Searcher scans the complete vector store.
-	hits []vector.Hit
+	hits []Hit
 }
 
 func newTopK(limit int) *topK {
 	limit = max(0, limit)
-	return &topK{limit: limit, hits: make([]vector.Hit, 0, limit)}
+	return &topK{limit: limit, hits: make([]Hit, 0, limit)}
 }
 
-func (t *topK) add(hit vector.Hit) {
+func (t *topK) add(hit Hit) {
 	if t.limit == 0 || math.IsNaN(hit.Distance) || math.IsInf(hit.Distance, 0) {
 		return
 	}
@@ -77,16 +75,16 @@ func heapParent(child int) int { return (child - 1) / 2 }
 
 func heapLeftChild(parent int) int { return parent*2 + 1 }
 
-func isWorse(a, b vector.Hit) bool { return compareHits(a, b) > 0 }
+func isWorse(a, b Hit) bool { return compareHits(a, b) > 0 }
 
-func (t *topK) results() []vector.Hit {
+func (t *topK) results() []Hit {
 	// Heap order is only partial. Searcher is finished adding results, so sort
 	// the retained K hits in place and transfer the slice to the Result.
 	slices.SortFunc(t.hits, compareHits)
 	return t.hits
 }
 
-func compareHits(a, b vector.Hit) int {
+func compareHits(a, b Hit) int {
 	if a.Distance < b.Distance {
 		return -1
 	}

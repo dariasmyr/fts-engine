@@ -109,12 +109,12 @@ func (h *resultHeap) Add(value candidate) {
 	}
 }
 
-func (h *resultHeap) Hits(k int) []vector.Hit {
+func (h *resultHeap) Hits(k int) []Hit {
 	slices.SortFunc(h.items, compareResults)
 	items := h.items[:min(k, len(h.items))]
-	hits := make([]vector.Hit, len(items))
+	hits := make([]Hit, len(items))
 	for i, item := range items {
-		hits[i] = vector.Hit{Ordinal: vector.Ordinal(item.node), Distance: item.distance}
+		hits[i] = Hit{Ordinal: vector.Ordinal(item.node), Distance: item.distance}
 	}
 	return hits
 }

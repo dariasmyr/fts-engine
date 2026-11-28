@@ -53,9 +53,9 @@ type buildTiming struct {
 }
 
 type truthSweep struct {
-	filter vector.ResultFilter
+	filter resultFilter
 	report FilterParametersReport
-	hits   [][]vector.Hit
+	hits   [][]Hit
 }
 
 func DefaultConfig() Config {
@@ -211,10 +211,11 @@ func runQueries(ctx context.Context, config Config, dataset Dataset, metric vect
 		if err != nil {
 			return RunReport{}, fmt.Errorf("vectorsearch: search query %d: %w", i, err)
 		}
-		recall += StrictRecallAtK(result.Hits, truth.hits[i], config.K)
-		documentRecall += DocumentRecallAtK(result.Hits, truth.hits[i], config.K, config.ChunksPerDocument)
+		annHits := hnswHits(result.Hits)
+		recall += StrictRecallAtK(annHits, truth.hits[i], config.K)
+		documentRecall += DocumentRecallAtK(annHits, truth.hits[i], config.K, config.ChunksPerDocument)
 		exactDocuments += float64(documentCardinality(truth.hits[i], config.K, config.ChunksPerDocument))
-		annDocuments += float64(documentCardinality(result.Hits, config.K, config.ChunksPerDocument))
+		annDocuments += float64(documentCardinality(annHits, config.K, config.ChunksPerDocument))
 		visited += result.Stats.VisitedNodes
 		expanded += result.Stats.ExpandedNodes
 		distances += result.Stats.DistanceComputations
@@ -296,20 +297,20 @@ func exactTruthSweeps(ctx context.Context, searcher *exact.Searcher, queries [][
 		if err != nil {
 			return nil, err
 		}
-		hits := make([][]vector.Hit, len(queries))
+		hits := make([][]Hit, len(queries))
 		for i, query := range queries {
 			result, err := searcher.Search(ctx, query, searcher.Len(), exact.Options{ResultFilter: filter})
 			if err != nil {
 				return nil, fmt.Errorf("vectorsearch: exact query %d at selectivity %g: %w", i, selectivity, err)
 			}
-			hits[i] = result.Hits
+			hits[i] = exactHits(result.Hits)
 		}
 		truth = append(truth, truthSweep{filter: filter, report: report, hits: hits})
 	}
 	return truth, nil
 }
 
-func deterministicFilter(count int, selectivity float64, seed uint64) (vector.ResultFilter, FilterParametersReport, error) {
+func deterministicFilter(count int, selectivity float64, seed uint64) (resultFilter, FilterParametersReport, error) {
 	eligible := min(count, max(1, int(math.Ceil(float64(count)*selectivity))))
 	report := FilterParametersReport{
 		RequestedSelectivity: selectivity, EffectiveSelectivity: float64(eligible) / float64(count),
@@ -318,7 +319,7 @@ func deterministicFilter(count int, selectivity float64, seed uint64) (vector.Re
 	if eligible == count {
 		report.Seed = 0
 		report.Method = "all_ordinals"
-		filter := vector.NewFullBitSet(uint32(count))
+		filter := newFullOrdinalFilter(uint32(count))
 		return filter, report, nil
 	}
 	order := ordinalOrder(count, seed^0x66696c746572)
@@ -326,14 +327,14 @@ func deterministicFilter(count int, selectivity float64, seed uint64) (vector.Re
 	for i, ordinal := range order[:eligible] {
 		allowed[i] = vector.Ordinal(ordinal)
 	}
-	filter, err := vector.NewBitSet(uint32(count), allowed...)
+	filter, err := newOrdinalFilter(uint32(count), allowed...)
 	if err != nil {
 		return nil, FilterParametersReport{}, fmt.Errorf("vectorsearch: construct result filter: %w", err)
 	}
 	return filter, report, nil
 }
 
-func DocumentRecallAtK(got, want []vector.Hit, k, chunksPerDocument int) float64 {
+func DocumentRecallAtK(got, want []Hit, k, chunksPerDocument int) float64 {
 	if k <= 0 || chunksPerDocument <= 0 {
 		return 0
 	}
@@ -351,13 +352,13 @@ func DocumentRecallAtK(got, want []vector.Hit, k, chunksPerDocument int) float64
 	return float64(matches) / float64(len(wantDocuments))
 }
 
-func documentCardinality(hits []vector.Hit, k, chunksPerDocument int) int {
+func documentCardinality(hits []Hit, k, chunksPerDocument int) int {
 	return len(topDocumentSet(hits, k, chunksPerDocument))
 }
 
 // topDocumentSet groups the distance-ordered chunk stream by the best chunk per
 // document, then retains the first k documents.
-func topDocumentSet(hits []vector.Hit, k, chunksPerDocument int) map[int]struct{} {
+func topDocumentSet(hits []Hit, k, chunksPerDocument int) map[int]struct{} {
 	documents := make(map[int]struct{}, min(k, len(hits)))
 	for _, hit := range hits {
 		documents[int(hit.Ordinal)/chunksPerDocument] = struct{}{}
@@ -426,8 +427,8 @@ func maxSlice(values []int) int {
 }
 
 func benchmarkIndexStats(index *hnsw.Index) (BuildInfoReport, GraphStatsReport, StorageStatsReport) {
-	topology := index.Topology()
-	buildInfo := topology.BuildInfo()
+	graphView := index.Graph()
+	buildInfo := graphView.BuildInfo()
 	build := BuildInfoReport{
 		BuildVersion:          buildInfo.BuildVersion,
 		LevelGeneratorVersion: buildInfo.LevelGeneratorVersion,
@@ -436,39 +437,39 @@ func benchmarkIndexStats(index *hnsw.Index) (BuildInfoReport, GraphStatsReport, 
 		EfConstruction:        buildInfo.EfConstruction,
 		Seed:                  buildInfo.Seed,
 	}
-	levels := topology.Levels()
-	level0Offsets := topology.Level0Offsets()
-	level0Links := topology.Level0Links()
-	upperNodeOffsets := topology.UpperNodeOffsets()
-	upperLinkOffsets := topology.UpperLinkOffsets()
-	upperLinks := topology.UpperLinks()
-	graph := GraphStatsReport{
+	levels := graphView.Levels()
+	level0Offsets := graphView.Level0Offsets()
+	level0Links := graphView.Level0Neighbors()
+	upperNodeOffsets := graphView.UpperNodeOffsets()
+	upperLinkOffsets := graphView.UpperLinkOffsets()
+	upperLinks := graphView.UpperNeighbors()
+	graphStats := GraphStatsReport{
 		NodeCount:   levels.Len(),
 		VectorCount: levels.Len(),
 		MaxLevel:    -1,
 	}
-	entry, hasEntry := topology.Entry()
+	entry, hasEntry := graphView.Entry()
 	if levels.Len() > 0 {
-		graph.MaxLevel = int(levels.At(int(entry)))
-		graph.LevelNodeCounts = make([]int, graph.MaxLevel+1)
-		graph.LevelLinkCounts = make([]int, graph.MaxLevel+1)
+		graphStats.MaxLevel = int(levels.At(int(entry)))
+		graphStats.LevelNodeCounts = make([]int, graphStats.MaxLevel+1)
+		graphStats.LevelLinkCounts = make([]int, graphStats.MaxLevel+1)
 	}
 	levelPlacements := 0
 	for node := range levels.Len() {
 		maxLevel := levels.At(node)
 		levelPlacements += int(maxLevel)
 		for level := 0; level <= int(maxLevel); level++ {
-			graph.LevelNodeCounts[level]++
+			graphStats.LevelNodeCounts[level]++
 			if level == 0 {
 				degree := int(level0Offsets.At(node+1) - level0Offsets.At(node))
-				graph.LevelLinkCounts[level] += degree
+				graphStats.LevelLinkCounts[level] += degree
 				if degree == 0 {
-					graph.ZeroDegreeNodes++
+					graphStats.ZeroDegreeNodes++
 				}
 				continue
 			}
 			placement := upperNodeOffsets.At(node) + uint32(level-1)
-			graph.LevelLinkCounts[level] += int(upperLinkOffsets.At(int(placement)+1) - upperLinkOffsets.At(int(placement)))
+			graphStats.LevelLinkCounts[level] += int(upperLinkOffsets.At(int(placement)+1) - upperLinkOffsets.At(int(placement)))
 		}
 	}
 	if hasEntry {
@@ -478,7 +479,7 @@ func benchmarkIndexStats(index *hnsw.Index) (BuildInfoReport, GraphStatsReport, 
 		for len(queue) > 0 {
 			node := queue[0]
 			queue = queue[1:]
-			graph.ReachableNodes++
+			graphStats.ReachableNodes++
 			start := level0Offsets.At(int(node))
 			end := level0Offsets.At(int(node) + 1)
 			for position := start; position < end; position++ {
@@ -490,7 +491,7 @@ func benchmarkIndexStats(index *hnsw.Index) (BuildInfoReport, GraphStatsReport, 
 			}
 		}
 	}
-	graph.UnreachableNodes = graph.NodeCount - graph.ReachableNodes
+	graphStats.UnreachableNodes = graphStats.NodeCount - graphStats.ReachableNodes
 
 	vectorBytes := uint64(index.Len()) * uint64(index.Dimensions()) * 4
 	nodeBytes := uint64(levels.Len())
@@ -507,5 +508,5 @@ func benchmarkIndexStats(index *hnsw.Index) (BuildInfoReport, GraphStatsReport, 
 		LinkBytes:         linkBytes,
 		TotalBytes:        vectorBytes + nodeBytes + offsetBytes + linkBytes,
 	}
-	return build, graph, storage
+	return build, graphStats, storage
 }

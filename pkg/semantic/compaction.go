@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
+	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -96,7 +97,7 @@ func compactView(ctx context.Context, view *IndexView, segmentID SegmentID, conf
 	if compacted != nil {
 		segments = []segmentView{{
 			segment:  compacted,
-			liveness: vector.NewFullBitSet(uint32(compacted.len())),
+			liveness: ordinalset.Full(uint32(compacted.len())),
 		}}
 	}
 	hnswConfig := config.hnswConfig()
@@ -139,7 +140,7 @@ func materializeLiveRows(ctx context.Context, view *IndexView) (*vector.Matrix, 
 			if !item.liveness.Allows(vector.Ordinal(ordinal)) {
 				continue
 			}
-			if err := builder.AddMatrixRow(item.segment.vectorMatrix(), vector.Ordinal(ordinal)); err != nil {
+			if err := builder.AddRow(item.segment.vectorMatrix(), vector.Ordinal(ordinal)); err != nil {
 				return nil, nil, err
 			}
 			liveRows[liveOrdinal] = row

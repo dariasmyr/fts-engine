@@ -1,6 +1,10 @@
 package hnsw
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnswgraph"
+)
 
 const (
 	maxLevelLimit         = 63
@@ -28,7 +32,7 @@ func (c Config) Validate() error {
 }
 
 // BuildConfig controls only HNSW graph construction.
-// It affects the resulting topology.
+// It affects the resulting graph.
 type BuildConfig struct {
 	MaxNeighbors   int
 	EfConstruction int
@@ -47,14 +51,14 @@ func (c BuildConfig) Validate() error {
 	return nil
 }
 
-func (c BuildConfig) info() buildInfo {
-	return buildInfo{
-		buildVersion:          buildVersion,
-		levelGeneratorVersion: levelGeneratorVersion,
-		maxNeighbors:          c.MaxNeighbors,
-		levelZeroMaxNeighbors: c.MaxNeighbors * 2,
-		efConstruction:        c.EfConstruction,
-		seed:                  c.Seed,
+func (c BuildConfig) info() hnswgraph.BuildInfo {
+	return hnswgraph.BuildInfo{
+		BuildVersion:          buildVersion,
+		LevelGeneratorVersion: levelGeneratorVersion,
+		MaxNeighbors:          c.MaxNeighbors,
+		LevelZeroMaxNeighbors: c.MaxNeighbors * 2,
+		EfConstruction:        c.EfConstruction,
+		Seed:                  c.Seed,
 	}
 }
 
@@ -71,13 +75,4 @@ func (c SearchConfig) Validate() error {
 		return ErrInvalidConfig
 	}
 	return nil
-}
-
-type buildInfo struct {
-	buildVersion          uint32
-	levelGeneratorVersion uint32
-	maxNeighbors          int
-	levelZeroMaxNeighbors int
-	efConstruction        int
-	seed                  uint64
 }

@@ -15,7 +15,7 @@ func TestResultHeapRetainsLowestOrdinalsForEqualDistances(t *testing.T) {
 	}
 	hits := heap.Hits(3)
 	for ordinal, hit := range hits {
-		if hit != (vector.Hit{Ordinal: vector.Ordinal(ordinal), Distance: 1}) {
+		if hit != (Hit{Ordinal: vector.Ordinal(ordinal), Distance: 1}) {
 			t.Fatalf("hit %d = %+v, want ordinal %d at distance 1", ordinal, hit, ordinal)
 		}
 	}

@@ -10,7 +10,7 @@ import (
 
 var searchBenchmarkResult SearchResult
 
-func BenchmarkSearchPreparedAccess(b *testing.B) {
+func BenchmarkSearchValueAccess(b *testing.B) {
 	const (
 		rows       = 4_000
 		dimensions = 768
@@ -38,7 +38,7 @@ func BenchmarkSearchPreparedAccess(b *testing.B) {
 		b.Run(fmt.Sprintf("efSearch=%d", efSearch), func(b *testing.B) {
 			b.StopTimer()
 			request := QueryConfig{EfSearch: efSearch, VisitLimit: rows}
-			sample, err := base.SearchPrepared(context.Background(), query, 10, request)
+			sample, err := base.SearchValue(context.Background(), query, 10, request)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -50,7 +50,7 @@ func BenchmarkSearchPreparedAccess(b *testing.B) {
 			b.StartTimer()
 			b.RunParallel(func(pb *testing.PB) {
 				for pb.Next() {
-					result, err := base.SearchPrepared(context.Background(), query, 10, request)
+					result, err := base.SearchValue(context.Background(), query, 10, request)
 					if err != nil {
 						b.Fatal(err)
 					}
@@ -61,7 +61,7 @@ func BenchmarkSearchPreparedAccess(b *testing.B) {
 	}
 }
 
-func BenchmarkSearchPreparedDistanceProfile(b *testing.B) {
+func BenchmarkSearchValueDistanceProfile(b *testing.B) {
 	const (
 		rows       = 4_000
 		dimensions = 768
@@ -83,7 +83,7 @@ func BenchmarkSearchPreparedDistanceProfile(b *testing.B) {
 	request := QueryConfig{EfSearch: 200, VisitLimit: rows}
 	b.ReportAllocs()
 	for b.Loop() {
-		result, err := index.SearchPrepared(context.Background(), query, 10, request)
+		result, err := index.SearchValue(context.Background(), query, 10, request)
 		if err != nil {
 			b.Fatal(err)
 		}

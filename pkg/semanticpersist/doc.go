@@ -48,7 +48,7 @@
 //
 // Segment objects contain immutable search data:
 //
-//   - vectors.bin contains the prepared vector matrix;
+//   - vectors.bin contains the canonical vector matrix;
 //   - graph.bin contains the HNSW graph.
 //
 // Segment objects are content-addressed and may be reused by multiple

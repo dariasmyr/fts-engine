@@ -42,18 +42,18 @@ func Build(
 		return nil, ErrInvalidSource
 	}
 
-	builder := newBuilder(config.Build, spec, matrix, vectorCount)
+	buildState := newBuildState(config.Build, spec, matrix, vectorCount)
 
 	for row := range vectorCount {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if err := builder.add(ctx); err != nil {
+		if err := buildState.addNextNode(ctx); err != nil {
 			return nil, fmt.Errorf("vector/hnsw: add matrix row %d: %w", row, err)
 		}
 	}
 
-	return builder.freeze(ctx, config)
+	return buildState.finish(ctx, config)
 }
 
 func checkedMultiply(a, b uint64) (uint64, bool) {

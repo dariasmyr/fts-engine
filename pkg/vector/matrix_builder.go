@@ -46,7 +46,7 @@ func (b *MatrixBuilder) Add(value []float32) error {
 }
 
 // AddCanonical validates and appends one canonical stored vector. It is for
-// untrusted imported representations that claim to have already been prepared.
+// untrusted imported representations that claim to already be canonical.
 func (b *MatrixBuilder) AddCanonical(value []float32) error {
 	if err := b.ready(); err != nil {
 		return err
@@ -59,22 +59,22 @@ func (b *MatrixBuilder) AddCanonical(value []float32) error {
 	return nil
 }
 
-// AddPrepared appends a vector previously produced for the same vector spec.
+// AddValue appends a vector previously produced for the same vector spec.
 // Compatibility is checked from opaque provenance without rescanning components.
-func (b *MatrixBuilder) AddPrepared(value Prepared) error {
+func (b *MatrixBuilder) AddValue(value Value) error {
 	if err := b.ready(); err != nil {
 		return err
 	}
-	if err := b.spec.ValidatePrepared(value); err != nil {
+	if err := b.spec.ValidateValue(value); err != nil {
 		return err
 	}
 	copy(b.appendRow(), value.value)
 	return nil
 }
 
-// AddMatrixRow copies one trusted row from an immutable compatible Matrix
+// AddRow copies one trusted row from an immutable compatible Matrix
 // without rescanning its components.
-func (b *MatrixBuilder) AddMatrixRow(matrix *Matrix, ordinal Ordinal) error {
+func (b *MatrixBuilder) AddRow(matrix *Matrix, ordinal Ordinal) error {
 	if err := b.ready(); err != nil {
 		return err
 	}

@@ -303,7 +303,7 @@ supports concurrent immutable reads. `hnsw.Build` retains the matrix for
 search; persistence encodes it to bytes and reconstructs the same concrete type
 on load. `vector.Spec` is only a low-level validation and distance helper: it
 does not store vectors or binary data. `vector.MatrixBuilder` validates raw and
-canonical input at ingestion, accepts compatible opaque prepared vectors and
+canonical input at ingestion, accepts compatible opaque `vector.Value` values and
 immutable matrix rows without rescanning their components, and seals its owned
 backing array in `Build`.
 
@@ -599,14 +599,14 @@ config := hnsw.Config{
 	},
 }
 
-index, err := hnsw.Build(ctx, preparedVectors, config)
+index, err := hnsw.Build(ctx, matrix, config)
 if err != nil {
 	return err
 }
 result, err := index.Search(ctx, query, 10, hnsw.QueryConfig{EfSearch: 64})
 ```
 
-`hnsw.Build` reads prepared rows in stable dense ordinal order and hides manual
+`hnsw.Build` reads matrix rows in stable dense ordinal order and hides manual
 graph construction. Use `index.Report()` to inspect build provenance, search
 limits, graph structure, and packed storage. Run parameter sweeps with
 `go run ./cmd/vector-search` from `benchmarks/`.

@@ -10,7 +10,11 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
-var ErrInvalidOptions = errors.New("vectorsearch/exact: invalid search options")
+var (
+	ErrInvalidOptions     = errors.New("vectorsearch/exact: invalid search options")
+	ErrInvalidK           = errors.New("vectorsearch/exact: invalid k")
+	ErrFilterSizeMismatch = errors.New("vectorsearch/exact: result filter size mismatch")
+)
 
 const (
 	TerminationComplete   = "complete"
@@ -19,7 +23,18 @@ const (
 
 type Options struct {
 	VisitLimit   int
-	ResultFilter vector.ResultFilter
+	ResultFilter ResultFilter
+}
+
+type ResultFilter interface {
+	Allows(vector.Ordinal) bool
+	AllowedOrdinalCount() int
+	TotalOrdinalCount() uint32
+}
+
+type Hit struct {
+	Ordinal  vector.Ordinal
+	Distance float64
 }
 
 type Stats struct {
@@ -30,13 +45,13 @@ type Stats struct {
 }
 
 type Result struct {
-	Hits       []vector.Hit
+	Hits       []Hit
 	Stats      Stats
 	Incomplete bool
 }
 
 // Searcher finds nearest vectors by scanning every eligible row in an immutable
-// prepared vector store. It is a correctness baseline for approximate search.
+// canonical vector matrix. It is a correctness baseline for approximate search.
 type Searcher struct {
 	store *vector.Matrix
 	spec  vector.Spec
@@ -58,7 +73,7 @@ func NewFromMatrix(store *vector.Matrix, maxK int) (*Searcher, error) {
 		return nil, ErrInvalidOptions
 	}
 	if maxK <= 0 {
-		return nil, fmt.Errorf("%w: got %d", vector.ErrInvalidK, maxK)
+		return nil, fmt.Errorf("%w: got %d", ErrInvalidK, maxK)
 	}
 	spec := store.Spec()
 	if spec.Dimensions() <= 0 {
@@ -76,12 +91,12 @@ func (s *Searcher) Search(ctx context.Context, query []float32, k int, options O
 		return Result{}, err
 	}
 	if k <= 0 || k > s.maxK {
-		return Result{}, fmt.Errorf("%w: got %d, max %d", vector.ErrInvalidK, k, s.maxK)
+		return Result{}, fmt.Errorf("%w: got %d, max %d", ErrInvalidK, k, s.maxK)
 	}
 	if options.VisitLimit < 0 {
 		return Result{}, ErrInvalidOptions
 	}
-	preparedQuery, err := s.spec.Prepare(query)
+	queryValue, err := s.spec.Prepare(query)
 	if err != nil {
 		return Result{}, err
 	}
@@ -92,7 +107,6 @@ func (s *Searcher) Search(ctx context.Context, query []float32, k int, options O
 
 	topK := newTopK(min(k, allowedCount))
 	stats := Stats{Termination: TerminationComplete}
-	value := make([]float32, s.spec.Dimensions())
 	incomplete := false
 	for row := range s.store.Len() {
 		if options.VisitLimit > 0 && stats.VisitedNodes >= options.VisitLimit {
@@ -109,12 +123,12 @@ func (s *Searcher) Search(ctx context.Context, query []float32, k int, options O
 			stats.RejectedNodes++
 			continue
 		}
-		if err := s.store.ReadInto(ctx, ordinal, value); err != nil {
+		distance, err := s.store.Distance(queryValue, ordinal)
+		if err != nil {
 			return Result{}, err
 		}
-		distance := s.spec.DistancePrepared(preparedQuery, value)
 		stats.DistanceComputations++
-		topK.add(vector.Hit{Ordinal: ordinal, Distance: distance})
+		topK.add(Hit{Ordinal: ordinal, Distance: distance})
 	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
@@ -128,12 +142,12 @@ func (s *Searcher) Len() int { return s.store.Len() }
 // Store returns the immutable matrix used by exhaustive search.
 func (s *Searcher) Store() *vector.Matrix { return s.store }
 
-func allowedCount(rowCount int, filter vector.ResultFilter) (int, error) {
+func allowedCount(rowCount int, filter ResultFilter) (int, error) {
 	if filter == nil {
 		return rowCount, nil
 	}
 	if uint64(filter.TotalOrdinalCount()) != uint64(rowCount) {
-		return 0, fmt.Errorf("%w: got %d, want %d", vector.ErrResultFilterSizeMismatch, filter.TotalOrdinalCount(), rowCount)
+		return 0, fmt.Errorf("%w: got %d, want %d", ErrFilterSizeMismatch, filter.TotalOrdinalCount(), rowCount)
 	}
 	allowed := filter.AllowedOrdinalCount()
 	if allowed < 0 || allowed > rowCount {

@@ -8,10 +8,10 @@ import (
 const connectivityBenchmarkNodes = 250_000
 
 func BenchmarkValidateLevel0Reachability(b *testing.B) {
-	builder := newConnectivityBenchmarkBuilder(b, connectivityBenchmarkNodes, false)
+	buildState := newConnectivityBenchmarkBuilder(b, connectivityBenchmarkNodes, false)
 	b.ReportAllocs()
 	for b.Loop() {
-		state, err := validateLevel0Reachability(context.Background(), builder.graph)
+		state, err := validateLevel0Reachability(context.Background(), buildState.graph)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -24,13 +24,13 @@ func BenchmarkValidateLevel0Reachability(b *testing.B) {
 func BenchmarkRepairLevel0Connectivity(b *testing.B) {
 	for range b.N {
 		b.StopTimer()
-		builder := newConnectivityBenchmarkBuilder(b, connectivityBenchmarkNodes, true)
-		state, err := validateLevel0Reachability(context.Background(), builder.graph)
+		buildState := newConnectivityBenchmarkBuilder(b, connectivityBenchmarkNodes, true)
+		state, err := validateLevel0Reachability(context.Background(), buildState.graph)
 		if err != nil {
 			b.Fatal(err)
 		}
 		b.StartTimer()
-		stats, err := builder.repairLevel0Connectivity(context.Background(), state)
+		stats, err := buildState.repairLevel0Connectivity(context.Background(), state)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -40,7 +40,7 @@ func BenchmarkRepairLevel0Connectivity(b *testing.B) {
 	}
 }
 
-func newConnectivityBenchmarkBuilder(tb testing.TB, nodes int, disconnectLast bool) *builder {
+func newConnectivityBenchmarkBuilder(tb testing.TB, nodes int, disconnectLast bool) *buildState {
 	tb.Helper()
 	values := make([]float32, nodes)
 	links := make([][]nodeOrdinal, nodes)

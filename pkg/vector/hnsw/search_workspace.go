@@ -18,12 +18,12 @@ type searchWorkspacePool struct {
 type searchWorkspace struct {
 	nodes nodeSearchState
 
-	scoredNodes   []nodeOrdinal
-	preparedQuery []float32
-	vector        []float32
-	frontier      []candidate
-	results       []candidate
-	trackScored   bool
+	scoredNodes []nodeOrdinal
+	queryBuffer []float32
+	vector      []float32
+	frontier    []candidate
+	results     []candidate
+	trackScored bool
 }
 
 type nodeSearchState struct {
@@ -65,7 +65,7 @@ func (p *searchWorkspacePool) release(workspace *searchWorkspace) {
 }
 
 func (w *searchWorkspace) prepareQuery(dimensions int) {
-	w.preparedQuery = resetFloat32s(w.preparedQuery, dimensions)
+	w.queryBuffer = resetFloat32s(w.queryBuffer, dimensions)
 }
 
 func (w *searchWorkspace) resetSearch(nodeCount, dimensions, visitLimit, efSearch int) {
@@ -156,7 +156,7 @@ func (w *searchWorkspace) markSeen(node nodeOrdinal) bool {
 }
 
 func (w *searchWorkspace) retainable() bool {
-	if cap(w.preparedQuery) > maxPooledSearchDimensions || cap(w.vector) > maxPooledSearchDimensions {
+	if cap(w.queryBuffer) > maxPooledSearchDimensions || cap(w.vector) > maxPooledSearchDimensions {
 		return false
 	}
 	if w.nodes.dense {

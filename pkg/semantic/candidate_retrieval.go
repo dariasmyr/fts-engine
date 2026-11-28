@@ -15,7 +15,7 @@ import (
 // hits.
 func (s *IndexView) collectChunkCandidates(
 	ctx context.Context,
-	queryVectors []vector.Prepared,
+	queryVectors []vector.Value,
 	config QueryConfig,
 ) ([]ChunkHit, DocumentSearchResult, error) {
 	type chunkKey struct {
@@ -65,7 +65,7 @@ func (s *IndexView) collectChunkCandidates(
 				visitLimited = true
 				continue
 			}
-			partial, err := searchSegmentChunksPrepared(
+			partial, err := searchSegmentChunksValue(
 				ctx,
 				s.spec,
 				view,

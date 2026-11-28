@@ -22,7 +22,7 @@ const (
 func TestGraphFileV2Compatibility(t *testing.T) {
 	t.Parallel()
 
-	vectors, vectorRef, config, limits := graphV2GoldenDependencies(t)
+	vectors, vectorRef, _, limits := graphV2GoldenDependencies(t)
 	wantBytes, err := os.ReadFile(filepath.Join("testdata", graphV2GoldenFile))
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +67,7 @@ func TestGraphFileV2Compatibility(t *testing.T) {
 		t.Fatalf("decoded metadata = %+v, want %+v", decodedMetadata, writtenMetadata)
 	}
 
-	index, openedMetadata, err := OpenGraphFile(t.Context(), wantBytes, vectors, vectorRef, config, limits)
+	graph, openedMetadata, err := OpenGraphFile(t.Context(), wantBytes, vectors, vectorRef, limits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestGraphFileV2Compatibility(t *testing.T) {
 	}
 
 	var roundTrip bytes.Buffer
-	roundTripMetadata, err := WriteGraphFile(t.Context(), &roundTrip, index, vectorRef)
+	roundTripMetadata, err := WriteGraphFile(t.Context(), &roundTrip, graph, vectorRef)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,11 +115,11 @@ func TestGraphFileRoundTrip(t *testing.T) {
 
 	vectorRef := FileRef{Size: 64, SHA256: sha256.Sum256([]byte("vectors"))}
 	var encoded bytes.Buffer
-	metadata, err := WriteGraphFile(ctx, &encoded, index, vectorRef)
+	metadata, err := WriteGraphFile(ctx, &encoded, index.Graph(), vectorRef)
 	if err != nil {
 		t.Fatal(err)
 	}
-	encodedSize, err := GraphFileSize(index.TopologyStats())
+	encodedSize, err := GraphFileSize(index.Graph().Stats())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,12 +135,16 @@ func TestGraphFileRoundTrip(t *testing.T) {
 		MaxDimensions:  16,
 		MaxK:           16,
 	}
-	restored, decodedMetadata, err := OpenGraphFile(ctx, encoded.Bytes(), vectors, vectorRef, config, limits)
+	restoredGraph, decodedMetadata, err := OpenGraphFile(ctx, encoded.Bytes(), vectors, vectorRef, limits)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if decodedMetadata != metadata {
 		t.Fatalf("decoded metadata = %+v, want %+v", decodedMetadata, metadata)
+	}
+	restored, err := hnsw.New(restoredGraph, vectors, config)
+	if err != nil {
+		t.Fatal(err)
 	}
 	got, err := restored.Search(ctx, []float32{1.1, 0}, 4, hnsw.QueryConfig{})
 	if err != nil {
@@ -175,8 +179,8 @@ func graphV2GoldenDependencies(t *testing.T) (*vector.Matrix, FileRef, hnsw.Conf
 		}
 }
 
-func graphV2GoldenRecord(vectorRef FileRef) graph {
-	return graph{
+func graphV2GoldenRecord(vectorRef FileRef) graphRecord {
+	return graphRecord{
 		Dimensions:    2,
 		Metric:        uint8(vector.MetricL2Squared),
 		Normalization: uint8(vector.NormalizationNone),

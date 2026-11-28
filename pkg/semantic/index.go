@@ -84,12 +84,12 @@ func (i *Index) ID() IndexID { return i.id }
 // embeddings in memory. It never retains caller-owned embedding buffers and is
 // invisible to search until Commit. It performs no persistence I/O.
 func (i *Index) AddDocument(ctx context.Context, docID fts.DocID, batch []ChunkEmbedding) error {
-	prepared, err := i.prepareBatch(ctx, docID, batch)
+	chunks, err := i.prepareBatch(ctx, docID, batch)
 	if err != nil {
 		return err
 	}
 	err = i.applyMutation(ctx, func(state *indexState) error {
-		return state.addDocument(docID, prepared, i.limits.capacity)
+		return state.addDocument(docID, chunks, i.limits.capacity)
 	})
 	if err == ErrDocumentExists {
 		return fmt.Errorf("%w: %s", err, docID)
@@ -100,12 +100,12 @@ func (i *Index) AddDocument(ctx context.Context, docID fts.DocID, batch []ChunkE
 // ReplaceDocument stages an in-memory replacement for the current document
 // version. It performs no persistence I/O.
 func (i *Index) ReplaceDocument(ctx context.Context, docID fts.DocID, batch []ChunkEmbedding) error {
-	prepared, err := i.prepareBatch(ctx, docID, batch)
+	chunks, err := i.prepareBatch(ctx, docID, batch)
 	if err != nil {
 		return err
 	}
 	err = i.applyMutation(ctx, func(state *indexState) error {
-		return state.replaceDocument(docID, prepared, i.limits.capacity)
+		return state.replaceDocument(docID, chunks, i.limits.capacity)
 	})
 	if err == ErrDocumentNotFound {
 		return fmt.Errorf("%w: %s", err, docID)
@@ -156,12 +156,12 @@ func (i *Index) viewForRead(ctx context.Context) (*IndexView, error) {
 	return view, nil
 }
 
-type preparedChunk struct {
+type chunkValue struct {
 	ref    Ref
-	vector vector.Prepared
+	vector vector.Value
 }
 
-func (i *Index) prepareBatch(ctx context.Context, docID fts.DocID, batch []ChunkEmbedding) ([]preparedChunk, error) {
+func (i *Index) prepareBatch(ctx context.Context, docID fts.DocID, batch []ChunkEmbedding) ([]chunkValue, error) {
 	if ctx == nil {
 		return nil, vector.ErrNilContext
 	}
@@ -178,7 +178,7 @@ func (i *Index) prepareBatch(ctx context.Context, docID fts.DocID, batch []Chunk
 		return nil, fmt.Errorf("%w: %w", ErrInvalidDocID, ErrInvalidUTF8)
 	}
 	seenChunks := make(map[ChunkID]struct{}, len(batch))
-	prepared := make([]preparedChunk, len(batch))
+	chunks := make([]chunkValue, len(batch))
 	for n, item := range batch {
 		if err := contextcheck.PeriodicError(ctx, n); err != nil {
 			return nil, err
@@ -193,13 +193,13 @@ func (i *Index) prepareBatch(ctx context.Context, docID fts.DocID, batch []Chunk
 			return nil, ErrInvalidBatch
 		}
 		seenChunks[item.Ref.ID] = struct{}{}
-		preparedVector, err := i.spec.Prepare(item.Embedding)
+		value, err := i.spec.Prepare(item.Embedding)
 		if err != nil {
 			return nil, err
 		}
-		prepared[n] = preparedChunk{ref: item.Ref, vector: preparedVector}
+		chunks[n] = chunkValue{ref: item.Ref, vector: value}
 	}
-	return prepared, nil
+	return chunks, nil
 }
 
 func (i *Index) physicalVectorCountLocked() int {

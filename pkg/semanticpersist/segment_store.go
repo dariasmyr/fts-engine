@@ -171,7 +171,7 @@ func (s segmentStore) writeGraph(ctx context.Context, path string, index *hnsw.I
 	if err != nil {
 		return generationformat.FileRef{}, err
 	}
-	metadata, writeErr := hnswformat.WriteGraphFile(ctx, file, index, vectors)
+	metadata, writeErr := hnswformat.WriteGraphFile(ctx, file, index.Graph(), vectors)
 	if writeErr == nil {
 		writeErr = persistfs.SyncFile(file)
 	}
@@ -235,22 +235,29 @@ func (s segmentStore) open(ctx context.Context, ref generationformat.SegmentRef,
 	if vectors == nil {
 		return semantic.SegmentState{}, ErrCorrupt
 	}
-	graphData, err := readReferencedFileWithoutHash(filepath.Join(path, graphFileName), ref.Graph, min(s.limits.MaxFileBytes, s.limits.MaxGraphBytes))
+	graphFileData, err := readReferencedFileWithoutHash(filepath.Join(path, graphFileName), ref.Graph, min(s.limits.MaxFileBytes, s.limits.MaxGraphBytes))
 	if err != nil {
 		return semantic.SegmentState{}, err
 	}
-	index, graphMetadata, err := hnswformat.OpenGraphFile(
+	graph, graphMetadata, err := hnswformat.OpenGraphFile(
 		ctx,
-		graphData,
+		graphFileData,
 		vectors,
 		ref.Vectors,
-		hnsw.Config{Build: config.Build, Search: config.Operational.SearchDefaults},
 		hnswFormatConfig(s.limits),
 	)
 	if err != nil {
 		return semantic.SegmentState{}, mapFormatError(err)
 	}
 	if graphMetadata.Size != ref.Graph.Size || graphMetadata.SHA256 != ref.Graph.SHA256 {
+		return semantic.SegmentState{}, ErrCorrupt
+	}
+	index, err := hnsw.New(
+		graph,
+		vectors,
+		hnsw.Config{Build: config.Build, Search: config.Operational.SearchDefaults},
+	)
+	if err != nil {
 		return semantic.SegmentState{}, ErrCorrupt
 	}
 	segment := semantic.SegmentState{
@@ -271,7 +278,7 @@ func validateSegmentData(data semantic.SegmentState, config semantic.IndexConfig
 	}
 	dimensions := data.Index.Dimensions()
 	length := data.Index.Len()
-	topology := data.Index.TopologyStats()
+	graphStats := data.Index.Graph().Stats()
 	if dimensions <= 0 || dimensions > limits.MaxDimensions || length < 0 || length > limits.MaxVectors ||
 		semanticLimits.MaxLiveVectors <= 0 || semanticLimits.MaxStaleVectors < 0 ||
 		semanticLimits.MaxLiveVectors > limits.MaxVectors-semanticLimits.MaxStaleVectors ||
@@ -289,14 +296,14 @@ func validateSegmentData(data semantic.SegmentState, config semantic.IndexConfig
 	if !ok || vectorBytes > limits.MaxVectorBytes || limits.MaxFileBytes < 44 || vectorBytes > limits.MaxFileBytes-44 {
 		return ErrLimitExceeded
 	}
-	directedLinks, ok := format.CheckedAddUint64(uint64(topology.Level0LinkCount), uint64(topology.UpperLinkCount))
+	directedLinks, ok := format.CheckedAddUint64(uint64(graphStats.Level0LinkCount), uint64(graphStats.UpperLinkCount))
 	if !ok || config.Operational.Search.MaxEfSearch > limits.MaxEfSearch || config.Operational.Search.MaxVisitLimit > limits.MaxVisitLimit ||
-		topology.MaxNeighbors != config.Build.MaxNeighbors || topology.LevelZeroMaxNeighbors != config.Build.MaxNeighbors*2 ||
-		topology.EfConstruction != config.Build.EfConstruction || topology.Seed != config.Build.Seed ||
+		graphStats.MaxNeighbors != config.Build.MaxNeighbors || graphStats.LevelZeroMaxNeighbors != config.Build.MaxNeighbors*2 ||
+		graphStats.EfConstruction != config.Build.EfConstruction || graphStats.Seed != config.Build.Seed ||
 		directedLinks > limits.MaxGraphLinks {
 		return ErrLimitExceeded
 	}
-	graphBytes, err := hnswformat.GraphFileSize(topology)
+	graphBytes, err := hnswformat.GraphFileSize(graphStats)
 	if err != nil || graphBytes > min(limits.MaxFileBytes, limits.MaxGraphBytes) {
 		return ErrLimitExceeded
 	}

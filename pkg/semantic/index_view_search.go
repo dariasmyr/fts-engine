@@ -25,24 +25,24 @@ func (s *IndexView) Search(
 		return DocumentSearchResult{}, ErrInvalidQuery
 	}
 
-	preparedVectors := make([]vector.Prepared, len(queryChunks))
+	values := make([]vector.Value, len(queryChunks))
 	for i, chunk := range queryChunks {
 		if err := ctx.Err(); err != nil {
 			return DocumentSearchResult{}, err
 		}
-		preparedVector, err := s.spec.Prepare(chunk.Embedding)
+		value, err := s.spec.Prepare(chunk.Embedding)
 		if err != nil {
 			return DocumentSearchResult{}, err
 		}
-		preparedVectors[i] = preparedVector
+		values[i] = value
 	}
 
-	return s.searchPreparedQueries(ctx, preparedVectors, k, config)
+	return s.searchValueQueries(ctx, values, k, config)
 }
 
-func (s *IndexView) searchPreparedQueries(
+func (s *IndexView) searchValueQueries(
 	ctx context.Context,
-	queryVectors []vector.Prepared,
+	queryVectors []vector.Value,
 	k int,
 	config QueryConfig,
 ) (DocumentSearchResult, error) {

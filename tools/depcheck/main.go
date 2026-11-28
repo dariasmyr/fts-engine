@@ -88,7 +88,7 @@ var architectureRules = []architectureRule{
 	repositoryRule(rootModule + "/internal/contextcheck"),
 	repositoryRule(rootModule + "/internal/fnv"),
 	repositoryRule(rootModule + "/internal/format"),
-	repositoryRule(rootModule+"/internal/hnswmodel", rootModule+"/pkg/vector"),
+	repositoryRule(rootModule+"/internal/ordinalset", rootModule+"/pkg/vector"),
 	repositoryRule(rootModule + "/internal/persistfs"),
 	repositoryRule(rootModule+"/internal/sealedstate", rootModule+"/pkg/fts"),
 	repositoryRule(rootModule + "/pkg/chunk"),
@@ -149,6 +149,7 @@ var architectureRules = []architectureRule{
 		restrictRepositoryImports: true,
 		allowedRepositoryImports: []string{
 			rootModule + "/internal/contextcheck",
+			rootModule + "/internal/ordinalset",
 			rootModule + "/pkg/fts",
 			rootModule + "/pkg/vector",
 		},
@@ -225,7 +226,6 @@ var architectureRules = []architectureRule{
 		allowedRepositoryImports: []string{
 			rootModule + "/internal/contextcheck",
 			rootModule + "/internal/format",
-			rootModule + "/internal/hnswmodel",
 			rootModule + "/pkg/vector",
 		},
 		forbiddenImports: []string{"os", "path/filepath", "syscall"},
@@ -233,12 +233,13 @@ var architectureRules = []architectureRule{
 		hint:             "move filesystem persistence orchestration into pkg/semanticpersist",
 	},
 	repositoryRule(rootModule+"/pkg/textproc", rootModule+"/pkg/fts"),
-	repositoryRule(rootModule + "/pkg/vector"),
+	repositoryRule(rootModule+"/pkg/vector", rootModule+"/pkg/vector/internal/dot"),
+	repositoryRule(rootModule+"/pkg/vector/hnswgraph", rootModule+"/pkg/vector"),
 	repositoryRule(
 		rootModule+"/pkg/vector/hnsw",
-		rootModule+"/internal/hnswmodel",
 		rootModule+"/pkg/vector",
 	),
+	repositoryRule(rootModule + "/pkg/vector/internal/dot"),
 }
 
 func repositoryRule(owner string, allowed ...string) architectureRule {

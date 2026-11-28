@@ -26,7 +26,7 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 		{
 			ImportPath: rootModule + "/pkg/vector/hnsw",
 			Imports: []string{
-				rootModule + "/internal/hnswmodel",
+				rootModule + "/pkg/vector/hnswgraph",
 				rootModule + "/pkg/vector",
 			},
 		},
@@ -90,7 +90,7 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 			Imports: []string{
 				"io",
 				rootModule + "/internal/format",
-				rootModule + "/internal/hnswmodel",
+				rootModule + "/pkg/vector/hnswgraph",
 				rootModule + "/pkg/vector/hnsw",
 			},
 		},

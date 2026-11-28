@@ -39,7 +39,7 @@ func (p *pendingBatch) reset() {
 
 type pendingVector struct {
 	row    VectorRow
-	vector vector.Prepared
+	vector vector.Value
 }
 
 type vectorLocation struct {
@@ -58,19 +58,19 @@ func (v documentVectors) vectorID(index int) VectorID {
 	return v.first + VectorID(index)
 }
 
-func (s *indexState) addDocument(docID fts.DocID, prepared []preparedChunk, capacity capacityLimits) error {
+func (s *indexState) addDocument(docID fts.DocID, chunks []chunkValue, capacity capacityLimits) error {
 	if _, exists := s.documents[docID]; exists {
 		return ErrDocumentExists
 	}
-	return s.replaceVersion(docID, prepared, documentVectors{}, capacity)
+	return s.replaceVersion(docID, chunks, documentVectors{}, capacity)
 }
 
-func (s *indexState) replaceDocument(docID fts.DocID, prepared []preparedChunk, capacity capacityLimits) error {
+func (s *indexState) replaceDocument(docID fts.DocID, chunks []chunkValue, capacity capacityLimits) error {
 	old, exists := s.documents[docID]
 	if !exists {
 		return ErrDocumentNotFound
 	}
-	return s.replaceVersion(docID, prepared, old, capacity)
+	return s.replaceVersion(docID, chunks, old, capacity)
 }
 
 func (s *indexState) deleteDocument(docID fts.DocID) error {
@@ -93,8 +93,8 @@ func (s *indexState) deleteDocument(docID fts.DocID) error {
 	return nil
 }
 
-func (s *indexState) replaceVersion(docID fts.DocID, prepared []preparedChunk, old documentVectors, capacity capacityLimits) error {
-	nextLiveCount := s.liveVectorCount - old.count + len(prepared)
+func (s *indexState) replaceVersion(docID fts.DocID, chunks []chunkValue, old documentVectors, capacity capacityLimits) error {
+	nextLiveCount := s.liveVectorCount - old.count + len(chunks)
 	if nextLiveCount > capacity.maxLiveVectors {
 		return ErrCapacityExceeded
 	}
@@ -102,7 +102,7 @@ func (s *indexState) replaceVersion(docID fts.DocID, prepared []preparedChunk, o
 		return ErrRevisionExhausted
 	}
 
-	version, err := s.allocateDocumentVectors(len(prepared))
+	version, err := s.allocateDocumentVectors(len(chunks))
 	if err != nil {
 		return err
 	}
@@ -111,7 +111,7 @@ func (s *indexState) replaceVersion(docID fts.DocID, prepared []preparedChunk, o
 		return err
 	}
 
-	for n, item := range prepared {
+	for n, item := range chunks {
 		id := version.vectorID(n)
 		s.pending.additions = append(s.pending.additions, pendingVector{
 			row:    VectorRow{VectorID: id, Chunk: item.ref},

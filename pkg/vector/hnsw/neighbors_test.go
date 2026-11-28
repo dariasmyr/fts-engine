@@ -274,7 +274,7 @@ func TestVerifiedLinkBitsSupportUpperLevelsAndLargeDegrees(t *testing.T) {
 	}
 }
 
-func newNeighborSelectionTestBuilder(t testing.TB, values [][]float32, maxNeighbors int) *builder {
+func newNeighborSelectionTestBuilder(t testing.TB, values [][]float32, maxNeighbors int) *buildState {
 	t.Helper()
 	if len(values) == 0 {
 		t.Fatal("neighbor selection test requires a target vector")
@@ -287,7 +287,7 @@ func newNeighborSelectionTestBuilder(t testing.TB, values [][]float32, maxNeighb
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := newBuilder(
+	b := newBuildState(
 		BuildConfig{MaxNeighbors: maxNeighbors, EfConstruction: maxNeighbors, Seed: 1},
 		spec,
 		matrix,

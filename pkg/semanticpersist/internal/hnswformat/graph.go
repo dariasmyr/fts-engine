@@ -6,9 +6,8 @@ import (
 	"math"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/format"
-	"github.com/dariasmyr/fts-engine/v2/internal/hnswmodel"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnswgraph"
 )
 
 const maxPersistedHNSWLevel = 63
@@ -16,7 +15,7 @@ const maxPersistedHNSWLevel = 63
 func WriteGraphFile(
 	ctx context.Context,
 	writer io.Writer,
-	index *hnsw.Index,
+	graph *hnswgraph.Graph,
 	vectors FileRef,
 ) (FileMetadata, error) {
 	if ctx == nil {
@@ -25,13 +24,14 @@ func WriteGraphFile(
 	if err := ctx.Err(); err != nil {
 		return FileMetadata{}, err
 	}
-	if writer == nil || index == nil || !vectors.Valid() {
+	if writer == nil || graph == nil || !vectors.Valid() {
 		return FileMetadata{}, ErrCorrupt
 	}
 
 	metadata, err := encodeGraphValues(
 		contextWriter{ctx: ctx, writer: writer},
-		graphFromTopology(index.Topology(), vectors),
+		graph,
+		vectors,
 	)
 	if err != nil {
 		return FileMetadata{}, err
@@ -44,9 +44,8 @@ func OpenGraphFile(
 	data []byte,
 	vectors *vector.Matrix,
 	vectorRef FileRef,
-	config hnsw.Config,
 	limits Config,
-) (*hnsw.Index, FileMetadata, error) {
+) (*hnswgraph.Graph, FileMetadata, error) {
 	if ctx == nil {
 		return nil, FileMetadata{}, vector.ErrNilContext
 	}
@@ -57,7 +56,7 @@ func OpenGraphFile(
 		return nil, FileMetadata{}, ErrCorrupt
 	}
 
-	graph, metadata, err := decodeGraph(ctx, data, graphDecodeConfig{
+	record, metadata, err := decodeGraph(ctx, data, graphDecodeConfig{
 		MaxGraphBytes: min(limits.MaxFileBytes, limits.MaxGraphBytes),
 		MaxVectors:    uint64(limits.MaxVectors),
 		MaxLinks:      limits.MaxGraphLinks,
@@ -67,56 +66,19 @@ func OpenGraphFile(
 	if err != nil {
 		return nil, FileMetadata{}, err
 	}
-	if graph.Vectors.Size != vectorRef.Size || graph.Vectors.SHA256 != vectorRef.SHA256 {
+	if record.Vectors.Size != vectorRef.Size || record.Vectors.SHA256 != vectorRef.SHA256 {
 		return nil, FileMetadata{}, ErrCorrupt
 	}
 
-	topology, err := validateDecodedGraph(ctx, graph, vectors, limits)
+	graph, err := validateGraphRecord(ctx, record, vectors, limits)
 	if err != nil {
 		return nil, FileMetadata{}, err
 	}
-	index, err := hnsw.NewFromTopology(topology, vectors, config)
-	if err != nil {
-		return nil, FileMetadata{}, ErrCorrupt
-	}
-	return index, metadata, nil
+	return graph, metadata, nil
 }
 
-func graphFromTopology(topology hnsw.TopologyView, vectors FileRef) graphEncoding {
-	maxLevel := uint8(0xff)
-	entry, hasEntry := topology.Entry()
-	levels := topology.Levels()
-	if hasEntry {
-		maxLevel = levels.At(int(entry))
-	}
-	build := topology.BuildInfo()
-	return graphEncoding{
-		Dimensions:    uint32(topology.Dimensions()),
-		Metric:        uint8(topology.Metric()),
-		Normalization: uint8(topology.Normalization()),
-		HasEntry:      hasEntry,
-		Entry:         entry,
-		MaxLevel:      maxLevel,
-		Build: graphBuildInfo{
-			BuildVersion:          build.BuildVersion,
-			LevelGeneratorVersion: build.LevelGeneratorVersion,
-			MaxNeighbors:          uint32(build.MaxNeighbors),
-			LevelZeroMaxNeighbors: uint32(build.LevelZeroMaxNeighbors),
-			EfConstruction:        uint32(build.EfConstruction),
-			Seed:                  build.Seed,
-		},
-		Vectors:          vectors,
-		Levels:           levels,
-		Level0Offsets:    topology.Level0Offsets(),
-		Level0Links:      topology.Level0Links(),
-		UpperNodeOffsets: topology.UpperNodeOffsets(),
-		UpperLinkOffsets: topology.UpperLinkOffsets(),
-		UpperLinks:       topology.UpperLinks(),
-	}
-}
-
-// GraphFileSize returns the encoded graph file size for HNSW topology stats.
-func GraphFileSize(stats hnsw.TopologyStats) (uint64, error) {
+// GraphFileSize returns the encoded graph file size for HNSW graph stats.
+func GraphFileSize(stats hnswgraph.Stats) (uint64, error) {
 	if stats.NodeCount < 0 || stats.Level0LinkCount < 0 || stats.UpperLayerNodeCount < 0 || stats.UpperLinkCount < 0 {
 		return 0, ErrCorrupt
 	}
@@ -128,215 +90,78 @@ func GraphFileSize(stats hnsw.TopologyStats) (uint64, error) {
 	)
 }
 
-func validateDecodedGraph(
+func validateGraphRecord(
 	ctx context.Context,
-	graph graph,
+	record graphRecord,
 	vectors *vector.Matrix,
 	limits Config,
-) (hnswmodel.TopologyData, error) {
+) (*hnswgraph.Graph, error) {
 	if ctx == nil {
-		return hnswmodel.TopologyData{}, vector.ErrNilContext
+		return nil, vector.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
-		return hnswmodel.TopologyData{}, err
+		return nil, err
 	}
-	spec, err := vector.NewSpec(int(graph.Dimensions), vector.Metric(graph.Metric))
-	if err != nil || spec.Normalization() != vector.Normalization(graph.Normalization) {
-		return hnswmodel.TopologyData{}, ErrCorrupt
+	spec, err := vector.NewSpec(int(record.Dimensions), vector.Metric(record.Metric))
+	if err != nil || spec.Normalization() != vector.Normalization(record.Normalization) {
+		return nil, ErrCorrupt
 	}
-	nodes := len(graph.Levels)
+	nodes := len(record.Levels)
 	if vectors == nil || vectors.Len() != nodes || vectors.Spec() != spec {
-		return hnswmodel.TopologyData{}, ErrCorrupt
+		return nil, ErrCorrupt
 	}
-	components, ok := format.CheckedMultiplyUint64(uint64(nodes), uint64(graph.Dimensions))
+	components, ok := format.CheckedMultiplyUint64(uint64(nodes), uint64(record.Dimensions))
 	if !ok {
-		return hnswmodel.TopologyData{}, ErrLimitExceeded
+		return nil, ErrLimitExceeded
 	}
 	vectorBytes, ok := format.CheckedMultiplyUint64(components, 4)
 	if !ok || vectorBytes > limits.MaxVectorBytes {
-		return hnswmodel.TopologyData{}, ErrLimitExceeded
+		return nil, ErrLimitExceeded
 	}
-	if uint64(graph.Build.MaxNeighbors) > uint64(math.MaxInt) ||
-		uint64(graph.Build.LevelZeroMaxNeighbors) > uint64(math.MaxInt) ||
-		uint64(graph.Build.EfConstruction) > uint64(math.MaxInt) {
-		return hnswmodel.TopologyData{}, ErrLimitExceeded
+	graph, err := newGraphFromRecord(ctx, record)
+	if err != nil {
+		if contextErr := ctx.Err(); contextErr != nil {
+			return nil, contextErr
+		}
+		return nil, err
 	}
-	if graph.Build.BuildVersion == 0 || graph.Build.LevelGeneratorVersion == 0 ||
-		graph.Build.MaxNeighbors < 2 || graph.Build.LevelZeroMaxNeighbors != graph.Build.MaxNeighbors*2 ||
-		graph.Build.EfConstruction < graph.Build.MaxNeighbors {
-		return hnswmodel.TopologyData{}, ErrCorrupt
-	}
-	if err := validateDecodedTopology(ctx, graph); err != nil {
-		return hnswmodel.TopologyData{}, err
-	}
-
-	return hnswmodel.TopologyData{
-		Dimensions:            int(graph.Dimensions),
-		Metric:                vector.Metric(graph.Metric),
-		Normalization:         vector.Normalization(graph.Normalization),
-		BuildVersion:          graph.Build.BuildVersion,
-		LevelGeneratorVersion: graph.Build.LevelGeneratorVersion,
-		MaxNeighbors:          int(graph.Build.MaxNeighbors),
-		LevelZeroMaxNeighbors: int(graph.Build.LevelZeroMaxNeighbors),
-		EfConstruction:        int(graph.Build.EfConstruction),
-		Seed:                  graph.Build.Seed,
-		Entry:                 graph.Entry,
-		HasEntry:              graph.HasEntry,
-		Levels:                graph.Levels,
-		Level0Offsets:         graph.Level0Offsets,
-		Level0Links:           graph.Level0Links,
-		UpperNodeOffsets:      graph.UpperNodeOffsets,
-		UpperLinkOffsets:      graph.UpperLinkOffsets,
-		UpperLinks:            graph.UpperLinks,
-	}, nil
+	return graph, nil
 }
 
-func validateDecodedTopology(ctx context.Context, graph graph) error {
-	if ctx == nil {
-		return vector.ErrNilContext
+func newGraphFromRecord(ctx context.Context, record graphRecord) (*hnswgraph.Graph, error) {
+	if uint64(record.Build.MaxNeighbors) > uint64(math.MaxInt) ||
+		uint64(record.Build.LevelZeroMaxNeighbors) > uint64(math.MaxInt) ||
+		uint64(record.Build.EfConstruction) > uint64(math.MaxInt) {
+		return nil, ErrLimitExceeded
 	}
-	if err := ctx.Err(); err != nil {
-		return err
+	spec, err := vector.NewSpec(int(record.Dimensions), vector.Metric(record.Metric))
+	if err != nil || spec.Normalization() != vector.Normalization(record.Normalization) {
+		return nil, ErrCorrupt
 	}
-	nodes := len(graph.Levels)
-	if len(graph.Level0Offsets) != nodes+1 || len(graph.UpperNodeOffsets) != nodes+1 ||
-		len(graph.UpperLinkOffsets) == 0 {
-		return ErrCorrupt
+	graph, err := hnswgraph.New(
+		ctx,
+		spec,
+		hnswgraph.BuildInfo{
+			BuildVersion:          record.Build.BuildVersion,
+			LevelGeneratorVersion: record.Build.LevelGeneratorVersion,
+			MaxNeighbors:          int(record.Build.MaxNeighbors),
+			LevelZeroMaxNeighbors: int(record.Build.LevelZeroMaxNeighbors),
+			EfConstruction:        int(record.Build.EfConstruction),
+			Seed:                  record.Build.Seed,
+		},
+		record.Entry,
+		record.HasEntry,
+		record.Levels,
+		record.Level0Offsets,
+		record.Level0Links,
+		record.UpperNodeOffsets,
+		record.UpperLinkOffsets,
+		record.UpperLinks,
+	)
+	if err != nil || graph.MaxLevel() != record.MaxLevel {
+		return nil, ErrCorrupt
 	}
-	if nodes == 0 {
-		if graph.HasEntry || graph.Entry != 0 || graph.MaxLevel != 0xff {
-			return ErrCorrupt
-		}
-		if err := validateOffsets(ctx, graph.Level0Offsets, 0); err != nil {
-			return err
-		}
-		if err := validateOffsets(ctx, graph.UpperNodeOffsets, 0); err != nil {
-			return err
-		}
-		if err := validateOffsets(ctx, graph.UpperLinkOffsets, 0); err != nil {
-			return err
-		}
-		return nil
-	}
-	if !graph.HasEntry || uint64(graph.Entry) >= uint64(nodes) {
-		return ErrCorrupt
-	}
-
-	placements := uint64(0)
-	maxLevel := uint8(0)
-	for node, level := range graph.Levels {
-		if node&0x3fff == 0 {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-		}
-		if level > maxPersistedHNSWLevel || uint64(graph.UpperNodeOffsets[node]) != placements {
-			return ErrCorrupt
-		}
-		placements += uint64(level)
-		if placements >= math.MaxUint32 {
-			return ErrCorrupt
-		}
-		maxLevel = max(maxLevel, level)
-	}
-	if uint64(graph.UpperNodeOffsets[nodes]) != placements ||
-		placements != uint64(len(graph.UpperLinkOffsets)-1) ||
-		graph.Levels[graph.Entry] != maxLevel || graph.MaxLevel != maxLevel {
-		return ErrCorrupt
-	}
-	if err := validateOffsets(ctx, graph.Level0Offsets, len(graph.Level0Links)); err != nil {
-		return err
-	}
-	if err := validateOffsets(ctx, graph.UpperLinkOffsets, len(graph.UpperLinks)); err != nil {
-		return err
-	}
-
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	marks := make([]uint64, nodes)
-	var epoch uint64
-	validated := 0
-	for node, levelCount := range graph.Levels {
-		for level := 0; level <= int(levelCount); level++ {
-			neighbors := graphNeighbors(graph, node, level)
-			limit := graph.Build.MaxNeighbors
-			if level == 0 {
-				limit = graph.Build.LevelZeroMaxNeighbors
-			}
-			if uint64(len(neighbors)) > uint64(limit) {
-				return ErrCorrupt
-			}
-			epoch++
-			for _, neighbor := range neighbors {
-				if uint64(neighbor) >= uint64(nodes) || int(neighbor) == node ||
-					int(graph.Levels[neighbor]) < level || marks[neighbor] == epoch {
-					return ErrCorrupt
-				}
-				marks[neighbor] = epoch
-			}
-		}
-	}
-
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	reachable := make([]bool, nodes)
-	reachable[graph.Entry] = true
-	queue := make([]uint32, 1, nodes)
-	queue[0] = graph.Entry
-	visited := 0
-	for len(queue) > 0 {
-		node := queue[0]
-		queue = queue[1:]
-		visited++
-		if visited&0x3fff == 0 {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-		}
-		for _, neighbor := range graphNeighbors(graph, int(node), 0) {
-			validated++
-			if validated&0x3fff == 0 {
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-			}
-			if !reachable[neighbor] {
-				reachable[neighbor] = true
-				queue = append(queue, neighbor)
-			}
-		}
-	}
-	if visited != nodes {
-		return ErrCorrupt
-	}
-	return ctx.Err()
-}
-
-func graphNeighbors(graph graph, node, level int) []uint32 {
-	if level == 0 {
-		return graph.Level0Links[graph.Level0Offsets[node]:graph.Level0Offsets[node+1]]
-	}
-	placement := graph.UpperNodeOffsets[node] + uint32(level-1)
-	return graph.UpperLinks[graph.UpperLinkOffsets[placement]:graph.UpperLinkOffsets[placement+1]]
-}
-
-func validateOffsets(ctx context.Context, offsets []uint32, values int) error {
-	if len(offsets) == 0 || offsets[0] != 0 || uint64(offsets[len(offsets)-1]) != uint64(values) {
-		return ErrCorrupt
-	}
-	for i := 1; i < len(offsets); i++ {
-		if i&0x3fff == 0 {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-		}
-		if offsets[i] < offsets[i-1] || uint64(offsets[i]) > uint64(values) {
-			return ErrCorrupt
-		}
-	}
-	return ctx.Err()
+	return graph, nil
 }
 
 type contextWriter struct {

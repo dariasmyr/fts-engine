@@ -12,7 +12,7 @@ import (
 )
 
 // This example persists a raw semantic.Index. The caller owns chunking and
-// embedding, so only IndexConfig and prepared vectors are saved.
+// embedding, so only IndexConfig and the canonical vector matrix are saved.
 func main() {
 	ctx := context.Background()
 	root, err := os.MkdirTemp("", "fts-semantic-index-persistence-")

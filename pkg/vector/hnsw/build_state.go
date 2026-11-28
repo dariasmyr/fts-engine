@@ -6,27 +6,28 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
-// builder constructs one HNSW graph. It is single-writer and is not searchable.
-type builder struct {
+// buildState owns the mutable state used to construct one HNSW graph. It is
+// single-writer and is not searchable.
+type buildState struct {
 	config    BuildConfig
 	spec      vector.Spec
 	matrix    *vector.Matrix
-	graph     graphData
+	graph     mutableGraph
 	rng       levelRNG
 	workspace buildWorkspace
 }
 
-func newBuilder(
+func newBuildState(
 	config BuildConfig,
 	spec vector.Spec,
 	matrix *vector.Matrix,
 	vectorCount int,
-) *builder {
-	return &builder{
+) *buildState {
+	return &buildState{
 		config: config,
 		spec:   spec,
 		matrix: matrix,
-		graph: graphData{
+		graph: mutableGraph{
 			nodes: make([]mutableNode, 0, vectorCount),
 		},
 		rng: newLevelRNG(config.Seed),
@@ -36,8 +37,8 @@ func newBuilder(
 	}
 }
 
-// add registers the next already validated matrix row.
-func (b *builder) add(ctx context.Context) error {
+// addNextNode registers the next already validated matrix row.
+func (b *buildState) addNextNode(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -62,7 +63,7 @@ func (b *builder) add(ctx context.Context) error {
 	return b.insert(ctx, ordinal)
 }
 
-func (b *builder) freeze(ctx context.Context, config Config) (*Index, error) {
+func (b *buildState) finish(ctx context.Context, config Config) (*Index, error) {
 	reachability, err := validateLevel0Reachability(ctx, b.graph)
 	if err != nil {
 		return nil, err
@@ -80,14 +81,14 @@ func (b *builder) freeze(ctx context.Context, config Config) (*Index, error) {
 		}
 	}
 
-	topology, err := packGraph(b.config.info(), b.graph)
+	graph, err := packGraph(ctx, b.spec, b.config.info(), b.graph)
 	if err != nil {
 		return nil, err
 	}
-	return newIndex(topology, b.matrix, config)
+	return newIndex(graph, b.matrix, config)
 }
 
-func (b *builder) insert(ctx context.Context, newNode nodeOrdinal) error {
+func (b *buildState) insert(ctx context.Context, newNode nodeOrdinal) error {
 	newNodeLevel := int(b.graph.nodes[newNode].level)
 	entryNode := b.graph.entry
 	entryLevel := int(b.graph.nodes[entryNode].level)
@@ -164,7 +165,7 @@ func (b *builder) insert(ctx context.Context, newNode nodeOrdinal) error {
 // findClosestCandidateOnLevel performs greedy descent through a level above
 // the new node's own level. The new node cannot have links there, so this only
 // finds a closer entry point for the next lower level.
-func (b *builder) findClosestCandidateOnLevel(
+func (b *buildState) findClosestCandidateOnLevel(
 	ctx context.Context,
 	targetNode nodeOrdinal,
 	startCandidate candidate,
@@ -205,7 +206,7 @@ func (b *builder) findClosestCandidateOnLevel(
 // existing graph, from the new node's highest shared level down through level
 // 0. It keeps up to candidateLimit nearest nodes for neighbor selection while
 // expanding the nearest pending node first.
-func (b *builder) findNearestCandidatesOnLevel(
+func (b *buildState) findNearestCandidatesOnLevel(
 	ctx context.Context,
 	targetNode nodeOrdinal,
 	startCandidates []candidate,

@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"reflect"
 	"testing"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 func FuzzDecodeVectorFile(f *testing.F) {
@@ -39,8 +41,9 @@ func FuzzDecodeGraph(f *testing.F) {
 		MaxLevel:      63,
 	}
 	vectorHash := sha256.Sum256([]byte("vectors"))
-	seedGraph := graph{
+	seedGraph := graphRecord{
 		Dimensions: 2,
+		Metric:     uint8(vector.MetricL2Squared),
 		Build: graphBuildInfo{
 			BuildVersion: 1, LevelGeneratorVersion: 1,
 			MaxNeighbors: 2, LevelZeroMaxNeighbors: 4, EfConstruction: 2,

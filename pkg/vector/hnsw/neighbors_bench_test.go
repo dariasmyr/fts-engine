@@ -12,11 +12,11 @@ import (
 
 var (
 	neighborSelectionBenchmarkResult neighborSelection
-	verificationBenchmarkBuilder     *builder
+	verificationBenchmarkBuilder     *buildState
 )
 
 func BenchmarkSelectNeighbors(b *testing.B) {
-	builder := newConnectivityTestBuilder(
+	buildState := newConnectivityTestBuilder(
 		b,
 		[]float32{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17},
 		make([][]nodeOrdinal, 18),
@@ -26,7 +26,7 @@ func BenchmarkSelectNeighbors(b *testing.B) {
 	for node := nodeOrdinal(1); node <= 17; node++ {
 		candidates = append(candidates, candidate{
 			node:     node,
-			distance: builder.distanceNodes(0, node),
+			distance: buildState.distanceNodes(0, node),
 		})
 	}
 
@@ -35,7 +35,7 @@ func BenchmarkSelectNeighbors(b *testing.B) {
 			selected := make([]buildNeighbor, 0, 16)
 			b.ReportAllocs()
 			for b.Loop() {
-				selection, err := builder.selectNeighbors(
+				selection, err := buildState.selectNeighbors(
 					context.Background(),
 					candidates,
 					16,
@@ -62,7 +62,7 @@ func BenchmarkIncrementalReversePruning(b *testing.B) {
 	for dimension := range values[17] {
 		values[17][dimension] = -0.1
 	}
-	builder := newNeighborSelectionTestBuilder(b, values, 16)
+	buildState := newNeighborSelectionTestBuilder(b, values, 16)
 
 	for _, incremental := range []bool{false, true} {
 		b.Run(fmt.Sprintf("incremental=%t", incremental), func(b *testing.B) {
@@ -70,7 +70,7 @@ func BenchmarkIncrementalReversePruning(b *testing.B) {
 			for node := nodeOrdinal(1); node <= 17; node++ {
 				candidates = append(candidates, candidate{
 					node:     node,
-					distance: builder.distanceNodes(0, node),
+					distance: buildState.distanceNodes(0, node),
 					verified: incremental && node <= 16,
 				})
 			}
@@ -79,7 +79,7 @@ func BenchmarkIncrementalReversePruning(b *testing.B) {
 			selected := make([]buildNeighbor, 0, 16)
 			for b.Loop() {
 				var err error
-				selection, err = builder.selectNeighbors(context.Background(), candidates, 16, false, selected)
+				selection, err = buildState.selectNeighbors(context.Background(), candidates, 16, false, selected)
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -114,11 +114,11 @@ func BenchmarkBuildVerificationMetadata(b *testing.B) {
 	}
 
 	b.ReportAllocs()
-	var built *builder
+	var built *buildState
 	for b.Loop() {
-		built = newBuilder(config, spec, matrix, rows)
+		built = newBuildState(config, spec, matrix, rows)
 		for range rows {
-			if err := built.add(context.Background()); err != nil {
+			if err := built.addNextNode(context.Background()); err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -130,7 +130,7 @@ func BenchmarkBuildVerificationMetadata(b *testing.B) {
 	b.ReportMetric(float64(unsafe.Sizeof(buildNeighbor{})-unsafe.Sizeof(nodeOrdinal(0))), "distance-cache-B/link")
 }
 
-func verifiedLinkMetadataBytes(b *builder) uintptr {
+func verifiedLinkMetadataBytes(b *buildState) uintptr {
 	type mutableNodeWithoutVerification struct {
 		level uint8
 		links [][]buildNeighbor

@@ -111,11 +111,11 @@ func (s *segment) vectorMatrix() *vector.Matrix {
 	return s.index.Matrix()
 }
 
-func (s *segment) searchPrepared(ctx context.Context, query vector.Prepared, k int, options hnsw.QueryConfig) (hnsw.SearchResult, error) {
+func (s *segment) searchValue(ctx context.Context, query vector.Value, k int, options hnsw.QueryConfig) (hnsw.SearchResult, error) {
 	if s == nil || s.index == nil {
 		return hnsw.SearchResult{}, ErrInvalidSegment
 	}
-	return s.index.SearchPrepared(ctx, query, k, options)
+	return s.index.SearchValue(ctx, query, k, options)
 }
 
 func (s *segment) len() int {

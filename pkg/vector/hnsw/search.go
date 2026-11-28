@@ -21,8 +21,8 @@ type candidate struct {
 type searchExecution struct {
 	ctx        context.Context
 	index      *Index
-	query      vector.Prepared
-	filter     vector.ResultFilter
+	query      vector.Value
+	filter     ResultFilter
 	visitLimit int
 	workspace  *searchWorkspace
 	stats      SearchStats
@@ -34,12 +34,12 @@ type request struct {
 	appliedEfSearch    int
 	visitLimit         int
 	allowedCount       int
-	filter             vector.ResultFilter
+	filter             ResultFilter
 }
 
 func resolveSearchRequest(defaults SearchConfig, vectorCount, k int, config QueryConfig) (request, error) {
 	if k <= 0 {
-		return request{}, vector.ErrInvalidK
+		return request{}, ErrInvalidK
 	}
 	if err := config.Validate(); err != nil {
 		return request{}, err
@@ -67,7 +67,7 @@ func resolveSearchRequest(defaults SearchConfig, vectorCount, k int, config Quer
 	allowedCount := vectorCount
 	if config.ResultFilter != nil {
 		if config.ResultFilter.TotalOrdinalCount() != uint32(vectorCount) {
-			return request{}, fmt.Errorf("%w: got %d, want %d", vector.ErrResultFilterSizeMismatch, config.ResultFilter.TotalOrdinalCount(), vectorCount)
+			return request{}, fmt.Errorf("%w: got %d, want %d", ErrFilterSizeMismatch, config.ResultFilter.TotalOrdinalCount(), vectorCount)
 		}
 		allowedCount = config.ResultFilter.AllowedOrdinalCount()
 		if allowedCount < 0 || allowedCount > vectorCount {
@@ -80,7 +80,7 @@ func resolveSearchRequest(defaults SearchConfig, vectorCount, k int, config Quer
 	}, nil
 }
 
-func search(ctx context.Context, reader *Index, query []float32, prepared *vector.Prepared, k int, config QueryConfig) (SearchResult, error) {
+func search(ctx context.Context, reader *Index, query []float32, value *vector.Value, k int, config QueryConfig) (SearchResult, error) {
 	if ctx == nil {
 		return SearchResult{}, vector.ErrNilContext
 	}
@@ -98,13 +98,13 @@ func search(ctx context.Context, reader *Index, query []float32, prepared *vecto
 	}
 	workspace := reader.workspacePool.acquire()
 	defer reader.workspacePool.release(workspace)
-	var preparedQuery vector.Prepared
-	if prepared == nil {
+	var queryValue vector.Value
+	if value == nil {
 		workspace.prepareQuery(spec.Dimensions())
-		preparedQuery, err = spec.PrepareInto(workspace.preparedQuery, query)
+		queryValue, err = spec.PrepareInto(workspace.queryBuffer, query)
 	} else {
-		err = spec.ValidatePrepared(*prepared)
-		preparedQuery = *prepared
+		err = spec.ValidateValue(*value)
+		queryValue = *value
 	}
 	if err != nil {
 		return SearchResult{}, err
@@ -114,7 +114,7 @@ func search(ctx context.Context, reader *Index, query []float32, prepared *vecto
 		AppliedEfSearch:    request.appliedEfSearch,
 		Termination:        TerminationComplete,
 	}
-	complete := SearchResult{Hits: []vector.Hit{}, Stats: stats}
+	complete := SearchResult{Hits: []Hit{}, Stats: stats}
 	if vectorCount == 0 || request.allowedCount == 0 {
 		if err := ctx.Err(); err != nil {
 			return SearchResult{}, err
@@ -122,12 +122,13 @@ func search(ctx context.Context, reader *Index, query []float32, prepared *vecto
 		return complete, nil
 	}
 	workspace.resetSearch(vectorCount, 0, request.visitLimit, request.appliedEfSearch)
-	entry, maxLevel, ok := reader.entryPoint()
+	entry, ok := reader.graph.Entry()
+	maxLevel := int(reader.graph.MaxLevel())
 	if !ok || maxLevel < 0 || maxLevel > maxLevelLimit || uint64(entry) >= uint64(vectorCount) {
 		return SearchResult{}, errInvalidGraph
 	}
 	execution := searchExecution{
-		ctx: ctx, index: reader, query: preparedQuery, filter: request.filter,
+		ctx: ctx, index: reader, query: queryValue, filter: request.filter,
 		visitLimit: request.visitLimit,
 		workspace:  workspace,
 		stats:      stats,
@@ -154,18 +155,18 @@ func greedySearch(execution *searchExecution, currentCandidate candidate, maxLev
 			}
 			execution.stats.ExpandedNodes++
 			best := currentCandidate
-			neighbors, ok := execution.index.neighborView(currentCandidate.node, level)
+			neighbors, ok := execution.index.graph.Neighbors(currentCandidate.node, level)
 			if !ok {
 				return candidate{}, errInvalidGraph
 			}
-			for start := 0; start < len(neighbors); start += 4 {
-				count := min(4, len(neighbors)-start)
+			for start := 0; start < neighbors.Len(); start += 4 {
+				count := min(4, neighbors.Len()-start)
 				var nodes [4]nodeOrdinal
 				for i := range count {
 					if err := periodicContextError(execution.ctx, start+i); err != nil {
 						return candidate{}, err
 					}
-					nodes[i] = neighbors[start+i]
+					nodes[i] = neighbors.At(start + i)
 				}
 				candidateBatch, _, err := execution.candidatesForNodes(nodes, count)
 				if err != nil {
@@ -238,7 +239,7 @@ func levelSearch(
 
 		execution.stats.ExpandedNodes++
 
-		neighbors, ok := execution.index.neighborView(
+		neighbors, ok := execution.index.graph.Neighbors(
 			candidate.node,
 			0,
 		)
@@ -248,7 +249,8 @@ func levelSearch(
 
 		var neighborBatch [4]nodeOrdinal
 		batchCount := 0
-		for i, neighbor := range neighbors {
+		for i := range neighbors.Len() {
+			neighbor := neighbors.At(i)
 			if err := periodicContextError(execution.ctx, i); err != nil {
 				return results, err
 			}
@@ -323,7 +325,7 @@ func (e *searchExecution) candidateForNode(node nodeOrdinal) (candidate, error) 
 	if err := e.ctx.Err(); err != nil {
 		return candidate{}, err
 	}
-	distance, err := e.index.matrix.DistancePrepared(e.query, ordinal)
+	distance, err := e.index.matrix.Distance(e.query, ordinal)
 	if err != nil {
 		return candidate{}, fmt.Errorf("%w: calculate distance to vector row %d: %v", errInvalidGraph, ordinal, err)
 	}
@@ -387,7 +389,7 @@ func (e *searchExecution) candidatesForNodes(nodes [4]nodeOrdinal, count int) ([
 		if err := e.ctx.Err(); err != nil {
 			return [4]candidate{}, 0, err
 		}
-		distances, err := e.index.matrix.DistancePreparedBatch(e.query, ordinals, missingCount)
+		distances, err := e.index.matrix.DistanceBatch(e.query, ordinals, missingCount)
 		if err != nil {
 			return [4]candidate{}, 0, fmt.Errorf("%w: calculate distances to vector batch: %v", errInvalidGraph, err)
 		}

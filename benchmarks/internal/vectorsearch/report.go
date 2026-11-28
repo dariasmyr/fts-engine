@@ -155,7 +155,7 @@ type SearchOutcomeReport struct {
 	VisitLimitTerminationRate float64 `json:"visit_limit_termination_rate"`
 }
 
-func StrictRecallAtK(got, want []vector.Hit, k int) float64 {
+func StrictRecallAtK(got, want []Hit, k int) float64 {
 	if k <= 0 {
 		return 0
 	}

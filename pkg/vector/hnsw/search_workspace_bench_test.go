@@ -39,7 +39,7 @@ func benchmarkWorkspaceRetainedBytes(workspace *searchWorkspace) uintptr {
 		uintptr(cap(workspace.nodes.candidateEpoch))*unsafe.Sizeof(uint32(0)) +
 		uintptr(cap(workspace.nodes.seenEpoch))*unsafe.Sizeof(uint32(0)) +
 		uintptr(cap(workspace.scoredNodes))*unsafe.Sizeof(nodeOrdinal(0)) +
-		uintptr(cap(workspace.preparedQuery))*unsafe.Sizeof(float32(0)) +
+		uintptr(cap(workspace.queryBuffer))*unsafe.Sizeof(float32(0)) +
 		uintptr(cap(workspace.vector))*unsafe.Sizeof(float32(0)) +
 		uintptr(cap(workspace.frontier))*unsafe.Sizeof(candidate{}) +
 		uintptr(cap(workspace.results))*unsafe.Sizeof(candidate{})

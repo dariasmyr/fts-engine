@@ -4,29 +4,38 @@ import (
 	"context"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnswgraph"
 )
 
-// Index is an immutable HNSW topology paired with authoritative prepared vectors.
+// Index is an immutable HNSW graph paired with its authoritative vector matrix.
 type Index struct {
-	topology       topology
+	graph          *hnswgraph.Graph
 	matrix         *vector.Matrix
 	searchDefaults SearchConfig
 	workspacePool  *searchWorkspacePool
 }
 
-func newIndex(topology topology, matrix *vector.Matrix, config Config) (*Index, error) {
-	if matrix == nil || matrix.Len() != len(topology.levels) {
+func newIndex(graph *hnswgraph.Graph, matrix *vector.Matrix, config Config) (*Index, error) {
+	if graph == nil || matrix == nil || matrix.Len() != graph.Len() || matrix.Spec() != graph.Spec() {
 		return nil, ErrInvalidSource
 	}
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
 	return &Index{
-		topology:       topology,
+		graph:          graph,
 		matrix:         matrix,
 		searchDefaults: config.Search,
 		workspacePool:  newSearchWorkspacePool(),
 	}, nil
+}
+
+// Graph returns the immutable graph retained by the index.
+func (i *Index) Graph() *hnswgraph.Graph {
+	if i == nil {
+		return nil
+	}
+	return i.graph
 }
 
 // Matrix returns the immutable in-memory vector matrix retained by the index.
@@ -41,14 +50,14 @@ func (i *Index) Search(ctx context.Context, query []float32, k int, config Query
 	return search(ctx, i, query, nil, k, config)
 }
 
-func (i *Index) PrepareQuery(query []float32) (vector.Prepared, error) {
+func (i *Index) PrepareQuery(query []float32) (vector.Value, error) {
 	if i == nil {
-		return vector.Prepared{}, errInvalidGraph
+		return vector.Value{}, errInvalidGraph
 	}
 	return i.matrix.Spec().Prepare(query)
 }
 
-func (i *Index) SearchPrepared(ctx context.Context, query vector.Prepared, k int, config QueryConfig) (SearchResult, error) {
+func (i *Index) SearchValue(ctx context.Context, query vector.Value, k int, config QueryConfig) (SearchResult, error) {
 	return search(ctx, i, nil, &query, k, config)
 }
 
@@ -56,7 +65,7 @@ func (i *Index) Len() int {
 	if i == nil {
 		return 0
 	}
-	return len(i.topology.levels)
+	return i.graph.Len()
 }
 
 func (i *Index) Dimensions() int {
