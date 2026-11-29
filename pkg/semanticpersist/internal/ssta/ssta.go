@@ -1,0 +1,134 @@
+package ssta
+
+import (
+	"github.com/dariasmyr/fts-engine/v2/internal/format"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/recordcodec"
+)
+
+// SSTA wire-format version. Semantic persistence predates production use, so
+// old semantic state versions are intentionally not migrated.
+const stateVersion = uint16(18)
+
+const minimumRowBytes = recordcodec.Uint64Size + 3*recordcodec.StringLengthPrefixSize + recordcodec.Uint32Size + 2*recordcodec.Uint64Size
+
+const (
+	stateConfigUint32FieldCount   = 15
+	stateUint64MetadataFieldCount = 3
+	stateIndexIDSize              = 16
+
+	stateConfigFixedSize    = stateConfigUint32FieldCount*recordcodec.Uint32Size + recordcodec.Uint64Size + 2*recordcodec.Uint8Size + recordcodec.Uint16Size
+	statePipelineFlagSize   = recordcodec.Uint32Size
+	statePipelineFixedSize  = 7*recordcodec.Uint32Size + 2*recordcodec.Uint64Size
+	stateUint64MetadataSize = stateUint64MetadataFieldCount * recordcodec.Uint64Size
+	stateFixedEncodedSize   = recordcodec.HeaderSize + stateIndexIDSize + stateConfigFixedSize + statePipelineFlagSize + stateUint64MetadataSize + recordcodec.Uint32Size + recordcodec.ChecksumSize
+
+	stateSegmentFixedSize = recordcodec.Uint64Size + 2*recordcodec.Uint32Size
+	stateRowFixedSize     = recordcodec.Uint64Size + recordcodec.Uint32Size + 2*recordcodec.Uint64Size
+)
+
+// IndexState is the SSTA envelope: index metadata with an optional pipeline.
+type IndexState struct {
+	index.IndexMetadata
+	Pipeline *service.PipelineConfig
+}
+
+func EncodeState(value IndexState, limits Config) ([]byte, format.FileRef, error) {
+	if err := validateLimits(limits); err != nil {
+		return nil, format.FileRef{}, err
+	}
+	expectedSize, err := indexStateSize(value, limits)
+	if err != nil {
+		return nil, format.FileRef{}, err
+	}
+	e := recordcodec.NewEncoder("SSTA", stateVersion, expectedSize, limits.Limits)
+	e.WriteBytes(value.ID[:])
+	encodeIndexConfig(e, value.Config)
+	encodePipelineConfig(e, value.Pipeline, limits.MaxStringBytes)
+	e.WriteUint64(uint64(value.IndexVersion))
+	e.WriteUint64(uint64(value.MaxAllocatedVectorID))
+	e.WriteUint64(uint64(value.NextSegmentID))
+	e.WriteUint32(uint32(len(value.Segments)))
+	for _, segment := range value.Segments {
+		e.WriteUint64(uint64(segment.ID))
+		e.WriteUint32(uint32(len(segment.Rows)))
+		e.WriteUint32(uint32(len(segment.LivenessWords)))
+		for _, word := range segment.LivenessWords {
+			e.WriteUint64(word)
+		}
+		for _, row := range segment.Rows {
+			e.WriteUint64(uint64(row.VectorID))
+			encodeRef(e, row.Chunk, limits.MaxStringBytes)
+		}
+	}
+	return e.Finish()
+}
+
+func DecodeState(data []byte, limits Config) (IndexState, error) {
+	if err := validateLimits(limits); err != nil {
+		return IndexState{}, err
+	}
+	d, err := recordcodec.NewDecoder(data, "SSTA", stateVersion, limits.Limits)
+	if err != nil {
+		return IndexState{}, err
+	}
+	value := IndexState{}
+	copy(value.ID[:], d.ReadBytes(stateIndexIDSize))
+	value.Config = decodeIndexConfig(d)
+	value.Pipeline = decodePipelineConfig(d)
+	value.IndexVersion = index.IndexVersion(d.ReadUint64())
+	value.MaxAllocatedVectorID = index.VectorID(d.ReadUint64())
+	value.NextSegmentID = index.SegmentID(d.ReadUint64())
+	countValue := uint64(d.ReadUint32())
+	if err := d.Err(); err != nil {
+		return IndexState{}, err
+	}
+	if countValue > uint64(limits.MaxSegments) {
+		return IndexState{}, recordcodec.ErrLimitExceeded
+	}
+	if countValue > uint64(d.Remaining()/stateSegmentFixedSize) {
+		return IndexState{}, recordcodec.ErrCorrupt
+	}
+	value.Segments = make([]index.SegmentMetadata, int(countValue))
+	totalRows := 0
+	for i := range value.Segments {
+		segment := index.SegmentMetadata{ID: index.SegmentID(d.ReadUint64())}
+		rowCountValue, wordCountValue := uint64(d.ReadUint32()), uint64(d.ReadUint32())
+		if err := d.Err(); err != nil {
+			return IndexState{}, err
+		}
+		if rowCountValue > uint64(limits.MaxVectors-totalRows) {
+			return IndexState{}, recordcodec.ErrLimitExceeded
+		}
+		if wordCountValue != (rowCountValue+63)/64 || wordCountValue > uint64(d.Remaining()/recordcodec.Uint64Size) {
+			return IndexState{}, recordcodec.ErrCorrupt
+		}
+		// Check the minimum payload for rows as well as words before allocating.
+		remainingRowBytes := uint64(d.Remaining()) - wordCountValue*recordcodec.Uint64Size
+		if rowCountValue > remainingRowBytes/minimumRowBytes {
+			return IndexState{}, recordcodec.ErrCorrupt
+		}
+		rowCount, wordCount := int(rowCountValue), int(wordCountValue)
+		segment.LivenessWords = make([]uint64, wordCount)
+		for j := range segment.LivenessWords {
+			segment.LivenessWords[j] = d.ReadUint64()
+		}
+		segment.Rows = make([]index.VectorRow, rowCount)
+		for j := range segment.Rows {
+			segment.Rows[j] = index.VectorRow{VectorID: index.VectorID(d.ReadUint64()), Chunk: decodeRef(d)}
+			if err := d.Err(); err != nil {
+				return IndexState{}, err
+			}
+		}
+		totalRows += rowCount
+		value.Segments[i] = segment
+	}
+	if err := d.Done(); err != nil {
+		return IndexState{}, err
+	}
+	if _, err := indexStateSize(value, limits); err != nil {
+		return IndexState{}, err
+	}
+	return value, nil
+}

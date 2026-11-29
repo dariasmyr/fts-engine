@@ -9,7 +9,7 @@ import (
 
 	"github.com/dariasmyr/fts-engine/demo/internal/domain/models"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist"
 )
@@ -57,7 +57,7 @@ func TestServiceAdapterSearchSemantic(t *testing.T) {
 
 	adapter := &serviceAdapter{
 		semanticService: semanticService,
-		semanticSearch:  semantic.QueryConfig{EfSearch: 1, CandidateChunks: 2},
+		semanticSearch:  index.QueryConfig{EfSearch: 1, CandidateChunks: 2},
 	}
 	result, err := adapter.SearchSemantic(t.Context(), "river hotel", 2)
 	if err != nil {
@@ -119,7 +119,8 @@ func TestPopulateSemanticDocumentsCheckpointsAndResumes(t *testing.T) {
 		t.Fatalf("generation = %d, want 2", runtimeState.generation.ID)
 	}
 
-	loaded, generation, err := semanticpersist.LoadService(t.Context(), root, client, semanticpersist.LoadOptions{})
+	loadedResult, err := semanticpersist.Load(t.Context(), root, semanticpersist.LoadOptions{Client: client})
+	loaded, generation := loadedResult.Service, loadedResult.Generation
 	if err != nil {
 		t.Fatal(err)
 	}

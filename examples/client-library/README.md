@@ -44,10 +44,10 @@ Standalone examples:
 - `segment-pipeline-compatibility/main.go` - self-contained segment save and pipeline-compatible restore
 - `segment-bundle/main.go` - save and restore one sealed segment as an `io.Writer`/`io.Reader` blob
 - `rank-profile/main.go` - multi-field ranking with weighted field scoring
-- `hnsw-matrix/main.go` - direct HNSW use with the concrete in-memory `vector.Matrix`
+- `hnsw-matrix/main.go` - direct HNSW use with the concrete in-memory `matrix.Matrix`
 - `semantic-commit/main.go` - mutable document search and explicit `Commit` visibility
-- `semantic-persistence/main.go` - `service.New`, `CommitAndSaveService`, `Inspect`, mismatch rejection, and `semanticpersist.LoadService`
-- `semantic-index-persistence/main.go` - raw `Index` persistence with `CommitAndSave`, `Load`, and request-local `QueryConfig`
+- `semantic-persistence/main.go` - `service.New`, `CommitAndExportTo` with a pipeline, `ReadCurrentMetadata`, mismatch rejection, and `semanticpersist.Load` with a client
+- `semantic-index-persistence/main.go` - raw `Index` persistence with `CommitAndExportTo`, `Load`, and request-local `QueryConfig`
 - `semantic-ollama/main.go` - external Ollama embeddings with separate document and query prompts
 
 Snapshot examples:

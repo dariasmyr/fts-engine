@@ -62,19 +62,9 @@ func Full(ordinalCount uint32) Set {
 // after this call does not change the returned Set. Unused bits in the last
 // word must be zero.
 func FromWords(ordinalCount uint32, words []uint64) (Set, error) {
-	if len(words) != wordCount(ordinalCount) {
-		return Set{}, fmt.Errorf("ordinalset: word count mismatch: got %d, want %d", len(words), wordCount(ordinalCount))
+	if err := ValidateWords(ordinalCount, words); err != nil {
+		return Set{}, err
 	}
-	if len(words) > 0 && ordinalCount%64 != 0 {
-		// With 130 ordinals, the last word may use only bits 0 and 1 for ordinals
-		// 128 and 129.
-		validMask := (uint64(1) << (ordinalCount % 64)) - 1
-		// Bits outside validMask do not belong to the Set.
-		if words[len(words)-1]&^validMask != 0 {
-			return Set{}, errors.New("ordinalset: non-zero trailing bits")
-		}
-	}
-	// Create separate internal memory, then copy each input value into it.
 	set := Set{ordinalCount: ordinalCount, blocks: makeSetBlocks(ordinalCount)}
 	for i, wordValue := range words {
 		block, word := wordBlock(i)
@@ -82,6 +72,29 @@ func FromWords(ordinalCount uint32, words []uint64) (Set, error) {
 		set.allowedCount += bits.OnesCount64(wordValue)
 	}
 	return set, nil
+}
+
+// ValidateWords checks the flat representation without allocating a Set.
+func ValidateWords(ordinalCount uint32, words []uint64) error {
+	if len(words) != wordCount(ordinalCount) {
+		return fmt.Errorf("ordinalset: word count mismatch: got %d, want %d", len(words), wordCount(ordinalCount))
+	}
+	if len(words) > 0 && ordinalCount%64 != 0 {
+		// With 130 ordinals, the last word may use only bits 0 and 1 for ordinals
+		// 128 and 129.
+		validMask := (uint64(1) << (ordinalCount % 64)) - 1
+		// Bits outside validMask do not belong to the Set.
+		if words[len(words)-1]&^validMask != 0 {
+			return errors.New("ordinalset: non-zero trailing bits")
+		}
+	}
+	return nil
+}
+
+// AllowsWord reports membership in flat words; out-of-range words are absent.
+func AllowsWord(words []uint64, ord vector.Ordinal) bool {
+	i := uint32(ord) / 64
+	return uint64(i) < uint64(len(words)) && words[i]&(uint64(1)<<(uint32(ord)%64)) != 0
 }
 
 // TotalOrdinalCount returns the number of ordinal positions represented by s.

@@ -11,7 +11,8 @@ import (
 	"runtime/pprof"
 	"time"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist"
 )
 
@@ -25,8 +26,8 @@ type semanticCompactionMetrics struct {
 	postGCHeap  uint64
 	gcCycles    uint32
 	gcPause     time.Duration
-	statsBefore semantic.Statistics
-	statsAfter  semantic.Statistics
+	statsBefore index.Statistics
+	statsAfter  index.Statistics
 }
 
 type semanticCompactionReport struct {
@@ -103,7 +104,7 @@ func runSemanticCompaction(
 		"segments", stats.Segments,
 		"live_vectors", stats.LiveVectors,
 		"physical_vectors", stats.PhysicalVectors,
-		"dimensions", runtimeState.service.IndexConfig().Dimensions,
+		"dimensions", runtimeState.service.Index().Config().Dimensions,
 	)
 	stopHeartbeat := startSemanticCompactionHeartbeat(log)
 	startedAt := time.Now()
@@ -128,11 +129,16 @@ func runSemanticCompaction(
 	)
 
 	saveStartedAt := time.Now()
-	generation, saveErr := semanticpersist.SaveService(
+	exportConfig, ok := runtimeState.service.Config()
+	if !ok {
+		return report, service.ErrModelServiceUnavailable
+	}
+	generation, saveErr := semanticpersist.ExportTo(
 		ctx,
 		runtimeState.persistencePath,
-		runtimeState.service,
-		semanticpersist.SaveOptions{
+		runtimeState.service.Index(),
+		semanticpersist.ExportOptions{
+			Pipeline:           &exportConfig.Pipeline,
 			ExpectedGeneration: &runtimeState.generation,
 			Limits:             runtimeState.persistenceLimits,
 		},
@@ -162,7 +168,7 @@ func runSemanticCompaction(
 func verifyAndPruneSemanticGenerations(
 	ctx context.Context,
 	runtimeState *semanticRuntime,
-	wantStats semantic.Statistics,
+	wantStats index.Statistics,
 	report *semanticCompactionReport,
 ) error {
 	verifyStartedAt := time.Now()
@@ -199,23 +205,23 @@ func verifySemanticGeneration(
 	ctx context.Context,
 	path string,
 	wantGeneration semanticpersist.Generation,
-	wantStats semantic.Statistics,
+	wantStats index.Statistics,
 	limits semanticpersist.Limits,
 ) error {
-	index, generation, err := semanticpersist.Load(ctx, path, semanticpersist.LoadOptions{Limits: limits})
+	loaded, err := semanticpersist.Load(ctx, path, semanticpersist.LoadOptions{Limits: limits})
 	if err != nil {
 		return err
 	}
-	if generation != wantGeneration {
-		return fmt.Errorf("loaded generation %d, want %d", generation.ID, wantGeneration.ID)
+	if loaded.Generation != wantGeneration {
+		return fmt.Errorf("loaded generation %d, want %d", loaded.Generation.ID, wantGeneration.ID)
 	}
-	if stats := index.Statistics(); stats != wantStats {
+	if stats := loaded.Index.Statistics(); stats != wantStats {
 		return fmt.Errorf("loaded statistics %+v, want %+v", stats, wantStats)
 	}
 	return nil
 }
 
-func semanticIndexIsCompacted(stats semantic.Statistics) bool {
+func semanticIndexIsCompacted(stats index.Statistics) bool {
 	return stats.Segments <= 1 && stats.StaleVectors == 0
 }
 
@@ -258,7 +264,7 @@ func startSemanticCompactionHeartbeat(log *slog.Logger) func() {
 func measureSemanticCompaction(
 	ctx context.Context,
 	compact func(context.Context) error,
-	statistics func() semantic.Statistics,
+	statistics func() index.Statistics,
 	profilePath string,
 ) (semanticCompactionMetrics, error) {
 	metrics := semanticCompactionMetrics{statsBefore: statistics()}

@@ -5,18 +5,18 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 )
 
-func TestConcurrentSearchDuringSave(t *testing.T) {
+func TestConcurrentSearchDuringExport(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	root := t.TempDir()
-	index := newTestIndex(t)
-	addTestSegment(t, ctx, index)
+	idx := newTestIndex(t)
+	addTestSegment(t, ctx, idx)
 
-	generation, err := Save(ctx, root, index, SaveOptions{
+	generation, err := ExportTo(ctx, root, idx, ExportOptions{
 		ExpectedGeneration: &Generation{},
 	})
 	if err != nil {
@@ -29,7 +29,7 @@ func TestConcurrentSearchDuringSave(t *testing.T) {
 		<-start
 		query := [][]float32{{1, 2}}
 		for range 500 {
-			result, err := index.Search(ctx, query, 1, semantic.QueryConfig{})
+			result, err := idx.Search(ctx, query, 1, index.QueryConfig{})
 			if err != nil {
 				searchDone <- err
 				return
@@ -44,7 +44,7 @@ func TestConcurrentSearchDuringSave(t *testing.T) {
 
 	close(start)
 	for range 3 {
-		generation, err = Save(ctx, root, index, SaveOptions{
+		generation, err = ExportTo(ctx, root, idx, ExportOptions{
 			ExpectedGeneration: &generation,
 		})
 		if err != nil {

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
 )
 
 const (
@@ -55,7 +56,7 @@ func BenchmarkReadGraph(b *testing.B) {
 	}
 }
 
-func newGraphBenchmark(b *testing.B) (*Index, *vector.Matrix, GraphBinding, Config, DecodeLimits) {
+func newGraphBenchmark(b *testing.B) (*Index, *matrix.Matrix, GraphBinding, Config, DecodeLimits) {
 	b.Helper()
 
 	rows := make([][]float32, benchmarkGraphNodes)
@@ -65,7 +66,7 @@ func newGraphBenchmark(b *testing.B) (*Index, *vector.Matrix, GraphBinding, Conf
 			rows[row][dimension] = float32((row+1)*(dimension+3)%1009) / 1009
 		}
 	}
-	vectors, err := vector.NewMatrix(benchmarkGraphDimensions, vector.MetricL2Squared, rows)
+	vectors, err := matrix.NewMatrix(benchmarkGraphDimensions, vector.MetricL2Squared, rows)
 	if err != nil {
 		b.Fatal(err)
 	}

@@ -9,7 +9,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
@@ -37,14 +37,19 @@ func main() {
 
 	semanticService, err := service.New(embedder, config)
 	must(err)
+	exportConfig, ok := semanticService.Config()
+	if !ok {
+		panic(service.ErrModelServiceUnavailable)
+	}
 
 	must(semanticService.AddDocument(ctx, document("doc-a", "a-v1")))
 	must(semanticService.AddDocument(ctx, document("doc-b", "b")))
-	generation, err := semanticpersist.CommitAndSaveService(
+	generation, err := semanticpersist.CommitAndExportTo(
 		ctx,
 		root,
-		semanticService,
-		semanticpersist.SaveOptions{
+		semanticService.Index(),
+		semanticpersist.ExportOptions{
+			Pipeline:           &exportConfig.Pipeline,
 			ExpectedGeneration: &semanticpersist.Generation{},
 		},
 	)
@@ -53,18 +58,19 @@ func main() {
 	search(ctx, semanticService, "query-v1", "after commit and save")
 
 	must(semanticService.ReplaceDocument(ctx, document("doc-a", "a-v2")))
-	generation, err = semanticpersist.CommitAndSaveService(
+	generation, err = semanticpersist.CommitAndExportTo(
 		ctx,
 		root,
-		semanticService,
-		semanticpersist.SaveOptions{
+		semanticService.Index(),
+		semanticpersist.ExportOptions{
+			Pipeline:           &exportConfig.Pipeline,
 			ExpectedGeneration: &generation,
 		},
 	)
 	must(err)
 	fmt.Printf("updated generation=%d\n", generation.ID)
 
-	info, err := semanticpersist.Inspect(ctx, root, semanticpersist.LoadOptions{})
+	info, err := semanticpersist.ReadCurrentMetadata(ctx, root, semanticpersist.LoadOptions{})
 	must(err)
 	fmt.Printf(
 		"stored generation=%d dimensions=%d model=%s\n",
@@ -75,28 +81,33 @@ func main() {
 
 	otherService, err := service.New(embedder, config)
 	must(err)
-	_, err = semanticpersist.SaveService(
+	_, err = semanticpersist.ExportTo(
 		ctx,
 		root,
-		otherService,
-		semanticpersist.SaveOptions{ExpectedGeneration: &generation},
+		otherService.Index(),
+		semanticpersist.ExportOptions{Pipeline: &exportConfig.Pipeline, ExpectedGeneration: &generation},
 	)
 	if !errors.Is(err, semanticpersist.ErrIndexIdentityMismatch) {
 		panic(fmt.Errorf("save with another index identity: %w", err))
 	}
 	fmt.Println("save with another index identity was rejected")
 
-	loaded, generation, err := semanticpersist.LoadService(ctx, root, persistenceEmbedder{}, semanticpersist.LoadOptions{})
+	loaded, err := semanticpersist.Load(ctx, root, semanticpersist.LoadOptions{Client: persistenceEmbedder{}})
 	must(err)
+	generation = loaded.Generation
 	fmt.Printf("reopened generation=%d\n", generation.ID)
-	search(ctx, loaded, "query-v2", "after reopen")
+	search(ctx, loaded.Service, "query-v2", "after reopen")
 
-	must(loaded.AddDocument(ctx, document("doc-c", "c")))
-	generation, err = semanticpersist.CommitAndSaveService(
+	must(loaded.Service.AddDocument(ctx, document("doc-c", "c")))
+	loadedConfig, ok := loaded.Service.Config()
+	if !ok {
+		panic(service.ErrModelServiceUnavailable)
+	}
+	generation, err = semanticpersist.CommitAndExportTo(
 		ctx,
 		root,
-		loaded,
-		semanticpersist.SaveOptions{ExpectedGeneration: &generation},
+		loaded.Service.Index(),
+		semanticpersist.ExportOptions{Pipeline: &loadedConfig.Pipeline, ExpectedGeneration: &generation},
 	)
 	must(err)
 	fmt.Printf("post-reopen generation=%d\n", generation.ID)
@@ -117,7 +128,7 @@ func search(
 	query string,
 	label string,
 ) {
-	result, err := semanticService.SearchWithConfig(ctx, query, 1, semantic.QueryConfig{
+	result, err := semanticService.SearchWithConfig(ctx, query, 1, index.QueryConfig{
 		EfSearch:        8,
 		VisitLimit:      100,
 		CandidateChunks: 10,

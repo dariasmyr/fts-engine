@@ -5,24 +5,25 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/recordcodec"
 )
 
 func TestManifestRoundTrip(t *testing.T) {
 	t.Parallel()
 
 	limits := Config{
-		MaxFileBytes:   4096,
-		MaxStringBytes: 128,
-		MaxSegments:    2,
+		Limits:      recordcodec.Limits{MaxFileBytes: 4096, MaxStringBytes: 128},
+		MaxSegments: 2,
 	}
-	want := GenerationManifest{
+	want := Manifest{
 		GenerationID: 3,
 		Segments: []SegmentRef{{
 			ObjectID: "seg-test",
 			Vectors:  FileRef{Size: 10, SHA256: sha256.Sum256([]byte("vectors"))},
 			Graph:    FileRef{Size: 20, SHA256: sha256.Sum256([]byte("graph"))},
 		}},
-		State: FileRef{Size: 30, SHA256: sha256.Sum256([]byte("state"))},
+		MetadataRef: FileRef{Size: 30, SHA256: sha256.Sum256([]byte("state"))},
 	}
 	data, _, err := EncodeManifest(want, limits)
 	if err != nil {
@@ -41,17 +42,16 @@ func TestManifestRejectsSegmentLimit(t *testing.T) {
 	t.Parallel()
 
 	ref := FileRef{Size: 1, SHA256: sha256.Sum256([]byte("file"))}
-	value := GenerationManifest{
+	value := Manifest{
 		GenerationID: 1,
 		Segments:     []SegmentRef{{ObjectID: "one", Vectors: ref, Graph: ref}, {ObjectID: "two", Vectors: ref, Graph: ref}},
-		State:        ref,
+		MetadataRef:  ref,
 	}
 	limits := Config{
-		MaxFileBytes:   4096,
-		MaxStringBytes: 128,
-		MaxSegments:    1,
+		Limits:      recordcodec.Limits{MaxFileBytes: 4096, MaxStringBytes: 128},
+		MaxSegments: 1,
 	}
-	if _, _, err := EncodeManifest(value, limits); !errors.Is(err, ErrLimitExceeded) {
-		t.Fatalf("EncodeManifest() error = %v, want ErrLimitExceeded", err)
+	if _, _, err := EncodeManifest(value, limits); !errors.Is(err, recordcodec.ErrLimitExceeded) {
+		t.Fatalf("EncodeManifest() error = %v, want recordcodec.ErrLimitExceeded", err)
 	}
 }

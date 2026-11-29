@@ -6,13 +6,14 @@ import (
 	"math"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
 )
 
 // Build constructs an immutable HNSW index over matrix rows in stable ordinal
 // order 0..matrix.Len()-1. The index retains matrix for searching.
 func Build(
 	ctx context.Context,
-	matrix *vector.Matrix,
+	matrix *matrix.Matrix,
 	config Config,
 ) (*Index, error) {
 	if ctx == nil {

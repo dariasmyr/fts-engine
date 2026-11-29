@@ -1,4 +1,3 @@
-// Package vector defines dense-vector primitives and the concrete in-memory
-// Matrix used by vector indexes. It also owns the stable SVEC matrix codec;
-// filesystem layout and index graph persistence belong to higher layers.
+// Package vector defines dense-vector primitives: metrics, vector validation
+// and preparation, and types shared by vector indexes.
 package vector

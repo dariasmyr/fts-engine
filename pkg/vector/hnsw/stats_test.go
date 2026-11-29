@@ -6,6 +6,7 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
 )
 
 func TestGraphStats(t *testing.T) {
@@ -15,7 +16,7 @@ func TestGraphStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vectors, err := vector.NewMatrix(spec.Dimensions(), spec.Metric(), [][]float32{{0, 0}, {1, 0}, {3, 0}, {10, 0}})
+	vectors, err := matrix.NewMatrix(spec.Dimensions(), spec.Metric(), [][]float32{{0, 0}, {1, 0}, {3, 0}, {10, 0}})
 	if err != nil {
 		t.Fatal(err)
 	}

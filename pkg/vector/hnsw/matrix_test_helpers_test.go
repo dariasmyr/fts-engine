@@ -4,13 +4,14 @@ import (
 	"fmt"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
 )
 
-func newCanonicalTestMatrix(dimensions int, metric vector.Metric, values []float32) (*vector.Matrix, error) {
+func newCanonicalTestMatrix(dimensions int, metric vector.Metric, values []float32) (*matrix.Matrix, error) {
 	if dimensions <= 0 || len(values)%dimensions != 0 {
 		return nil, vector.ErrDimensionMismatch
 	}
-	buildState, err := vector.NewMatrixBuilder(dimensions, metric, len(values)/dimensions)
+	buildState, err := matrix.NewMatrixBuilder(dimensions, metric, len(values)/dimensions)
 	if err != nil {
 		return nil, err
 	}

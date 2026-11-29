@@ -1,6 +1,3 @@
-// Package generationformat encodes and decodes semantic persistence metadata.
-//
-// It owns the wire DTOs and codecs for head records, generation manifests, and
-// semantic state files. CURRENT publication, filesystem I/O, and locking remain
-// the responsibility of semanticpersist.
+// Package generationformat defines the binary contents of CURRENT and
+// generation manifests. It does not open files.
 package generationformat

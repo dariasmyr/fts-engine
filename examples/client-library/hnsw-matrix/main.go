@@ -6,6 +6,7 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
 )
 
 // This example uses HNSW directly with its in-memory vector matrix.
@@ -13,7 +14,7 @@ func main() {
 	ctx := context.Background()
 	// Matrix is the single in-memory vector representation. It validates,
 	// prepares, and copies rows into contiguous float32 storage.
-	matrix, err := vector.NewMatrix(2, vector.MetricL2Squared, [][]float32{
+	matrix, err := matrix.NewMatrix(2, vector.MetricL2Squared, [][]float32{
 		{0, 0},
 		{1, 0},
 		{0, 2},

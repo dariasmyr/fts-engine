@@ -5,7 +5,7 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -24,7 +24,7 @@ const (
 
 // Config combines an Index contract with its model-backed pipeline contract.
 type Config struct {
-	Index    semantic.IndexConfig
+	Index    index.Config
 	Pipeline PipelineConfig
 }
 
@@ -51,13 +51,13 @@ func DefaultConfig(model embedding.Model) (Config, error) {
 	maxChunkBytes := min(model.ContextTokens, 4096)
 	targetBytes := max(1, maxChunkBytes*3/4)
 	c := Config{
-		Index: semantic.IndexConfig{
+		Index: index.Config{
 			Dimensions: model.Dimensions,
 			Metric:     vector.MetricCosine,
-			Operational: semantic.OperationalLimits{
-				Capacity:  semantic.CapacityLimits{MaxLiveVectors: defaultMaxLiveVectors},
-				Ingestion: semantic.IngestionLimits{MaxChunksPerDocument: defaultMaxChunksPerDocument},
-				Search: semantic.SearchLimits{
+			Operational: index.OperationalLimits{
+				Capacity:  index.CapacityLimits{MaxLiveVectors: defaultMaxLiveVectors},
+				Ingestion: index.IngestionLimits{MaxChunksPerDocument: defaultMaxChunksPerDocument},
+				Search: index.SearchLimits{
 					MaxResults:         defaultMaxSearchResults,
 					MaxCandidateChunks: defaultMaxChunkCandidates,
 					MaxChunksPerResult: defaultMaxChunksPerDocumentHit,
@@ -80,36 +80,36 @@ func DefaultConfig(model embedding.Model) (Config, error) {
 // Validate checks whether c can be normalized into a valid new service config.
 func (c Config) Validate() error { _, err := c.normalized(); return err }
 func (c Config) normalized() (Config, error) {
-	index, err := c.Index.NormalizeForNew()
+	indexConfig, err := c.Index.NormalizeForNew()
 	if err != nil {
 		return Config{}, ErrInvalidConfig
 	}
-	c.Index = index
-	pipeline, err := c.Pipeline.normalized(index)
+	c.Index = indexConfig
+	pipeline, err := c.Pipeline.normalized(indexConfig)
 	if err != nil {
 		return Config{}, err
 	}
 	c.Pipeline = pipeline
 	return c, nil
 }
-func (p PipelineConfig) normalized(index semantic.IndexConfig) (PipelineConfig, error) {
+func (p PipelineConfig) normalized(indexConfig index.Config) (PipelineConfig, error) {
 	if p.EncodingBehaviorVersion == 0 {
 		p.EncodingBehaviorVersion = CurrentEncodingBehaviorVersion
 	}
 	if p.EncodingBehaviorVersion != CurrentEncodingBehaviorVersion {
 		return PipelineConfig{}, ErrUnsupportedEncodingBehavior
 	}
-	if p.Model.Validate() != nil || p.Model.Dimensions != index.Dimensions ||
+	if p.Model.Validate() != nil || p.Model.Dimensions != indexConfig.Dimensions ||
 		p.Chunking.TargetBytes < 0 || p.Chunking.MaxBytes < 0 || p.Chunking.OverlapBytes < 0 ||
 		uint64(p.Chunking.TargetBytes) > math.MaxUint32 || uint64(p.Chunking.MaxBytes) > math.MaxUint32 ||
 		uint64(p.Chunking.OverlapBytes) > math.MaxUint32 || p.Chunking.Validate() != nil {
 		return PipelineConfig{}, ErrInvalidConfig
 	}
 	maxChunks := max(
-		index.Operational.Ingestion.MaxChunksPerDocument,
-		index.Operational.Search.MaxQueryChunks,
+		indexConfig.Operational.Ingestion.MaxChunksPerDocument,
+		indexConfig.Operational.Search.MaxQueryChunks,
 	)
-	limits, err := p.Limits.normalized(index.Dimensions, maxChunks)
+	limits, err := p.Limits.normalized(indexConfig.Dimensions, maxChunks)
 	if err != nil {
 		return PipelineConfig{}, err
 	}
@@ -118,8 +118,8 @@ func (p PipelineConfig) normalized(index semantic.IndexConfig) (PipelineConfig, 
 }
 
 // ValidateCanonical checks a persisted pipeline without applying defaults.
-func (p PipelineConfig) ValidateCanonical(index semantic.IndexConfig) error {
-	n, err := p.normalized(index)
+func (p PipelineConfig) ValidateCanonical(indexConfig index.Config) error {
+	n, err := p.normalized(indexConfig)
 	if err != nil || n != p {
 		return ErrInvalidConfig
 	}

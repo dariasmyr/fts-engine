@@ -4,10 +4,12 @@ import (
 	"crypto/sha256"
 	"reflect"
 	"testing"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/recordcodec"
 )
 
 func FuzzDecodeHead(f *testing.F) {
-	limits := Config{MaxFileBytes: 1 << 20}
+	limits := recordcodec.Limits{MaxFileBytes: 1 << 20}
 	hash := sha256.Sum256([]byte("manifest"))
 	seed, err := EncodeHead(Head{GenerationID: 1, ManifestHash: hash}, limits)
 	if err != nil {
@@ -33,20 +35,19 @@ func FuzzDecodeHead(f *testing.F) {
 
 func FuzzDecodeManifest(f *testing.F) {
 	limits := Config{
-		MaxFileBytes:   1 << 20,
-		MaxStringBytes: 1024,
-		MaxSegments:    16,
+		Limits:      recordcodec.Limits{MaxFileBytes: 1 << 20, MaxStringBytes: 1024},
+		MaxSegments: 16,
 	}
 	vectorHash := sha256.Sum256([]byte("vectors"))
 	graphHash := sha256.Sum256([]byte("graph"))
-	stateHash := sha256.Sum256([]byte("state"))
-	seed, _, err := EncodeManifest(GenerationManifest{
+	sstaHash := sha256.Sum256([]byte("state"))
+	seed, _, err := EncodeManifest(Manifest{
 		GenerationID: 1,
 		Segments: []SegmentRef{{
 			ObjectID: "segment", Vectors: FileRef{Size: 10, SHA256: vectorHash},
 			Graph: FileRef{Size: 20, SHA256: graphHash},
 		}},
-		State: FileRef{Size: 30, SHA256: stateHash},
+		MetadataRef: FileRef{Size: 30, SHA256: sstaHash},
 	}, limits)
 	if err != nil {
 		f.Fatal(err)
@@ -65,30 +66,6 @@ func FuzzDecodeManifest(f *testing.F) {
 		roundTrip, err := DecodeManifest(encoded, limits)
 		if err != nil || !reflect.DeepEqual(roundTrip, decoded) {
 			t.Fatalf("manifest round trip = %+v, %v; want %+v", roundTrip, err, decoded)
-		}
-	})
-}
-
-func FuzzDecodeState(f *testing.F) {
-	limits := testStateLimits()
-	seed, _, err := EncodeState(testIndexState(f), limits)
-	if err != nil {
-		f.Fatal(err)
-	}
-	f.Add(seed)
-	f.Add([]byte("SSTA"))
-	f.Fuzz(func(t *testing.T, data []byte) {
-		decoded, err := DecodeState(data, limits)
-		if err != nil {
-			return
-		}
-		encoded, _, err := EncodeState(decoded, limits)
-		if err != nil {
-			t.Fatalf("EncodeState(decoded): %v", err)
-		}
-		roundTrip, err := DecodeState(encoded, limits)
-		if err != nil || !reflect.DeepEqual(roundTrip, decoded) {
-			t.Fatalf("state round trip failed: %v", err)
 		}
 	})
 }

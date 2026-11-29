@@ -8,8 +8,8 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
@@ -32,13 +32,13 @@ func main() {
 	})
 	must(err)
 
-	index, err := semantic.NewIndex(semantic.IndexConfig{
+	index, err := index.New(index.Config{
 		Dimensions: client.Model().Dimensions,
 		Metric:     vector.MetricL2Squared,
-		Operational: semantic.OperationalLimits{
-			Capacity:  semantic.CapacityLimits{MaxLiveVectors: 100, MaxStaleVectors: 100},
-			Ingestion: semantic.IngestionLimits{MaxChunksPerDocument: 16},
-			Search:    semantic.SearchLimits{MaxResults: 10, MaxCandidateChunks: 100, MaxChunksPerResult: 3},
+		Operational: index.OperationalLimits{
+			Capacity:  index.CapacityLimits{MaxLiveVectors: 100, MaxStaleVectors: 100},
+			Ingestion: index.IngestionLimits{MaxChunksPerDocument: 16},
+			Search:    index.SearchLimits{MaxResults: 10, MaxCandidateChunks: 100, MaxChunksPerResult: 3},
 		},
 	})
 	must(err)

@@ -4,14 +4,16 @@ import (
 	"crypto/sha256"
 	"math"
 	"unicode/utf8"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/recordcodec"
 )
 
 const manifestVersion = uint16(6)
 
 const (
-	fileReferenceEncodedSize = wireUint64Size + sha256.Size
-	manifestFixedEncodedSize = wireHeaderSize + wireUint64Size + wireUint32Size + fileReferenceEncodedSize + wireChecksumSize
-	manifestSegmentFixedSize = wireStringLengthPrefixSize + 2*fileReferenceEncodedSize
+	fileReferenceEncodedSize = recordcodec.Uint64Size + sha256.Size
+	manifestFixedEncodedSize = recordcodec.HeaderSize + recordcodec.Uint64Size + recordcodec.Uint32Size + fileReferenceEncodedSize + recordcodec.ChecksumSize
+	manifestSegmentFixedSize = recordcodec.StringLengthPrefixSize + 2*fileReferenceEncodedSize
 )
 
 // SegmentRef references the immutable files that make up one persisted segment.
@@ -21,96 +23,96 @@ type SegmentRef struct {
 	Graph    FileRef
 }
 
-// GenerationManifest is the decoded SMAN payload.
-type GenerationManifest struct {
+// Manifest lists the segment files and metadata file of one generation.
+type Manifest struct {
 	GenerationID uint64
 	Segments     []SegmentRef
-	State        FileRef
+	MetadataRef  FileRef
 }
 
-func EncodeManifest(value GenerationManifest, limits Config) ([]byte, FileRef, error) {
+func EncodeManifest(value Manifest, limits Config) ([]byte, FileRef, error) {
 	if err := limits.validateManifest(); err != nil {
 		return nil, FileRef{}, err
 	}
-	if value.GenerationID == 0 || !value.State.Valid() {
-		return nil, FileRef{}, ErrCorrupt
+	if value.GenerationID == 0 || !value.MetadataRef.Valid() {
+		return nil, FileRef{}, recordcodec.ErrCorrupt
 	}
 	if len(value.Segments) > limits.MaxSegments || uint64(len(value.Segments)) > math.MaxUint32 {
-		return nil, FileRef{}, ErrLimitExceeded
+		return nil, FileRef{}, recordcodec.ErrLimitExceeded
 	}
 
 	expectedSize := uint64(manifestFixedEncodedSize)
 	for i, segment := range value.Segments {
 		if segment.ObjectID == "" || !utf8.ValidString(segment.ObjectID) {
-			return nil, FileRef{}, codecErrorf(ErrCorrupt, "manifest segment %d has invalid object ID", i)
+			return nil, FileRef{}, recordcodec.CodecErrorf(recordcodec.ErrCorrupt, "manifest segment %d has invalid object ID", i)
 		}
 		if len(segment.ObjectID) > limits.MaxStringBytes {
-			return nil, FileRef{}, ErrLimitExceeded
+			return nil, FileRef{}, recordcodec.ErrLimitExceeded
 		}
 		if !segment.Vectors.Valid() || !segment.Graph.Valid() {
-			return nil, FileRef{}, codecErrorf(ErrCorrupt, "manifest segment %d has invalid file reference", i)
+			return nil, FileRef{}, recordcodec.CodecErrorf(recordcodec.ErrCorrupt, "manifest segment %d has invalid file reference", i)
 		}
-		if !accumulateEncodedSize(&expectedSize, manifestSegmentFixedSize) ||
-			!accumulateEncodedSize(&expectedSize, uint64(len(segment.ObjectID))) {
-			return nil, FileRef{}, ErrLimitExceeded
+		if !recordcodec.AccumulateEncodedSize(&expectedSize, manifestSegmentFixedSize) ||
+			!recordcodec.AccumulateEncodedSize(&expectedSize, uint64(len(segment.ObjectID))) {
+			return nil, FileRef{}, recordcodec.ErrLimitExceeded
 		}
 	}
 
-	e := newEncoder("SMAN", manifestVersion, expectedSize, limits)
-	e.writeUint64(value.GenerationID)
-	e.writeUint32(uint32(len(value.Segments)))
+	e := recordcodec.NewEncoder("SMAN", manifestVersion, expectedSize, limits.Limits)
+	e.WriteUint64(value.GenerationID)
+	e.WriteUint32(uint32(len(value.Segments)))
 	for _, segment := range value.Segments {
-		e.writeString(segment.ObjectID, limits.MaxStringBytes)
+		e.WriteString(segment.ObjectID, limits.MaxStringBytes)
 		encodeFileRef(e, segment.Vectors)
 		encodeFileRef(e, segment.Graph)
 	}
-	encodeFileRef(e, value.State)
-	return e.finish()
+	encodeFileRef(e, value.MetadataRef)
+	return e.Finish()
 }
 
-func DecodeManifest(data []byte, limits Config) (GenerationManifest, error) {
+func DecodeManifest(data []byte, limits Config) (Manifest, error) {
 	if err := limits.validateManifest(); err != nil {
-		return GenerationManifest{}, err
+		return Manifest{}, err
 	}
 
-	d, err := newDecoder(data, "SMAN", manifestVersion, limits)
+	d, err := recordcodec.NewDecoder(data, "SMAN", manifestVersion, limits.Limits)
 	if err != nil {
-		return GenerationManifest{}, err
+		return Manifest{}, err
 	}
 
-	value := GenerationManifest{GenerationID: d.readUint64()}
-	countValue := uint64(d.readUint32())
+	value := Manifest{GenerationID: d.ReadUint64()}
+	countValue := uint64(d.ReadUint32())
 	if countValue > uint64(limits.MaxSegments) {
-		return GenerationManifest{}, ErrLimitExceeded
+		return Manifest{}, recordcodec.ErrLimitExceeded
 	}
 
-	remaining := d.remaining() - fileReferenceEncodedSize
-	if remaining < 0 || countValue > uint64(remaining/manifestSegmentFixedSize) {
-		return GenerationManifest{}, ErrCorrupt
+	Remaining := d.Remaining() - fileReferenceEncodedSize
+	if Remaining < 0 || countValue > uint64(Remaining/manifestSegmentFixedSize) {
+		return Manifest{}, recordcodec.ErrCorrupt
 	}
 
 	value.Segments = make([]SegmentRef, int(countValue))
 	for i := range value.Segments {
 		segment := SegmentRef{
-			ObjectID: d.readString(),
+			ObjectID: d.ReadString(),
 			Vectors:  decodeFileRef(d),
 			Graph:    decodeFileRef(d),
 		}
-		if err := d.err(); err != nil {
-			return GenerationManifest{}, err
+		if err := d.Err(); err != nil {
+			return Manifest{}, err
 		}
 		if segment.ObjectID == "" || !segment.Vectors.Valid() || !segment.Graph.Valid() {
-			return GenerationManifest{}, ErrCorrupt
+			return Manifest{}, recordcodec.ErrCorrupt
 		}
 		value.Segments[i] = segment
 	}
 
-	value.State = decodeFileRef(d)
-	if err := d.done(); err != nil {
-		return GenerationManifest{}, err
+	value.MetadataRef = decodeFileRef(d)
+	if err := d.Done(); err != nil {
+		return Manifest{}, err
 	}
-	if value.GenerationID == 0 || !value.State.Valid() {
-		return GenerationManifest{}, ErrCorrupt
+	if value.GenerationID == 0 || !value.MetadataRef.Valid() {
+		return Manifest{}, recordcodec.ErrCorrupt
 	}
 	return value, nil
 }

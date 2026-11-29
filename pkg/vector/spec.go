@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/dot"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/dense"
 )
 
 var (
@@ -18,7 +18,7 @@ var (
 
 // Spec contains vector validation and distance operations for one dimension
 // count and metric combination. It contains no vectors, bytes, or persistent state.
-// Applications building an index should normally construct a Matrix instead.
+// Applications building an index should normally construct a matrix.Matrix instead.
 // The zero value is invalid; construct a Spec with NewSpec.
 type Spec struct {
 	dimensions    int
@@ -60,24 +60,17 @@ func (s Spec) Prepare(value []float32) (Value, error) {
 
 	components := make([]float32, len(value))
 	s.prepareIntoValidated(components, value, normSquared)
-	return Value{
-		value:         components,
-		metric:        s.metric,
-		normalization: s.normalization,
-	}, nil
+	return Value(dense.Prepared(components, s.metric, s.normalization)), nil
 }
 
 // ValidateValue checks that value belongs to this spec without
 // rescanning its components.
 func (s Spec) ValidateValue(value Value) error {
-	if !s.compatibleValue(value) {
+	if s.dimensions <= 0 || !s.metric.Valid() ||
+		!dense.Value[Metric, Normalization](value).Matches(s.dimensions, s.metric, s.normalization) {
 		return ErrDimensionMismatch
 	}
 	return nil
-}
-
-func (s Spec) distanceValue(value Value, stored []float32) float64 {
-	return s.distanceValues(value.value, stored)
 }
 
 // PrepareInto validates value and writes its copied, canonicalized, normalized
@@ -93,11 +86,7 @@ func (s Spec) PrepareInto(dst, value []float32) (Value, error) {
 		return Value{}, err
 	}
 	s.prepareIntoValidated(dst, value, normSquared)
-	return Value{
-		value:         dst,
-		metric:        s.metric,
-		normalization: s.normalization,
-	}, nil
+	return Value(dense.Prepared(dst, s.metric, s.normalization)), nil
 }
 
 // Distance validates and prepares both values before calculating their
@@ -112,34 +101,13 @@ func (s Spec) Distance(a, b []float32) (float64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return s.distanceValues(valueA.value, valueB.value), nil
-}
-
-func (s Spec) compatibleValue(value Value) bool {
-	return s.dimensions > 0 && s.metric.Valid() &&
-		len(value.value) == s.dimensions &&
-		value.metric == s.metric && value.normalization == s.normalization
-}
-
-func (s Spec) distanceValues(a, b []float32) float64 {
+	a = dense.Value[Metric, Normalization](valueA).Components()
+	b = dense.Value[Metric, Normalization](valueB).Components()
 	switch s.metric {
 	case MetricCosine:
-		// Example:
-		// a = [0.6, 0.8]
-		// b = [0.8, 0.6]
-		// dot(a, b) = 0.6*0.8 + 0.8*0.6 = 0.96
-		// distance = 1 - dot(a, b) = 1 - 0.96 = 0.04
-		similarity := dot.Float64(a, b)
-		// float32 normalization can leave a small rounding error outside [-1, 1].
-		similarity = max(-1, min(1, similarity))
-		return 1 - similarity
+		return dense.CosineDistance(a, b), nil
 	case MetricL2Squared:
-		var distance float64
-		for i := range a {
-			delta := float64(a[i]) - float64(b[i])
-			distance += delta * delta
-		}
-		return distance
+		return dense.L2Squared(a, b), nil
 	default:
 		panic("vector: distanceValues called with an invalid Spec")
 	}
@@ -171,36 +139,6 @@ func (s Spec) validate(value []float32) (float64, error) {
 		}
 	}
 	return normSquared, nil
-}
-
-// copyCanonical validates and copies a canonical stored vector in one component
-// pass. Callers must provide a destination with the spec dimensions.
-func (s Spec) copyCanonical(dst, value []float32) error {
-	if s.dimensions <= 0 || !s.metric.Valid() {
-		return errors.New("vector: invalid spec")
-	}
-	if len(dst) != s.dimensions || len(value) != s.dimensions {
-		return fmt.Errorf("%w: got %d, want %d", ErrDimensionMismatch, len(value), s.dimensions)
-	}
-	// normSquared is only used for unit-length normalization, but we still compute it to check for non-finite values.
-	var normSquared float64
-	for i, component := range value {
-		v := float64(component)
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return fmt.Errorf("%w at dimension %d", ErrNonFinite, i)
-		}
-		if math.Float32bits(component) == 1<<31 {
-			return errors.New("vector: value contains negative zero")
-		}
-		dst[i] = component
-		if s.normalization == NormalizationUnitLength {
-			normSquared += v * v
-		}
-	}
-	if s.normalization == NormalizationUnitLength && math.Abs(normSquared-1) > 1e-4 {
-		return errors.New("vector: value is not unit length")
-	}
-	return nil
 }
 
 func (s Spec) prepareIntoValidated(dst, value []float32, normSquared float64) {

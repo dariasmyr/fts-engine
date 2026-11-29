@@ -5,12 +5,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/internal/format"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw/internal/graph"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
 )
 
 const (
@@ -27,9 +31,12 @@ func TestGraphFileV2Compatibility(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	index, openedMetadata, err := ReadGraph(t.Context(), wantBytes, vectors, vectorRef, limits, config)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var encoded bytes.Buffer
-	wantGraph := graphV2GoldenRecord(vectorRef)
-	writtenMetadata, err := encodeGraph(&encoded, wantGraph)
+	writtenMetadata, err := index.WriteGraph(t.Context(), &encoded, vectorRef)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +56,8 @@ func TestGraphFileV2Compatibility(t *testing.T) {
 		t.Fatalf("metadata SHA256 = %x, content SHA256 = %x", got, sha256.Sum256(wantBytes))
 	}
 
-	decoded, decodedMetadata, err := decodeGraph(t.Context(), wantBytes, graphDecodeConfig{
+	wantGraph := graphV2GoldenRecord(vectorRef)
+	decoded, decodedMetadata, err := graph.Read(t.Context(), wantBytes, graph.Limits{
 		MaxGraphBytes: limits.MaxGraphBytes,
 		MaxVectors:    uint64(limits.MaxVectors),
 		MaxLinks:      limits.MaxLinks,
@@ -62,28 +70,50 @@ func TestGraphFileV2Compatibility(t *testing.T) {
 	if !reflect.DeepEqual(decoded, wantGraph) {
 		t.Fatalf("decoded graph = %+v, want %+v", decoded, wantGraph)
 	}
-	if decodedMetadata != writtenMetadata {
+	if decodedMetadata.FileRef != format.FileRef(writtenMetadata.GraphBinding) || decodedMetadata.CRC32 != writtenMetadata.CRC32 {
 		t.Fatalf("decoded metadata = %+v, want %+v", decodedMetadata, writtenMetadata)
-	}
-
-	index, openedMetadata, err := ReadGraph(t.Context(), wantBytes, vectors, vectorRef, limits, config)
-	if err != nil {
-		t.Fatal(err)
 	}
 	if openedMetadata != writtenMetadata {
 		t.Fatalf("opened metadata = %+v, want %+v", openedMetadata, writtenMetadata)
 	}
-	var roundTrip bytes.Buffer
-	roundTripMetadata, err := index.WriteGraph(t.Context(), &roundTrip, vectorRef)
+}
+
+func TestReadGraphPreservesContextErrorDuringRestore(t *testing.T) {
+	vectors, binding, config, limits := graphV2GoldenDependencies(t)
+	data, err := os.ReadFile(filepath.Join("testdata", graphV2GoldenFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(roundTrip.Bytes(), wantBytes) {
-		t.Fatal("ReadGraph/WriteGraph changed graph v2 bytes")
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "canceled", err: context.Canceled},
+		{name: "deadline exceeded", err: context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The first three checks are at ReadGraph entry, decode entry, and
+			// checksum verification for this single-buffer fixture.
+			ctx := &graphRestoreContext{Context: t.Context(), remaining: 3, err: tc.err}
+			if _, _, err := ReadGraph(ctx, data, vectors, binding, limits, config); !errors.Is(err, tc.err) || errors.Is(err, ErrCorruptGraph) {
+				t.Fatalf("ReadGraph() error = %v, want %v without corruption", err, tc.err)
+			}
+		})
 	}
-	if roundTripMetadata != writtenMetadata {
-		t.Fatalf("round-trip metadata = %+v, want %+v", roundTripMetadata, writtenMetadata)
+}
+
+type graphRestoreContext struct {
+	context.Context
+	remaining int
+	err       error
+}
+
+func (ctx *graphRestoreContext) Err() error {
+	if ctx.remaining == 0 {
+		return ctx.err
 	}
+	ctx.remaining--
+	return ctx.Context.Err()
 }
 
 func TestGraphFileRoundTrip(t *testing.T) {
@@ -94,7 +124,7 @@ func TestGraphFileRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vectors, err := vector.NewMatrix(spec.Dimensions(), spec.Metric(), [][]float32{{0, 0}, {1, 0}, {3, 0}, {10, 0}})
+	vectors, err := matrix.NewMatrix(spec.Dimensions(), spec.Metric(), [][]float32{{0, 0}, {1, 0}, {3, 0}, {10, 0}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,10 +177,10 @@ func TestGraphFileRoundTrip(t *testing.T) {
 	}
 }
 
-func graphV2GoldenDependencies(t *testing.T) (*vector.Matrix, GraphBinding, Config, DecodeLimits) {
+func graphV2GoldenDependencies(t *testing.T) (*matrix.Matrix, GraphBinding, Config, DecodeLimits) {
 	t.Helper()
 
-	vectors, err := vector.NewMatrix(2, vector.MetricL2Squared, [][]float32{{0, 0}, {2, 0}})
+	vectors, err := matrix.NewMatrix(2, vector.MetricL2Squared, [][]float32{{0, 0}, {2, 0}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,15 +199,15 @@ func graphV2GoldenDependencies(t *testing.T) (*vector.Matrix, GraphBinding, Conf
 		}
 }
 
-func graphV2GoldenRecord(vectorRef GraphBinding) graphRecord {
-	return graphRecord{
+func graphV2GoldenRecord(vectorRef GraphBinding) graph.Record {
+	return graph.Record{
 		Dimensions:    2,
 		Metric:        uint8(vector.MetricL2Squared),
 		Normalization: uint8(vector.NormalizationNone),
 		HasEntry:      true,
 		Entry:         0,
 		MaxLevel:      0,
-		Build: graphBuildInfo{
+		Build: graph.BuildInfo{
 			BuildVersion:          1,
 			LevelGeneratorVersion: 1,
 			MaxNeighbors:          2,
@@ -185,7 +215,7 @@ func graphV2GoldenRecord(vectorRef GraphBinding) graphRecord {
 			EfConstruction:        4,
 			Seed:                  7,
 		},
-		Vectors:          vectorRef,
+		Vectors:          format.FileRef(vectorRef),
 		Levels:           []uint8{0, 0},
 		Level0Offsets:    []uint32{0, 1, 2},
 		Level0Links:      []uint32{1, 0},

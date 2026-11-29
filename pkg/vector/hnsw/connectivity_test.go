@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
 )
 
 func TestRepairLevel0ConnectivityLeavesConnectedGraphUnchanged(t *testing.T) {
@@ -74,7 +75,7 @@ func TestStandardConstructionRepairsOnlyObservedDisconnection(t *testing.T) {
 	for i := range rows {
 		rows[i] = []float32{1, 1}
 	}
-	matrix, err := vector.NewMatrix(spec.Dimensions(), spec.Metric(), rows)
+	matrix, err := matrix.NewMatrix(spec.Dimensions(), spec.Metric(), rows)
 	if err != nil {
 		t.Fatal(err)
 	}

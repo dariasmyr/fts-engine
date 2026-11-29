@@ -1,11 +1,9 @@
 package vector
 
+import "github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/dense"
+
 // Value is a vector produced by a compatible Spec. Its components are
 // validated, canonicalized, and normalized. A value returned by PrepareInto
 // remains valid while its destination buffer is unchanged. The zero value is
 // invalid.
-type Value struct {
-	value         []float32
-	metric        Metric
-	normalization Normalization
-}
+type Value dense.Value[Metric, Normalization]

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
 )
 
 func TestOpenCurrentGeneration(t *testing.T) {
@@ -15,18 +16,18 @@ func TestOpenCurrentGeneration(t *testing.T) {
 
 	ctx := context.Background()
 	root := t.TempDir()
-	generation := saveTestGenerations(t, ctx, root, newTestIndex(t), 1)[0]
-	cfg, err := newSettings(Limits{})
+	generation := exportTestGenerations(t, ctx, root, newTestIndex(t), 1)[0]
+	cfg, err := storage.NewSettings(storage.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	head, persisted, err := openCurrentGeneration(ctx, newLayout(root), cfg)
+	persisted, err := storage.OpenCurrentGeneration(ctx, storage.NewLayout(root), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if head.GenerationID != generation.ID || persisted.id != generation.ID {
-		t.Fatalf("opened generation = head %d persisted %d, want %d", head.GenerationID, persisted.id, generation.ID)
+	if persisted.ID != generation.ID {
+		t.Fatalf("opened generation = %d, want %d", persisted.ID, generation.ID)
 	}
 }
 
@@ -35,14 +36,14 @@ func TestOpenCurrentGenerationErrorClassification(t *testing.T) {
 
 	tests := []struct {
 		name   string
-		mutate func(*testing.T, layout, Generation, settings)
+		mutate func(*testing.T, storage.Layout, Generation, storage.Settings)
 		want   error
 	}{
 		{
 			name: "missing CURRENT",
-			mutate: func(t *testing.T, l layout, _ Generation, _ settings) {
+			mutate: func(t *testing.T, l storage.Layout, _ Generation, _ storage.Settings) {
 				t.Helper()
-				if err := os.Remove(l.current); err != nil {
+				if err := os.Remove(l.Current); err != nil {
 					t.Fatal(err)
 				}
 			},
@@ -50,9 +51,9 @@ func TestOpenCurrentGenerationErrorClassification(t *testing.T) {
 		},
 		{
 			name: "missing generation",
-			mutate: func(t *testing.T, l layout, generation Generation, _ settings) {
+			mutate: func(t *testing.T, l storage.Layout, generation Generation, _ storage.Settings) {
 				t.Helper()
-				if err := os.RemoveAll(l.generation(generation.ID)); err != nil {
+				if err := os.RemoveAll(l.Generation(generation.ID)); err != nil {
 					t.Fatal(err)
 				}
 			},
@@ -60,9 +61,23 @@ func TestOpenCurrentGenerationErrorClassification(t *testing.T) {
 		},
 		{
 			name: "missing manifest",
-			mutate: func(t *testing.T, l layout, generation Generation, _ settings) {
+			mutate: func(t *testing.T, l storage.Layout, generation Generation, _ storage.Settings) {
 				t.Helper()
-				if err := os.Remove(l.manifest(generation.ID)); err != nil {
+				if err := os.Remove(l.Manifest(generation.ID)); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: ErrCorrupt,
+		},
+		{
+			name: "directory instead of manifest",
+			mutate: func(t *testing.T, l storage.Layout, generation Generation, _ storage.Settings) {
+				t.Helper()
+				path := l.Manifest(generation.ID)
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(path, 0o700); err != nil {
 					t.Fatal(err)
 				}
 			},
@@ -70,9 +85,9 @@ func TestOpenCurrentGenerationErrorClassification(t *testing.T) {
 		},
 		{
 			name: "missing state",
-			mutate: func(t *testing.T, l layout, generation Generation, _ settings) {
+			mutate: func(t *testing.T, l storage.Layout, generation Generation, _ storage.Settings) {
 				t.Helper()
-				if err := os.Remove(l.state(generation.ID)); err != nil {
+				if err := os.Remove(l.Metadata(generation.ID)); err != nil {
 					t.Fatal(err)
 				}
 			},
@@ -80,9 +95,9 @@ func TestOpenCurrentGenerationErrorClassification(t *testing.T) {
 		},
 		{
 			name: "wrong manifest hash",
-			mutate: func(t *testing.T, l layout, generation Generation, cfg settings) {
+			mutate: func(t *testing.T, l storage.Layout, generation Generation, cfg storage.Settings) {
 				t.Helper()
-				if err := newCurrentFile(l, cfg).replace(generationHead(generation.ID, sha256.Sum256([]byte("wrong manifest")))); err != nil {
+				if err := storage.NewCurrentFile(l, cfg).Replace(t.Context(), generationHead(generation.ID, sha256.Sum256([]byte("wrong manifest")))); err != nil {
 					t.Fatal(err)
 				}
 			},
@@ -96,17 +111,17 @@ func TestOpenCurrentGenerationErrorClassification(t *testing.T) {
 
 			ctx := context.Background()
 			root := t.TempDir()
-			generation := saveTestGenerations(t, ctx, root, newTestIndex(t), 1)[0]
-			cfg, err := newSettings(Limits{})
+			generation := exportTestGenerations(t, ctx, root, newTestIndex(t), 1)[0]
+			cfg, err := storage.NewSettings(storage.Limits{})
 			if err != nil {
 				t.Fatal(err)
 			}
-			l := newLayout(root)
+			l := storage.NewLayout(root)
 			tt.mutate(t, l, generation, cfg)
 
-			_, _, err = openCurrentGeneration(ctx, l, cfg)
+			_, err = storage.OpenCurrentGeneration(ctx, l, cfg)
 			if !errors.Is(err, tt.want) {
-				t.Fatalf("openCurrentGeneration() error = %v, want %v", err, tt.want)
+				t.Fatalf("storage.OpenCurrentGeneration() error = %v, want %v", err, tt.want)
 			}
 		})
 	}
@@ -117,38 +132,38 @@ func TestStrictCurrentConsumersRejectMissingCurrent(t *testing.T) {
 
 	ctx := context.Background()
 	root := t.TempDir()
-	saveTestGenerations(t, ctx, root, newTestIndex(t), 1)
-	if err := os.Remove(newLayout(root).current); err != nil {
+	exportTestGenerations(t, ctx, root, newTestIndex(t), 1)
+	if err := os.Remove(storage.NewLayout(root).Current); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, _, err := Load(ctx, root, LoadOptions{}); !errors.Is(err, ErrCurrentMissing) {
+	if _, err := Load(ctx, root, LoadOptions{}); !errors.Is(err, ErrCurrentMissing) {
 		t.Fatalf("Load() error = %v, want ErrCurrentMissing", err)
 	}
-	if _, err := Inspect(ctx, root, LoadOptions{}); !errors.Is(err, ErrCurrentMissing) {
-		t.Fatalf("Inspect() error = %v, want ErrCurrentMissing", err)
+	if _, err := ReadCurrentMetadata(ctx, root, LoadOptions{}); !errors.Is(err, ErrCurrentMissing) {
+		t.Fatalf("ReadCurrentMetadata() error = %v, want ErrCurrentMissing", err)
 	}
 	if _, err := Prune(ctx, root, PruneOptions{RetainGenerations: 1}); !errors.Is(err, ErrCurrentMissing) {
 		t.Fatalf("Prune() error = %v, want ErrCurrentMissing", err)
 	}
 }
 
-func TestSaveTreatsOnlyMissingCurrentAsNoCurrentGeneration(t *testing.T) {
+func TestExportTreatsOnlyMissingCurrentAsNoCurrentGeneration(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	root := t.TempDir()
 	index := newTestIndex(t)
-	previous := saveTestGenerations(t, ctx, root, index, 1)[0]
-	l := newLayout(root)
-	if err := os.Remove(l.current); err != nil {
+	previous := exportTestGenerations(t, ctx, root, index, 1)[0]
+	l := storage.NewLayout(root)
+	if err := os.Remove(l.Current); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Save(ctx, root, index, SaveOptions{ExpectedGeneration: &previous}); !errors.Is(err, ErrStaleGeneration) {
-		t.Fatalf("Save() with stale generation error = %v, want ErrStaleGeneration", err)
+	if _, err := ExportTo(ctx, root, index, ExportOptions{ExpectedGeneration: &previous}); !errors.Is(err, ErrStaleGeneration) {
+		t.Fatalf("ExportTo() with stale generation error = %v, want ErrStaleGeneration", err)
 	}
 
-	next, err := Save(ctx, root, index, SaveOptions{ExpectedGeneration: &Generation{}})
+	next, err := ExportTo(ctx, root, index, ExportOptions{ExpectedGeneration: &Generation{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,38 +171,38 @@ func TestSaveTreatsOnlyMissingCurrentAsNoCurrentGeneration(t *testing.T) {
 		t.Fatalf("next generation = %d, want greater than %d", next.ID, previous.ID)
 	}
 
-	if err := os.Remove(l.manifest(next.ID)); err != nil {
+	if err := os.Remove(l.Manifest(next.ID)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Save(ctx, root, index, SaveOptions{ExpectedGeneration: &next}); !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("Save() with missing current manifest error = %v, want ErrCorrupt", err)
+	if _, err := ExportTo(ctx, root, index, ExportOptions{ExpectedGeneration: &next}); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("ExportTo() with missing current manifest error = %v, want ErrCorrupt", err)
 	}
 }
 
-func TestRecoverGenerationAllowsMissingCurrent(t *testing.T) {
+func TestSetCurrentGenerationAllowsMissingCurrent(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	root := t.TempDir()
-	generation := saveTestGenerations(t, ctx, root, newTestIndex(t), 1)[0]
-	l := newLayout(root)
-	if err := os.Remove(l.current); err != nil {
+	generation := exportTestGenerations(t, ctx, root, newTestIndex(t), 1)[0]
+	l := storage.NewLayout(root)
+	if err := os.Remove(l.Current); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := RecoverGeneration(ctx, root, RecoverOptions{Generation: generation}); err != nil {
+	if err := SetCurrentGeneration(ctx, root, SetCurrentGenerationOptions{Generation: generation}); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := newSettings(Limits{})
+	cfg, err := storage.NewSettings(storage.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	head, _, err := openCurrentGeneration(ctx, l, cfg)
+	current, err := storage.OpenCurrentGeneration(ctx, l, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if head.GenerationID != generation.ID {
-		t.Fatalf("CURRENT generation = %d, want %d", head.GenerationID, generation.ID)
+	if current.ID != generation.ID {
+		t.Fatalf("CURRENT generation = %d, want %d", current.ID, generation.ID)
 	}
 }
 

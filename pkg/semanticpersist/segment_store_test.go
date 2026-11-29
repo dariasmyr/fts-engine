@@ -11,10 +11,20 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/segment"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
+)
+
+// The on-disk names are part of the compatibility contract.
+const (
+	vectorsFileName  = "vectors.bin"
+	graphFileName    = "graph.bin"
+	manifestFileName = "manifest.bin"
+	metadataFileName = "index-metadata.bin"
 )
 
 func TestOperationsRejectCorruptSegmentObject(t *testing.T) {
@@ -25,7 +35,7 @@ func TestOperationsRejectCorruptSegmentObject(t *testing.T) {
 		{
 			name: "load",
 			run: func(ctx context.Context, root string, _ uint64) error {
-				_, _, err := Load(ctx, root, LoadOptions{})
+				_, err := Load(ctx, root, LoadOptions{})
 				return err
 			},
 		},
@@ -39,7 +49,7 @@ func TestOperationsRejectCorruptSegmentObject(t *testing.T) {
 		{
 			name: "recover",
 			run: func(ctx context.Context, root string, generationID uint64) error {
-				return RecoverGeneration(ctx, root, RecoverOptions{Generation: Generation{ID: generationID}})
+				return SetCurrentGeneration(ctx, root, SetCurrentGenerationOptions{Generation: Generation{ID: generationID}})
 			},
 		},
 	}
@@ -59,7 +69,7 @@ func TestOperationsRejectCorruptSegmentObject(t *testing.T) {
 				root := t.TempDir()
 				index := newTestIndex(t)
 				addTestSegment(t, ctx, index)
-				generation := saveTestGenerations(t, ctx, root, index, 1)[0]
+				generation := exportTestGenerations(t, ctx, root, index, 1)[0]
 				corruptFirstSegmentFile(t, root, corruption.fileName)
 
 				if err := operation.run(ctx, root, generation.ID); !errors.Is(err, ErrCorrupt) {
@@ -77,27 +87,27 @@ func TestLoadReadsLegacyV2VectorFile(t *testing.T) {
 	root := t.TempDir()
 	index := newTestIndex(t)
 	addTestSegment(t, ctx, index)
-	generation := saveTestGenerations(t, ctx, root, index, 1)[0]
-	state, err := index.ExportState(ctx)
+	generation := exportTestGenerations(t, ctx, root, index, 1)[0]
+	_, segmentIndexes, err := index.CommittedData(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	settings, err := newSettings(Limits{})
+	settings, err := storage.NewSettings(storage.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := newLayout(root)
-	manifestData, err := os.ReadFile(l.manifest(generation.ID))
+	l := storage.NewLayout(root)
+	manifestData, err := os.ReadFile(l.Manifest(generation.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest, err := generationformat.DecodeManifest(manifestData, generationFormatConfig(settings.limits))
+	manifest, err := generationformat.DecodeManifest(manifestData, settings.Limits.ManifestConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
 	original := manifest.Segments[0]
-	vectorsData, err := os.ReadFile(filepath.Join(l.segment(original.ObjectID), vectorsFileName))
+	vectorsData, err := os.ReadFile(filepath.Join(l.Segment(original.ObjectID), vectorsFileName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +118,7 @@ func TestLoadReadsLegacyV2VectorFile(t *testing.T) {
 	vectorsRef := generationformat.FileRef{Size: uint64(len(vectorsData)), SHA256: sha256.Sum256(vectorsData)}
 
 	var graphData bytes.Buffer
-	graphMetadata, err := state.Segments[0].Index.WriteGraph(ctx, &graphData, hnsw.GraphBinding{
+	graphMetadata, err := segmentIndexes[0].WriteGraph(ctx, &graphData, hnsw.GraphBinding{
 		Size: vectorsRef.Size, SHA256: vectorsRef.SHA256,
 	})
 	if err != nil {
@@ -116,9 +126,9 @@ func TestLoadReadsLegacyV2VectorFile(t *testing.T) {
 	}
 	graphRef := generationformat.FileRef{Size: graphMetadata.Size, SHA256: graphMetadata.SHA256}
 	legacyRef := generationformat.SegmentRef{
-		ObjectID: segmentObjectID(vectorsRef, graphRef), Vectors: vectorsRef, Graph: graphRef,
+		ObjectID: segment.ObjectID(vectorsRef, graphRef), Vectors: vectorsRef, Graph: graphRef,
 	}
-	legacyPath := l.segment(legacyRef.ObjectID)
+	legacyPath := l.Segment(legacyRef.ObjectID)
 	if err := os.Mkdir(legacyPath, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -130,35 +140,36 @@ func TestLoadReadsLegacyV2VectorFile(t *testing.T) {
 	}
 
 	manifest.Segments[0] = legacyRef
-	manifestData, manifestRef, err := generationformat.EncodeManifest(manifest, generationFormatConfig(settings.limits))
+	manifestData, manifestRef, err := generationformat.EncodeManifest(manifest, settings.Limits.ManifestConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(l.manifest(generation.ID), manifestData, 0o600); err != nil {
+	if err := os.WriteFile(l.Manifest(generation.ID), manifestData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := newCurrentFile(l, settings).replace(generationformat.Head{
+	if err := storage.NewCurrentFile(l, settings).Replace(ctx, generationformat.Head{
 		GenerationID: generation.ID, ManifestHash: manifestRef.SHA256,
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	loaded, _, err := Load(ctx, root, LoadOptions{})
+	loadedResult, err := Load(ctx, root, LoadOptions{})
+	loaded := loadedResult.Index
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := loaded.Statistics(); got.Documents != 1 || got.LiveVectors != 1 {
 		t.Fatalf("loaded legacy statistics = %+v", got)
 	}
-	next, err := Save(ctx, root, loaded, SaveOptions{ExpectedGeneration: &generation})
+	next, err := ExportTo(ctx, root, loaded, ExportOptions{ExpectedGeneration: &generation})
 	if err != nil {
 		t.Fatal(err)
 	}
-	nextManifestData, err := os.ReadFile(l.manifest(next.ID))
+	nextManifestData, err := os.ReadFile(l.Manifest(next.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
-	nextManifest, err := generationformat.DecodeManifest(nextManifestData, generationFormatConfig(settings.limits))
+	nextManifest, err := generationformat.DecodeManifest(nextManifestData, settings.Limits.ManifestConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,19 +181,19 @@ func TestLoadReadsLegacyV2VectorFile(t *testing.T) {
 	}
 }
 
-func TestSavedVectorIdentityDoesNotDependOnSearchPolicy(t *testing.T) {
+func TestPersistedVectorIdentityDoesNotDependOnSearchPolicy(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	var hashes [2][sha256.Size]byte
 	for i, maxCandidates := range []int{8, 16} {
-		index, err := semantic.NewIndex(semantic.IndexConfig{
+		index, err := index.New(index.Config{
 			Dimensions: 2,
 			Metric:     vector.MetricL2Squared,
-			Operational: semantic.OperationalLimits{
-				Capacity:  semantic.CapacityLimits{MaxLiveVectors: 16},
-				Ingestion: semantic.IngestionLimits{MaxChunksPerDocument: 2},
-				Search: semantic.SearchLimits{
+			Operational: index.OperationalLimits{
+				Capacity:  index.CapacityLimits{MaxLiveVectors: 16},
+				Ingestion: index.IngestionLimits{MaxChunksPerDocument: 2},
+				Search: index.SearchLimits{
 					MaxResults: 4, MaxCandidateChunks: maxCandidates, MaxChunksPerResult: 2,
 				},
 			},
@@ -192,7 +203,7 @@ func TestSavedVectorIdentityDoesNotDependOnSearchPolicy(t *testing.T) {
 		}
 		addTestSegment(t, ctx, index)
 		root := t.TempDir()
-		saveTestGenerations(t, ctx, root, index, 1)
+		exportTestGenerations(t, ctx, root, index, 1)
 		data, err := os.ReadFile(findStoredFile(t, root, vectorsFileName))
 		if err != nil {
 			t.Fatal(err)
@@ -207,15 +218,15 @@ func TestSavedVectorIdentityDoesNotDependOnSearchPolicy(t *testing.T) {
 func corruptFirstSegmentFile(t *testing.T, root, fileName string) {
 	t.Helper()
 
-	l := newLayout(root)
-	entries, err := os.ReadDir(l.segments)
+	l := storage.NewLayout(root)
+	entries, err := os.ReadDir(l.Segments)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(entries) != 1 {
 		t.Fatalf("segment objects = %d, want 1", len(entries))
 	}
-	path := filepath.Join(l.segments, entries[0].Name(), fileName)
+	path := filepath.Join(l.Segments, entries[0].Name(), fileName)
 	if err := os.WriteFile(path, []byte("corrupt"), 0o600); err != nil {
 		t.Fatal(err)
 	}

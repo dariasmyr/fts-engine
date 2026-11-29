@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -16,19 +16,19 @@ func BenchmarkServiceCommit(b *testing.B) {
 	for b.Loop() {
 		b.StopTimer()
 		encoder := &benchmarkEncoder{}
-		index, err := semantic.NewIndex(semantic.IndexConfig{
+		idx, err := index.New(index.Config{
 			Dimensions: 2,
 			Metric:     vector.MetricL2Squared,
-			Operational: semantic.OperationalLimits{
-				Capacity:  semantic.CapacityLimits{MaxLiveVectors: documents},
-				Ingestion: semantic.IngestionLimits{MaxChunksPerDocument: 1},
-				Search:    semantic.SearchLimits{MaxResults: 10, MaxCandidateChunks: 64, MaxChunksPerResult: 1},
+			Operational: index.OperationalLimits{
+				Capacity:  index.CapacityLimits{MaxLiveVectors: documents},
+				Ingestion: index.IngestionLimits{MaxChunksPerDocument: 1},
+				Search:    index.SearchLimits{MaxResults: 10, MaxCandidateChunks: 64, MaxChunksPerResult: 1},
 			},
 		})
 		if err != nil {
 			b.Fatal(err)
 		}
-		service, err := NewService(index, encoder, encoder)
+		service, err := NewService(idx, encoder, encoder)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -49,10 +49,10 @@ func BenchmarkServiceCommit(b *testing.B) {
 
 type benchmarkEncoder struct{ next int }
 
-func (e *benchmarkEncoder) EncodeDocument(_ context.Context, document fts.Document) ([]semantic.ChunkEmbedding, error) {
+func (e *benchmarkEncoder) EncodeDocument(_ context.Context, document fts.Document) ([]index.ChunkEmbedding, error) {
 	chunk := benchmarkChunk(document.ID, e.next)
 	e.next++
-	return []semantic.ChunkEmbedding{chunk}, nil
+	return []index.ChunkEmbedding{chunk}, nil
 }
 
 func (e *benchmarkEncoder) EncodeQuery(context.Context, string) ([][]float32, error) {
@@ -63,9 +63,9 @@ func (e *benchmarkEncoder) EncodeQueryDocument(context.Context, fts.Document) ([
 	return [][]float32{{0, 1}}, nil
 }
 
-func benchmarkChunk(docID fts.DocID, n int) semantic.ChunkEmbedding {
-	return semantic.ChunkEmbedding{
-		Ref:       semantic.Ref{ID: semantic.ChunkID(fmt.Sprintf("chunk-%06d", n)), DocID: docID, Field: fts.DefaultField, EndByte: 1},
+func benchmarkChunk(docID fts.DocID, n int) index.ChunkEmbedding {
+	return index.ChunkEmbedding{
+		Ref:       index.Ref{ID: index.ChunkID(fmt.Sprintf("chunk-%06d", n)), DocID: docID, Field: fts.DefaultField, EndByte: 1},
 		Embedding: []float32{float32(n), 1},
 	}
 }

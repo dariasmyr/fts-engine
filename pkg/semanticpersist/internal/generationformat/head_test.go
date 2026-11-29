@@ -4,12 +4,14 @@ import (
 	"crypto/sha256"
 	"errors"
 	"testing"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/recordcodec"
 )
 
 func TestHeadRoundTrip(t *testing.T) {
 	t.Parallel()
 
-	limits := Config{MaxFileBytes: 1024}
+	limits := recordcodec.Limits{MaxFileBytes: 1024}
 	want := Head{GenerationID: 7, ManifestHash: sha256.Sum256([]byte("manifest"))}
 	data, err := EncodeHead(want, limits)
 	if err != nil {
@@ -27,7 +29,7 @@ func TestHeadRoundTrip(t *testing.T) {
 func TestHeadRejectsZeroGeneration(t *testing.T) {
 	t.Parallel()
 
-	if _, err := EncodeHead(Head{}, Config{MaxFileBytes: 1024}); !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("EncodeHead() error = %v, want ErrCorrupt", err)
+	if _, err := EncodeHead(Head{}, recordcodec.Limits{MaxFileBytes: 1024}); !errors.Is(err, recordcodec.ErrCorrupt) {
+		t.Fatalf("EncodeHead() error = %v, want recordcodec.ErrCorrupt", err)
 	}
 }

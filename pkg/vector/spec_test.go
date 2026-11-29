@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
 )
 
 func TestSpecDistances(t *testing.T) {
@@ -90,7 +91,7 @@ func TestSpecPrepareIntoReturnsValueView(t *testing.T) {
 
 func valueRow(t *testing.T, spec vector.Spec, value vector.Value) []float32 {
 	t.Helper()
-	builder, err := vector.NewMatrixBuilder(spec.Dimensions(), spec.Metric(), 1)
+	builder, err := matrix.NewMatrixBuilder(spec.Dimensions(), spec.Metric(), 1)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -66,16 +66,17 @@ func buildSemanticRuntime(ctx context.Context, log *slog.Logger, cfg config.Sema
 	currentPath := filepath.Join(cfg.Persistence.Path, "CURRENT")
 	if cfg.Persistence.Enabled && cfg.Persistence.LoadOnStart {
 		if _, statErr := os.Stat(currentPath); statErr == nil {
-			loaded, generation, loadErr := semanticpersist.LoadService(ctx, cfg.Persistence.Path, client, semanticpersist.LoadOptions{
+			loaded, loadErr := semanticpersist.Load(ctx, cfg.Persistence.Path, semanticpersist.LoadOptions{
+				Client: client,
 				Limits: runtimeState.persistenceLimits,
 			})
 			if loadErr != nil {
 				return nil, fmt.Errorf("load semantic index: %w", loadErr)
 			}
-			runtimeState.service = loaded
-			runtimeState.generation = generation
+			runtimeState.service = loaded.Service
+			runtimeState.generation = loaded.Generation
 			runtimeState.loadedFromDisk = true
-			log.Info("Loaded semantic index", "path", cfg.Persistence.Path, "generation", generation.ID)
+			log.Info("Loaded semantic index", "path", cfg.Persistence.Path, "generation", loaded.Generation.ID)
 			return runtimeState, nil
 		} else if !os.IsNotExist(statErr) {
 			return nil, fmt.Errorf("inspect semantic persistence: %w", statErr)
@@ -166,9 +167,14 @@ func populateSemanticDocuments(
 
 		var checkpointSaveDuration, checkpointPruneDuration, checkpointPersistenceDuration time.Duration
 		if runtimeState.persistence && runtimeState.saveOnBuild {
+			exportConfig, ok := runtimeState.service.Config()
+			if !ok {
+				return service.ErrModelServiceUnavailable
+			}
 			persistenceStartedAt := time.Now()
 			saveStartedAt := time.Now()
-			generation, err := semanticpersist.SaveService(ctx, runtimeState.persistencePath, runtimeState.service, semanticpersist.SaveOptions{
+			generation, err := semanticpersist.ExportTo(ctx, runtimeState.persistencePath, runtimeState.service.Index(), semanticpersist.ExportOptions{
+				Pipeline:           &exportConfig.Pipeline,
 				ExpectedGeneration: &runtimeState.generation,
 				Limits:             runtimeState.persistenceLimits,
 			})

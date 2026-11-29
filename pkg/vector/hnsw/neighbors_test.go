@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
 )
 
 func TestNeighborSelectionUsesFallbackOnlyForDirectLinks(t *testing.T) {
@@ -283,7 +284,7 @@ func newNeighborSelectionTestBuilder(t testing.TB, values [][]float32, maxNeighb
 	if err != nil {
 		t.Fatal(err)
 	}
-	matrix, err := vector.NewMatrix(spec.Dimensions(), spec.Metric(), values)
+	matrix, err := matrix.NewMatrix(spec.Dimensions(), spec.Metric(), values)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
 )
 
 var buildBenchmarkIndex *Index
@@ -64,7 +65,7 @@ func BenchmarkBuildMatrixCosine(b *testing.B) {
 	b.ReportMetric(float64(rows*dimensions*4), "source-bytes")
 }
 
-func newBuildBenchmarkStore(tb testing.TB, rows, dimensions int) *vector.Matrix {
+func newBuildBenchmarkStore(tb testing.TB, rows, dimensions int) *matrix.Matrix {
 	return newBuildBenchmarkStoreForMetric(tb, rows, dimensions, vector.MetricL2Squared)
 }
 
@@ -72,7 +73,7 @@ func newBuildBenchmarkStoreForMetric(
 	tb testing.TB,
 	rows, dimensions int,
 	metric vector.Metric,
-) *vector.Matrix {
+) *matrix.Matrix {
 	tb.Helper()
 	spec, err := vector.NewSpec(dimensions, metric)
 	if err != nil {

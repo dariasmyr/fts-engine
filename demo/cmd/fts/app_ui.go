@@ -11,7 +11,7 @@ import (
 	"github.com/dariasmyr/fts-engine/demo/internal/domain/models"
 	pkgfts "github.com/dariasmyr/fts-engine/v2/pkg/fts"
 	"github.com/dariasmyr/fts-engine/v2/pkg/ftsstats"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	semanticservice "github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 )
 
@@ -22,7 +22,7 @@ func runCUI(ctx context.Context, log *slog.Logger, cfgIndex string, cfgScorer st
 		Scorer:         cfgScorer,
 		Profile:        cfgProfile,
 		Filter:         cfgFilter,
-		SemanticEngine: "pkg/semantic",
+		SemanticEngine: "pkg/semantic/index",
 		SemanticIndex:  "hnsw",
 		Version:        buildVersion(),
 	})
@@ -39,7 +39,7 @@ func runCUI(ctx context.Context, log *slog.Logger, cfgIndex string, cfgScorer st
 type serviceAdapter struct {
 	service         *pkgfts.Service
 	semanticService *semanticservice.Service
-	semanticSearch  semantic.QueryConfig
+	semanticSearch  index.QueryConfig
 	snapshotLoaded  bool
 	searchStats     *ftsstats.SearchStats
 }

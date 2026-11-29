@@ -6,61 +6,57 @@ import (
 	"os"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
-// This example persists a raw semantic.Index. The caller owns chunking and
-// embedding, so only IndexConfig and the canonical vector matrix are saved.
+// This example persists a raw index.Index. The caller owns chunking and
+// embedding, so only index.Config and the canonical vector matrix are saved.
 func main() {
 	ctx := context.Background()
 	root, err := os.MkdirTemp("", "fts-semantic-index-persistence-")
 	must(err)
 	defer os.RemoveAll(root)
 
-	index, err := semantic.NewIndex(semantic.IndexConfig{
+	idx, err := index.New(index.Config{
 		Dimensions: 2,
 		Metric:     vector.MetricCosine,
-		Operational: semantic.OperationalLimits{
-			Capacity:  semantic.CapacityLimits{MaxLiveVectors: 100, MaxStaleVectors: 100},
-			Ingestion: semantic.IngestionLimits{MaxChunksPerDocument: 10},
-			Search:    semantic.SearchLimits{MaxResults: 10, MaxCandidateChunks: 100, MaxChunksPerResult: 3},
+		Operational: index.OperationalLimits{
+			Capacity:  index.CapacityLimits{MaxLiveVectors: 100, MaxStaleVectors: 100},
+			Ingestion: index.IngestionLimits{MaxChunksPerDocument: 10},
+			Search:    index.SearchLimits{MaxResults: 10, MaxCandidateChunks: 100, MaxChunksPerResult: 3},
 		},
 	})
 	must(err)
 
-	must(index.AddDocument(ctx, "hotel", []semantic.ChunkEmbedding{
+	must(idx.AddDocument(ctx, "hotel", []index.ChunkEmbedding{
 		chunkEmbedding("hotel", []float32{1, 0}),
 	}))
-	must(index.AddDocument(ctx, "boats", []semantic.ChunkEmbedding{
+	must(idx.AddDocument(ctx, "boats", []index.ChunkEmbedding{
 		chunkEmbedding("boats", []float32{0, 1}),
 	}))
 
-	generation, err := semanticpersist.CommitAndSave(
+	generation, err := semanticpersist.CommitAndExportTo(
 		ctx,
 		root,
-		index,
-		semanticpersist.SaveOptions{
+		idx,
+		semanticpersist.ExportOptions{
 			ExpectedGeneration: &semanticpersist.Generation{},
 		},
 	)
 	must(err)
 	fmt.Printf("saved generation=%d\n", generation.ID)
 
-	loaded, loadedGeneration, err := semanticpersist.Load(
-		ctx,
-		root,
-		semanticpersist.LoadOptions{},
-	)
+	loaded, err := semanticpersist.Load(ctx, root, semanticpersist.LoadOptions{})
 	must(err)
-	fmt.Printf("loaded generation=%d\n", loadedGeneration.ID)
+	fmt.Printf("loaded generation=%d\n", loaded.Generation.ID)
 
-	result, err := loaded.Search(
+	result, err := loaded.Index.Search(
 		ctx,
 		[][]float32{{1, 0}},
 		2,
-		semantic.QueryConfig{
+		index.QueryConfig{
 			EfSearch:        16,
 			VisitLimit:      100,
 			CandidateChunks: 10,
@@ -72,9 +68,9 @@ func main() {
 	}
 }
 
-func chunkEmbedding(docID fts.DocID, embedding []float32) semantic.ChunkEmbedding {
-	return semantic.ChunkEmbedding{
-		Ref: semantic.Ref{
+func chunkEmbedding(docID fts.DocID, embedding []float32) index.ChunkEmbedding {
+	return index.ChunkEmbedding{
+		Ref: index.Ref{
 			ID: "whole", DocID: docID, Field: "body", EndByte: 1,
 		},
 		Embedding: embedding,

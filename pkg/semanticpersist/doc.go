@@ -1,27 +1,26 @@
 // Package semanticpersist provides generation-based persistence for
-// semantic.Index.
+// the semantic index.Index.
 //
-// Save persists one already committed raw index generation. SaveService and
-// CommitAndSaveService also persist the model-backed PipelineConfig required by
-// LoadService. CommitAndSave and CommitAndSaveService prepare the
-// pending revision under the Index mutation gate and publish it only after
-// persistence. Loading owns no persistent filesystem resources.
+// ExportTo persists one already committed index generation. CommitAndExportTo
+// prepares pending changes under the index mutation gate and publishes them
+// only after persistence. Both can store the optional pipeline configuration
+// used by Load with a client. Loading owns no persistent filesystem resources.
 //
-// Save and Load are the lower-level operations for callers that manage
-// semantic.Index directly. Save requires an explicit expected generation.
-// Inspect validates and returns a detached copy of the current generation's
+// Load restores an index and can optionally bind a model-backed service.
+// ExportTo requires an explicit expected generation.
+// ReadCurrentMetadata validates and returns a detached copy of the current generation's
 // stored index and optional pipeline contract without an embedding client or
 // opening segment objects. It still reads and decodes the complete semantic
 // state, so its cost grows with the stored rows.
 //
-// The first generation fixes the index identity, complete IndexConfig, optional
+// The first generation fixes the index identity, complete index.Config, optional
 // PipelineConfig, and raw/model-backed persistence mode for a root. Later writes
 // reject incompatible contracts before creating generation data or replacing
 // CURRENT.
 //
 // The package persists a committed semantic index state as a sequence of
 // immutable generations. A generation references immutable semantic segment
-// objects and contains the logical state required to restore semantic.Index.
+// objects and contains the logical state required to restore the index.
 //
 // # Storage model
 //
@@ -40,11 +39,11 @@
 //	    generations/
 //	        00000000000000000001/
 //	            manifest.bin
-//	            semantic-state.bin
+//	            index-metadata.bin
 //
 //	        00000000000000000002/
 //	            manifest.bin
-//	            semantic-state.bin
+//	            index-metadata.bin
 //
 // Segment objects contain immutable search data:
 //
@@ -54,12 +53,11 @@
 // Segment objects are content-addressed and may be reused by multiple
 // generations.
 //
-// A generation represents one complete committed state of the semantic
-// service. Its manifest references the segment objects used by that state
-// and the semantic-state file.
+// A generation represents one complete committed snapshot. Its manifest
+// references the segment objects and the index metadata file.
 //
-// semantic-state.bin contains the logical index state required to resume
-// writes after restore, including configuration, revision and allocation
+// index-metadata.bin stores the SSTA record required to resume writes after
+// restore, including configuration, index version and allocation
 // metadata, vector-to-chunk mappings, and liveness information. Service-aware
 // generations additionally contain the immutable model pipeline configuration.
 //
@@ -70,13 +68,13 @@
 //
 // Saving a new generation follows this model:
 //
-//	semantic.Index
+//	index.Index
 //	    ↓
-//	committed state
+//	committed snapshot
 //	    ↓
 //	write/reuse immutable segment objects
 //	    ↓
-//	write semantic-state.bin
+//	write index-metadata.bin
 //	    ↓
 //	write manifest.bin
 //	    ↓
@@ -87,7 +85,7 @@
 // Installing a generation directory does not make that generation committed.
 // The commit point is the successful replacement of CURRENT.
 //
-// This allows Save to leave an orphan generation after a crash without
+// This allows ExportTo to leave an orphan generation after a crash without
 // making partially saved state visible.
 //
 // # Loading
@@ -100,34 +98,32 @@
 //	    ↓
 //	semantic state + referenced segment objects
 //	    ↓
-//	semantic.Restore
+//	index.Restore
 //	    ↓
-//	semantic.Index
+//	index.Index
 //
 // Normal Load follows CURRENT exactly. It does not scan for newer generations
 // or automatically promote orphan generations.
 //
 // Recovery of an explicitly selected generation is performed separately by
-// RecoverGeneration.
+// SetCurrentGeneration.
 //
 // # Concurrency
 //
-// CommitAndSave, Save, Load, LoadService, RecoverGeneration, and
+// CommitAndExportTo, ExportTo, Load, SetCurrentGeneration, and
 // Prune hold an exclusive filesystem lock for the duration of their filesystem
 // operation. This prevents CURRENT replacement or pruning while a generation
 // is being loaded.
 //
 // Writable locking is supported on Linux, macOS, and FreeBSD. On Windows and
-// other platforms CommitAndSave, Save, Load, LoadService,
-// RecoverGeneration, and Prune return ErrLockUnsupported. This is intentionally
+// other platforms CommitAndExportTo, ExportTo, Load,
+// SetCurrentGeneration, and Prune return ErrLockUnsupported. This is intentionally
 // stricter than ftspersist, which has a Windows LockFileEx implementation.
 //
-// CommitAndSaveService is the ordinary model-backed document-level write flow
-// and requires no caller-side mutex. It holds the mutation gate through
+// CommitAndExportTo requires no caller-side mutex. It holds the mutation gate through
 // candidate preparation, storage publish, and in-memory publish.
 // Concurrent mutations wait; search continues against the previous immutable
-// view until persistence succeeds. Save and CommitAndSave remain the low-level
-// operations for raw indexes and external encoder pipelines.
+// view until persistence succeeds.
 //
 // If optimistic generation matching or filesystem persistence fails before
 // CURRENT replacement, the candidate is not searchable and its mutations remain
@@ -142,7 +138,7 @@
 //
 // # Successful writes
 //
-// CommitAndSave, Save, RecoverGeneration, and Prune fsync changed files and
+// CommitAndExportTo, ExportTo, SetCurrentGeneration, and Prune fsync changed files and
 // affected directories before they return successfully.
 //
 // # Integrity

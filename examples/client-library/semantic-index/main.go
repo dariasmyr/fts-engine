@@ -5,38 +5,38 @@ import (
 	"fmt"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
-// This example uses semantic.Index directly. The caller owns chunking and
+// This example uses index.Index directly. The caller owns chunking and
 // embedding and passes ready-to-index vectors to the low-level API.
 func main() {
 	ctx := context.Background()
-	index, err := semantic.NewIndex(semantic.IndexConfig{
+	idx, err := index.New(index.Config{
 		Dimensions: 2,
 		Metric:     vector.MetricCosine,
-		Operational: semantic.OperationalLimits{
-			Capacity:  semantic.CapacityLimits{MaxLiveVectors: 100, MaxStaleVectors: 100},
-			Ingestion: semantic.IngestionLimits{MaxChunksPerDocument: 10},
-			Search:    semantic.SearchLimits{MaxResults: 10, MaxCandidateChunks: 100, MaxChunksPerResult: 3},
+		Operational: index.OperationalLimits{
+			Capacity:  index.CapacityLimits{MaxLiveVectors: 100, MaxStaleVectors: 100},
+			Ingestion: index.IngestionLimits{MaxChunksPerDocument: 10},
+			Search:    index.SearchLimits{MaxResults: 10, MaxCandidateChunks: 100, MaxChunksPerResult: 3},
 		},
 	})
 	must(err)
 
-	must(index.AddDocument(ctx, "hotel", []semantic.ChunkEmbedding{
+	must(idx.AddDocument(ctx, "hotel", []index.ChunkEmbedding{
 		chunkEmbedding("hotel", "body/chunk-000000", 0, 24, []float32{1, 0}),
 	}))
-	must(index.AddDocument(ctx, "boats", []semantic.ChunkEmbedding{
+	must(idx.AddDocument(ctx, "boats", []index.ChunkEmbedding{
 		chunkEmbedding("boats", "body/chunk-000000", 0, 20, []float32{0, 1}),
 	}))
-	must(index.Commit(ctx))
+	must(idx.Commit(ctx))
 
-	result, err := index.Search(
+	result, err := idx.Search(
 		ctx,
 		[][]float32{{1, 0}},
 		2,
-		semantic.QueryConfig{},
+		index.QueryConfig{},
 	)
 	must(err)
 	for _, hit := range result.Hits {
@@ -46,13 +46,13 @@ func main() {
 
 func chunkEmbedding(
 	docID fts.DocID,
-	chunkID semantic.ChunkID,
+	chunkID index.ChunkID,
 	startByte uint64,
 	endByte uint64,
 	embedding []float32,
-) semantic.ChunkEmbedding {
-	return semantic.ChunkEmbedding{
-		Ref: semantic.Ref{
+) index.ChunkEmbedding {
+	return index.ChunkEmbedding{
+		Ref: index.Ref{
 			ID: chunkID, DocID: docID, Field: "body",
 			StartByte: startByte, EndByte: endByte,
 		},

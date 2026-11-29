@@ -11,10 +11,19 @@ import (
 	"github.com/dariasmyr/fts-engine/demo/internal/config"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist"
 )
+
+func compactionTestPipeline(t *testing.T, svc *service.Service) *service.PipelineConfig {
+	t.Helper()
+	config, ok := svc.Config()
+	if !ok {
+		t.Fatal("expected a model-backed service")
+	}
+	return &config.Pipeline
+}
 
 func TestRunSemanticCompactionSavesThenVerifiesAndPrunesOnSkippedRun(t *testing.T) {
 	ctx := t.Context()
@@ -32,7 +41,8 @@ func TestRunSemanticCompactionSavesThenVerifiesAndPrunesOnSkippedRun(t *testing.
 	}
 
 	root := filepath.Join(t.TempDir(), "semantic")
-	generation, err := semanticpersist.SaveService(ctx, root, semanticService, semanticpersist.SaveOptions{
+	generation, err := semanticpersist.ExportTo(ctx, root, semanticService.Index(), semanticpersist.ExportOptions{
+		Pipeline:           compactionTestPipeline(t, semanticService),
 		ExpectedGeneration: &semanticpersist.Generation{},
 	})
 	if err != nil {
@@ -115,7 +125,8 @@ func TestVerifySemanticGenerationRejectsUnexpectedGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := filepath.Join(t.TempDir(), "semantic")
-	generation, err := semanticpersist.SaveService(ctx, root, semanticService, semanticpersist.SaveOptions{
+	generation, err := semanticpersist.ExportTo(ctx, root, semanticService.Index(), semanticpersist.ExportOptions{
+		Pipeline:           compactionTestPipeline(t, semanticService),
 		ExpectedGeneration: &semanticpersist.Generation{},
 	})
 	if err != nil {
@@ -139,13 +150,13 @@ func TestSemanticIndexIsCompacted(t *testing.T) {
 
 	tests := []struct {
 		name  string
-		stats semantic.Statistics
+		stats index.Statistics
 		want  bool
 	}{
-		{name: "empty", stats: semantic.Statistics{}, want: true},
-		{name: "one clean segment", stats: semantic.Statistics{Segments: 1}, want: true},
-		{name: "one stale segment", stats: semantic.Statistics{Segments: 1, StaleVectors: 1}},
-		{name: "multiple segments", stats: semantic.Statistics{Segments: 2}},
+		{name: "empty", stats: index.Statistics{}, want: true},
+		{name: "one clean segment", stats: index.Statistics{Segments: 1}, want: true},
+		{name: "one stale segment", stats: index.Statistics{Segments: 1, StaleVectors: 1}},
+		{name: "multiple segments", stats: index.Statistics{Segments: 2}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
 )
 
 // buildState owns the mutable state used to construct one HNSW graph. It is
@@ -11,7 +12,7 @@ import (
 type buildState struct {
 	config    BuildConfig
 	spec      vector.Spec
-	matrix    *vector.Matrix
+	matrix    *matrix.Matrix
 	graph     mutableGraph
 	rng       levelRNG
 	workspace buildWorkspace
@@ -20,7 +21,7 @@ type buildState struct {
 func newBuildState(
 	config BuildConfig,
 	spec vector.Spec,
-	matrix *vector.Matrix,
+	matrix *matrix.Matrix,
 	vectorCount int,
 ) *buildState {
 	return &buildState{

@@ -2,10 +2,13 @@ package service
 
 import (
 	"context"
+	"fmt"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -13,10 +16,21 @@ import (
 // the standard model-bound preparation pipeline; NewService accepts external
 // encoders. Index remains independent from document encoding.
 type Service struct {
-	index           *semantic.Index
+	index           *index.Index
 	documentEncoder DocumentEncoder
 	queryEncoder    QueryEncoder
 	pipeline        *PipelineConfig
+}
+
+// DocumentEncoder prepares source documents for indexing.
+type DocumentEncoder interface {
+	EncodeDocument(context.Context, fts.Document) ([]index.ChunkEmbedding, error)
+}
+
+// QueryEncoder prepares text and document queries for search.
+type QueryEncoder interface {
+	EncodeQuery(context.Context, string) ([][]float32, error)
+	EncodeQueryDocument(context.Context, fts.Document) ([][]float32, error)
 }
 
 // New constructs a model-backed service with the built-in chunk splitter.
@@ -32,11 +46,11 @@ func New(client embedding.Client, config Config) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	index, err := semantic.NewIndex(config.Index)
+	idx, err := index.New(config.Index)
 	if err != nil {
 		return nil, err
 	}
-	service, err := NewService(index, encoder, encoder)
+	service, err := NewService(idx, encoder, encoder)
 	if err != nil {
 		return nil, err
 	}
@@ -48,18 +62,49 @@ func New(client embedding.Client, config Config) (*Service, error) {
 // Encoders are responsible for producing vectors with the dimensions expected
 // by the index; each encoded batch is validated before it is staged or searched.
 func NewService(
-	index *semantic.Index,
+	idx *index.Index,
 	documentEncoder DocumentEncoder,
 	queryEncoder QueryEncoder,
 ) (*Service, error) {
-	if index == nil || documentEncoder == nil || queryEncoder == nil {
+	if idx == nil || documentEncoder == nil || queryEncoder == nil {
 		return nil, ErrInvalidConfig
 	}
 	return &Service{
-		index:           index,
+		index:           idx,
 		documentEncoder: documentEncoder,
 		queryEncoder:    queryEncoder,
 	}, nil
+}
+
+// newBuiltInEncoder constructs the standard encoder from an already validated
+// canonical service config. New and Restore own normalization and strict
+// validation respectively.
+func newBuiltInEncoder(client embedding.Client, config Config) (*encoding.Encoder, error) {
+	splitter, err := chunk.NewSplitter(config.Pipeline.Chunking)
+	if err != nil {
+		return nil, fmt.Errorf("%w: chunking config: %w", ErrInvalidConfig, err)
+	}
+	return encoding.NewEncoder(encoding.EncoderConfig{
+		Client:   client,
+		Splitter: splitter,
+		DocumentLimits: inputLimits(
+			config.Pipeline.Limits,
+			config.Index.Operational.Ingestion.MaxChunksPerDocument,
+		),
+		QueryLimits: inputLimits(
+			config.Pipeline.Limits,
+			config.Index.Operational.Search.MaxQueryChunks,
+		),
+	})
+}
+
+func inputLimits(limits EncodingLimits, maxChunks int) encoding.InputLimits {
+	return encoding.InputLimits{
+		MaxFields:         limits.MaxFields,
+		MaxSourceBytes:    limits.MaxSourceBytes,
+		MaxChunks:         maxChunks,
+		MaxEmbeddingBytes: limits.MaxEmbeddingBytes,
+	}
 }
 
 // Config returns the built-in model pipeline configuration. The second result
@@ -71,32 +116,16 @@ func (s *Service) Config() (Config, bool) {
 	return Config{Index: s.index.Config(), Pipeline: *s.pipeline}, true
 }
 
-// IndexConfig returns a copy of the immutable vector index configuration.
-func (s *Service) IndexConfig() semantic.IndexConfig {
-	return s.index.Config()
-}
-
 // DocumentIDs returns each document in the committed semantic view exactly
 // once. Pending mutations are intentionally excluded. The order is unspecified.
 func (s *Service) DocumentIDs(ctx context.Context) ([]fts.DocID, error) {
 	return s.index.DocumentIDs(ctx)
 }
 
-// ExportState returns a detached persistence-neutral copy of the committed
-// index state. Pending mutations must be committed first.
-func (s *Service) ExportState(ctx context.Context) (*semantic.CommittedIndexState, error) {
-	return s.index.ExportState(ctx)
-}
-
-// CommitWithState prepares pending mutations and passes the exact committed
-// candidate to accept before publishing it to searches. The callback must
-// complete its external commit point before returning nil and must not
-// reentrantly mutate, commit, or compact this Service.
-func (s *Service) CommitWithState(
-	ctx context.Context,
-	accept func(*semantic.CommittedIndexState) error,
-) error {
-	return s.index.CommitWithState(ctx, accept)
+// Index returns the underlying index used by the service, including for
+// persistence. Use the service's document methods to apply its encoding pipeline.
+func (s *Service) Index() *index.Index {
+	return s.index
 }
 
 // AddDocument encodes and stages a new document.
@@ -127,7 +156,7 @@ func (s *Service) ReplaceDocument(
 	return s.index.ReplaceDocument(ctx, document.ID, batch)
 }
 
-func (s *Service) encodeDocument(ctx context.Context, document fts.Document) ([]semantic.ChunkEmbedding, error) {
+func (s *Service) encodeDocument(ctx context.Context, document fts.Document) ([]index.ChunkEmbedding, error) {
 	if ctx == nil {
 		return nil, vector.ErrNilContext
 	}
@@ -151,12 +180,12 @@ func (s *Service) SearchDocuments(
 	ctx context.Context,
 	query fts.Document,
 	maxResultCount int,
-) (semantic.DocumentSearchResult, error) {
+) (index.DocumentSearchResult, error) {
 	return s.SearchDocumentsWithConfig(
 		ctx,
 		query,
 		maxResultCount,
-		semantic.QueryConfig{},
+		index.QueryConfig{},
 	)
 }
 
@@ -166,15 +195,15 @@ func (s *Service) SearchDocumentsWithConfig(
 	ctx context.Context,
 	query fts.Document,
 	maxResultCount int,
-	config semantic.QueryConfig,
-) (semantic.DocumentSearchResult, error) {
+	config index.QueryConfig,
+) (index.DocumentSearchResult, error) {
 	if err := s.index.ValidateSearchRequest(ctx, maxResultCount, config); err != nil {
-		return semantic.DocumentSearchResult{}, err
+		return index.DocumentSearchResult{}, err
 	}
 
 	queries, err := s.queryEncoder.EncodeQueryDocument(ctx, query)
 	if err != nil {
-		return semantic.DocumentSearchResult{}, err
+		return index.DocumentSearchResult{}, err
 	}
 
 	return s.index.Search(
@@ -190,8 +219,8 @@ func (s *Service) Search(
 	ctx context.Context,
 	query string,
 	maxResultCount int,
-) (semantic.DocumentSearchResult, error) {
-	return s.SearchWithConfig(ctx, query, maxResultCount, semantic.QueryConfig{})
+) (index.DocumentSearchResult, error) {
+	return s.SearchWithConfig(ctx, query, maxResultCount, index.QueryConfig{})
 }
 
 // SearchWithConfig searches one text query with explicit request-local query
@@ -200,21 +229,21 @@ func (s *Service) SearchWithConfig(
 	ctx context.Context,
 	query string,
 	maxResultCount int,
-	config semantic.QueryConfig,
-) (semantic.DocumentSearchResult, error) {
+	config index.QueryConfig,
+) (index.DocumentSearchResult, error) {
 	if err := s.index.ValidateSearchRequest(ctx, maxResultCount, config); err != nil {
-		return semantic.DocumentSearchResult{}, err
+		return index.DocumentSearchResult{}, err
 	}
 	queries, err := s.queryEncoder.EncodeQuery(ctx, query)
 	if err != nil {
-		return semantic.DocumentSearchResult{}, err
+		return index.DocumentSearchResult{}, err
 	}
 	return s.index.Search(ctx, queries, maxResultCount, config)
 }
 
 // Commit publishes pending document mutations to the in-memory searchable view.
-// It performs no persistence I/O; use semanticpersist.CommitAndSaveService for a
-// durable commit.
+// It performs no persistence I/O; use semanticpersist.CommitAndExportTo with
+// the underlying index for a durable commit.
 func (s *Service) Commit(ctx context.Context) error {
 	return s.index.Commit(ctx)
 }
@@ -226,6 +255,6 @@ func (s *Service) Compact(ctx context.Context) error {
 }
 
 // Statistics returns a snapshot of index counters.
-func (s *Service) Statistics() semantic.Statistics {
+func (s *Service) Statistics() index.Statistics {
 	return s.index.Statistics()
 }

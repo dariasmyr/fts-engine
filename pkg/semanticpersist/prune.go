@@ -3,30 +3,23 @@ package semanticpersist
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"slices"
-	"sort"
-	"strconv"
-	"strings"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/persistfs"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/generationstore"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/segment"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 // PruneResult reports entries completely removed by Prune.
-type PruneResult struct {
-	RemovedGenerations      int
-	RemovedSegmentObjects   int
-	RemovedTemporaryEntries int
-}
+type PruneResult storage.RemovalCounts
 
 // Prune removes generations outside the retention set, segment objects not
 // reachable from any retained manifest, and recognized save temporary entries.
 // It holds the operation lock for the complete operation.
 func Prune(ctx context.Context, root string, options PruneOptions) (PruneResult, error) {
-	cfg, err := newSettings(options.Limits)
+	cfg, err := storage.NewSettings(storage.Limits(options.Limits))
 	if err != nil {
 		return PruneResult{}, err
 	}
@@ -38,7 +31,7 @@ func prune(
 	ctx context.Context,
 	root string,
 	retainGenerations int,
-	cfg settings,
+	cfg storage.Settings,
 ) (PruneResult, error) {
 	if ctx == nil {
 		return PruneResult{}, vector.ErrNilContext
@@ -49,43 +42,27 @@ func prune(
 	if root == "" || retainGenerations <= 0 {
 		return PruneResult{}, ErrCorrupt
 	}
-	return withStorageOperationResult(root, operationLayoutExisting, func(operation *storageOperation) (PruneResult, error) {
-		return pruneLocked(ctx, operation.layout, retainGenerations, cfg)
+	return storage.WithOperationResult(root, storage.Existing, func(operation *storage.Operation) (PruneResult, error) {
+		return pruneLocked(ctx, operation.Layout, retainGenerations, cfg)
 	})
 }
 
-func pruneLocked(ctx context.Context, l layout, retainGenerations int, cfg settings) (result PruneResult, err error) {
-	dirtyDirectories := make(map[string]struct{})
-	defer func() {
-		paths := make([]string, 0, len(dirtyDirectories))
-		for path := range dirtyDirectories {
-			paths = append(paths, path)
-		}
-		sort.Strings(paths)
-		for _, path := range paths {
-			err = errors.Join(err, persistfs.SyncDirectory(path))
-		}
-	}()
+func pruneLocked(ctx context.Context, l storage.Layout, retainGenerations int, cfg storage.Settings) (PruneResult, error) {
+	var result PruneResult
 
-	generations := newGenerationFiles(l, cfg)
-	segments := newSegmentStore(l, cfg)
-	head, current, err := openCurrentGeneration(ctx, l, cfg)
+	generations := generationstore.New(l, cfg)
+	segments := segment.New(l, cfg)
+	current, err := storage.OpenCurrentGeneration(ctx, l, cfg)
 	if err != nil {
 		return result, err
 	}
 	if err := validatePruneGeneration(ctx, current, segments); err != nil {
-		return result, corruptMissingReference(err)
+		return result, storage.CorruptMissingReference(err)
 	}
 
-	entries, err := os.ReadDir(l.generations)
+	ids, err := generationstore.IDs(l)
 	if err != nil {
 		return result, err
-	}
-	ids := make([]uint64, 0, len(entries))
-	for _, entry := range entries {
-		if id, ok := parseGenerationName(entry.Name()); ok {
-			ids = append(ids, id)
-		}
 	}
 	slices.SortFunc(ids, func(a, b uint64) int {
 		switch {
@@ -98,17 +75,20 @@ func pruneLocked(ctx context.Context, l layout, retainGenerations int, cfg setti
 		}
 	})
 
-	retained := map[uint64]generationformat.GenerationManifest{head.GenerationID: current.manifest}
+	retained := map[uint64]struct{}{current.ID: {}}
+	reachable := make(map[string]struct{})
+	addReachable(reachable, current.Manifest)
 	for _, id := range ids {
-		if len(retained) >= retainGenerations || id >= head.GenerationID {
+		if len(retained) >= retainGenerations || id >= current.ID {
 			continue
 		}
-		persisted, openErr := generations.open(ctx, id, nil)
+		persisted, openErr := generations.Open(ctx, id, nil)
 		if openErr == nil {
 			openErr = validatePruneGeneration(ctx, persisted, segments)
 		}
 		if openErr == nil {
-			retained[id] = persisted.manifest
+			retained[id] = struct{}{}
+			addReachable(reachable, persisted.Manifest)
 			continue
 		}
 		if ctx.Err() != nil {
@@ -119,187 +99,26 @@ func pruneLocked(ctx context.Context, l layout, retainGenerations int, cfg setti
 		}
 	}
 
-	reachable := make(map[string]struct{})
-	for _, manifest := range retained {
-		for _, segment := range manifest.Segments {
-			reachable[segment.ObjectID] = struct{}{}
-		}
-	}
-
-	generationTargets := make([]string, 0)
-	for _, entry := range entries {
-		name := entry.Name()
-		if id, ok := parseGenerationName(name); ok {
-			if _, keep := retained[id]; !keep {
-				generationTargets = append(generationTargets, filepath.Join(l.generations, name))
-			}
-			continue
-		}
-		if recognizedTempName(name, ".tmp-gen-") {
-			generationTargets = append(generationTargets, filepath.Join(l.generations, name))
-		}
-	}
-
-	segmentEntries, err := os.ReadDir(l.segments)
-	if err != nil {
-		return result, err
-	}
-	segmentTargets := make([]string, 0)
-	for _, entry := range segmentEntries {
-		name := entry.Name()
-		if validObjectID(name) {
-			if _, keep := reachable[name]; !keep {
-				segmentTargets = append(segmentTargets, filepath.Join(l.segments, name))
-			}
-			continue
-		}
-		if recognizedTempName(name, ".tmp-seg-") {
-			segmentTargets = append(segmentTargets, filepath.Join(l.segments, name))
-		}
-	}
-
-	rootEntries, err := os.ReadDir(l.root)
-	if err != nil {
-		return result, err
-	}
-	rootTemps := make([]string, 0)
-	for _, entry := range rootEntries {
-		if recognizedTempName(entry.Name(), ".tmp-current-") || recognizedTempName(entry.Name(), ".tmp-current-replace-") {
-			rootTemps = append(rootTemps, filepath.Join(l.root, entry.Name()))
-		}
-	}
-
-	for _, path := range generationTargets {
-		if err := ctx.Err(); err != nil {
-			return result, err
-		}
-		removed, err := removeKnownContainer(path, map[string]struct{}{manifestFileName: {}, stateFileName: {}})
-		if err != nil {
-			return result, err
-		}
-		if removed {
-			dirtyDirectories[l.generations] = struct{}{}
-			if strings.HasPrefix(filepath.Base(path), ".tmp-gen-") {
-				result.RemovedTemporaryEntries++
-			} else {
-				result.RemovedGenerations++
-			}
-		}
-	}
-	for _, path := range segmentTargets {
-		if err := ctx.Err(); err != nil {
-			return result, err
-		}
-		removed, err := removeKnownContainer(path, map[string]struct{}{vectorsFileName: {}, graphFileName: {}})
-		if err != nil {
-			return result, err
-		}
-		if removed {
-			dirtyDirectories[l.segments] = struct{}{}
-			if strings.HasPrefix(filepath.Base(path), ".tmp-seg-") {
-				result.RemovedTemporaryEntries++
-			} else {
-				result.RemovedSegmentObjects++
-			}
-		}
-	}
-	for _, path := range rootTemps {
-		if err := ctx.Err(); err != nil {
-			return result, err
-		}
-		removed, err := removeKnownRegularFile(path)
-		if err != nil {
-			return result, err
-		}
-		if removed {
-			dirtyDirectories[l.root] = struct{}{}
-			result.RemovedTemporaryEntries++
-		}
-	}
-
-	return result, nil
+	removed, err := storage.RemoveUnretained(ctx, l, retained, reachable)
+	return PruneResult(removed), err
 }
 
-func validatePruneGeneration(ctx context.Context, generation persistedGeneration, store segmentStore) error {
-	for i, ref := range generation.manifest.Segments {
+func addReachable(reachable map[string]struct{}, manifest generationformat.Manifest) {
+	for _, segment := range manifest.Segments {
+		reachable[segment.ObjectID] = struct{}{}
+	}
+}
+
+func validatePruneGeneration(ctx context.Context, persisted generationstore.Descriptor, store segment.Store) error {
+	for i, ref := range persisted.Manifest.Segments {
 		if i%16 == 0 {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 		}
-		if err := store.verify(ctx, ref); err != nil {
+		if err := store.Verify(ctx, ref); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func parseGenerationName(name string) (uint64, bool) {
-	if len(name) != len(generationName(1)) {
-		return 0, false
-	}
-	id, err := strconv.ParseUint(name, 10, 64)
-	return id, err == nil && id != 0 && name == generationName(id)
-}
-
-func recognizedTempName(name, prefix string) bool {
-	return strings.HasPrefix(name, prefix) && len(name) > len(prefix)
-}
-
-func removeKnownContainer(path string, allowed map[string]struct{}) (bool, error) {
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return false, nil
-	}
-	entries, err := os.ReadDir(path)
-	if err != nil {
-		return false, err
-	}
-	for _, entry := range entries {
-		if _, ok := allowed[entry.Name()]; !ok {
-			return false, nil
-		}
-		childInfo, err := os.Lstat(filepath.Join(path, entry.Name()))
-		if err != nil {
-			return false, err
-		}
-		if childInfo.Mode()&os.ModeSymlink != 0 || !childInfo.Mode().IsRegular() {
-			return false, nil
-		}
-	}
-	for _, entry := range entries {
-		if err := os.Remove(filepath.Join(path, entry.Name())); err != nil {
-			return false, errors.Join(err, persistfs.SyncDirectory(path))
-		}
-	}
-	if err := persistfs.SyncDirectory(path); err != nil {
-		return false, err
-	}
-	if err := os.Remove(path); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-func removeKnownRegularFile(path string) (bool, error) {
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return false, nil
-	}
-	if err := os.Remove(path); err != nil {
-		return false, err
-	}
-	return true, nil
 }

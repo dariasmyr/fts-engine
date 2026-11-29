@@ -145,7 +145,7 @@ var architectureRules = []architectureRule{
 		rootModule+"/pkg/posting",
 	),
 	{
-		owner:                     rootModule + "/pkg/semantic",
+		owner:                     rootModule + "/pkg/semantic/index",
 		restrictRepositoryImports: true,
 		allowedRepositoryImports: []string{
 			rootModule + "/internal/contextcheck",
@@ -154,6 +154,8 @@ var architectureRules = []architectureRule{
 			rootModule + "/pkg/vector",
 		},
 		forbiddenImports: []string{
+			"os",
+			"path/filepath",
 			rootModule + "/pkg/semantic/encoding",
 			rootModule + "/pkg/semantic/service",
 			rootModule + "/pkg/semanticpersist",
@@ -168,7 +170,7 @@ var architectureRules = []architectureRule{
 			rootModule + "/pkg/chunk",
 			rootModule + "/pkg/embedding",
 			rootModule + "/pkg/fts",
-			rootModule + "/pkg/semantic",
+			rootModule + "/pkg/semantic/index",
 			rootModule + "/pkg/semantic/encoding",
 			rootModule + "/pkg/vector",
 		},
@@ -183,7 +185,7 @@ var architectureRules = []architectureRule{
 			rootModule + "/pkg/chunk",
 			rootModule + "/pkg/embedding",
 			rootModule + "/pkg/fts",
-			rootModule + "/pkg/semantic",
+			rootModule + "/pkg/semantic/index",
 			rootModule + "/pkg/vector",
 		},
 		forbiddenImports: []string{
@@ -197,44 +199,78 @@ var architectureRules = []architectureRule{
 		rootModule+"/pkg/semanticpersist",
 		rootModule+"/internal/contextcheck",
 		rootModule+"/internal/format",
-		rootModule+"/internal/persistfs",
-		rootModule+"/pkg/chunk",
 		rootModule+"/pkg/embedding",
-		rootModule+"/pkg/fts",
-		rootModule+"/pkg/semantic",
+		rootModule+"/pkg/semantic/index",
+		rootModule+"/pkg/semantic/service",
 		rootModule+"/pkg/semanticpersist/internal/generationformat",
+		rootModule+"/pkg/semanticpersist/internal/ssta",
 		rootModule+"/pkg/semanticpersist/internal/storage",
 		rootModule+"/pkg/vector",
 	),
 	repositoryRule(
 		rootModule+"/pkg/semanticpersist/internal/storage",
 		rootModule+"/internal/persistfs",
+		rootModule+"/pkg/semanticpersist/internal/storage/generationstore",
+		rootModule+"/pkg/semanticpersist/internal/storage/segment",
+		rootModule+"/pkg/semanticpersist/internal/storage/internal/files",
+		rootModule+"/pkg/semanticpersist/internal/generationformat",
 	),
-	{
-		owner:                     rootModule + "/pkg/semanticpersist/internal/generationformat",
-		restrictRepositoryImports: true,
-		allowedRepositoryImports: []string{
-			rootModule + "/internal/format",
-			rootModule + "/pkg/fts",
-			rootModule + "/pkg/semantic",
-			rootModule + "/pkg/semantic/service",
-			rootModule + "/pkg/vector",
-		},
-		forbiddenImports: []string{
-			"os",
-			"path/filepath",
-			"syscall",
-			rootModule + "/pkg/semantic/encoding",
-			rootModule + "/pkg/semanticpersist",
-		},
-		rule: "generationformat may use immutable domain value types but must contain wire-format logic only",
-		hint: "keep encoding and filesystem persistence orchestration outside generationformat",
-	},
-	repositoryRule(rootModule+"/pkg/textproc", rootModule+"/pkg/fts"),
 	repositoryRule(
-		rootModule+"/pkg/vector",
+		rootModule+"/pkg/semanticpersist/internal/storage/generationstore",
 		rootModule+"/internal/contextcheck",
 		rootModule+"/internal/format",
+		rootModule+"/internal/persistfs",
+		rootModule+"/pkg/semantic/index",
+		rootModule+"/pkg/semantic/service",
+		rootModule+"/pkg/semanticpersist/internal/generationformat",
+		rootModule+"/pkg/semanticpersist/internal/ssta",
+		rootModule+"/pkg/semanticpersist/internal/storage/internal/files",
+		rootModule+"/pkg/semanticpersist/internal/storage/segment",
+		rootModule+"/pkg/vector/matrix",
+	),
+	repositoryRule(
+		rootModule+"/pkg/semanticpersist/internal/storage/segment",
+		rootModule+"/internal/format",
+		rootModule+"/internal/persistfs",
+		rootModule+"/pkg/semanticpersist/internal/generationformat",
+		rootModule+"/pkg/semanticpersist/internal/storage/internal/files",
+		rootModule+"/pkg/vector/hnsw",
+		rootModule+"/pkg/vector/matrix",
+	),
+	repositoryRule(
+		rootModule+"/pkg/semanticpersist/internal/storage/internal/files",
+		rootModule+"/internal/format",
+		rootModule+"/internal/persistfs",
+		rootModule+"/pkg/semanticpersist/internal/generationformat",
+		rootModule+"/pkg/semanticpersist/internal/recordcodec",
+		rootModule+"/pkg/vector/hnsw",
+		rootModule+"/pkg/vector/matrix",
+	),
+	wireRule(rootModule+"/pkg/semanticpersist/internal/recordcodec", nil, rootModule+"/internal/format"),
+	wireRule(
+		rootModule+"/pkg/semanticpersist/internal/generationformat",
+		nil,
+		rootModule+"/internal/format",
+		rootModule+"/pkg/semanticpersist/internal/recordcodec",
+	),
+	wireRule(
+		rootModule+"/pkg/semanticpersist/internal/ssta",
+		[]string{rootModule + "/pkg/vector/hnsw", rootModule + "/pkg/vector/matrix"},
+		rootModule+"/internal/format",
+		rootModule+"/pkg/fts",
+		rootModule+"/pkg/semantic/index",
+		rootModule+"/pkg/semantic/service",
+		rootModule+"/pkg/semanticpersist/internal/recordcodec",
+		rootModule+"/pkg/vector",
+	),
+	repositoryRule(rootModule+"/pkg/textproc", rootModule+"/pkg/fts"),
+	repositoryRule(rootModule+"/pkg/vector", rootModule+"/pkg/vector/internal/dense"),
+	repositoryRule(
+		rootModule+"/pkg/vector/matrix",
+		rootModule+"/internal/contextcheck",
+		rootModule+"/internal/format",
+		rootModule+"/pkg/vector",
+		rootModule+"/pkg/vector/internal/dense",
 		rootModule+"/pkg/vector/internal/dot",
 	),
 	repositoryRule(rootModule+"/internal/hnswgraph", rootModule+"/pkg/vector"),
@@ -244,6 +280,14 @@ var architectureRules = []architectureRule{
 		rootModule+"/internal/hnswgraph",
 		rootModule+"/pkg/vector",
 	),
+	wireRule(
+		rootModule+"/pkg/vector/hnsw/internal/graph",
+		[]string{rootModule + "/pkg/vector/hnsw", rootModule + "/pkg/vector/matrix"},
+		rootModule+"/internal/format",
+		rootModule+"/internal/hnswgraph",
+		rootModule+"/pkg/vector",
+	),
+	repositoryRule(rootModule+"/pkg/vector/internal/dense", rootModule+"/pkg/vector/internal/dot"),
 	repositoryRule(rootModule + "/pkg/vector/internal/dot"),
 }
 
@@ -255,6 +299,13 @@ func repositoryRule(owner string, allowed ...string) architectureRule {
 		rule:                      owner + " has an explicit repository dependency allowlist",
 		hint:                      "add the dependency only after assigning it an intentional architectural direction",
 	}
+}
+
+func wireRule(owner string, forbidden []string, allowed ...string) architectureRule {
+	rule := repositoryRule(owner, allowed...)
+	rule.forbiddenImports = append([]string{"os", "path/filepath", "syscall"}, forbidden...)
+	rule.hint = "keep filesystem operations outside the wire codec"
+	return rule
 }
 
 func main() {
