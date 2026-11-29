@@ -95,6 +95,63 @@ func TestRestoreOwnsRowsAndLiveness(t *testing.T) {
 	}
 }
 
+func TestIndexExportStateReturnsIndependentRowsAndLiveness(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	index := newTestIndex(t)
+	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
+	mustCommit(t, index)
+	oldView := index.View()
+
+	first, err := index.ExportState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := index.ExportState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Segments[0].Rows[0].Chunk.DocID = "changed"
+	first.Segments[0].LivenessWords[0] = 0
+
+	if got := second.Segments[0].Rows[0].Chunk.DocID; got != "doc-a" {
+		t.Fatalf("second export document ID = %q, want doc-a", got)
+	}
+	if got := second.Segments[0].LivenessWords[0]; got != 1 {
+		t.Fatalf("second export liveness = %#x, want 0x1", got)
+	}
+	oldIDs, err := oldView.DocumentIDs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(oldIDs) != 1 || oldIDs[0] != "doc-a" {
+		t.Fatalf("old view document IDs = %v, want [doc-a]", oldIDs)
+	}
+
+	addTestDocument(t, index, "doc-b", testChunk("doc-b", "b-1", 1, 0))
+	mustCommit(t, index)
+	assertDocumentIDs(t, index, []fts.DocID{"doc-a", "doc-b"})
+	oldIDs, err = oldView.DocumentIDs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(oldIDs) != 1 || oldIDs[0] != "doc-a" {
+		t.Fatalf("old view after next commit = %v, want [doc-a]", oldIDs)
+	}
+
+	next, err := index.ExportState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := next.Segments[0].Rows[0].Chunk.DocID; got != "doc-a" {
+		t.Fatalf("next export document ID = %q, want doc-a", got)
+	}
+	if got := next.Segments[0].LivenessWords[0]; got != 1 {
+		t.Fatalf("next export liveness = %#x, want 0x1", got)
+	}
+}
+
 func TestIndexExportStateRejectsPendingMutations(t *testing.T) {
 	t.Parallel()
 
@@ -198,6 +255,42 @@ func TestIndexCommitWithStateRejectsCandidateWithoutPublishing(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertNearestDocument(t, index, []float32{0, 0}, "doc-a")
+}
+
+func TestIndexCommitWithStateReturnsDetachedRowsAndLiveness(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	index := newTestIndex(t)
+	oldView := index.View()
+	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
+
+	if err := index.CommitWithState(ctx, func(state *CommittedIndexState) error {
+		state.Segments[0].Rows[0].Chunk.DocID = "changed"
+		state.Segments[0].LivenessWords[0] = 0
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	assertDocumentIDs(t, index, []fts.DocID{"doc-a"})
+	oldIDs, err := oldView.DocumentIDs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(oldIDs) != 0 {
+		t.Fatalf("old view document IDs = %v, want empty", oldIDs)
+	}
+
+	next, err := index.ExportState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := next.Segments[0].Rows[0].Chunk.DocID; got != "doc-a" {
+		t.Fatalf("next export document ID = %q, want doc-a", got)
+	}
+	if got := next.Segments[0].LivenessWords[0]; got != 1 {
+		t.Fatalf("next export liveness = %#x, want 0x1", got)
+	}
 }
 
 func TestIndexCommitWithStateRejectsNilCallback(t *testing.T) {

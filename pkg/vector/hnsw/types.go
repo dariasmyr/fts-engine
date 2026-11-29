@@ -15,12 +15,9 @@ type ResultFilter interface {
 	TotalOrdinalCount() uint32
 }
 
-// Hit is one HNSW result. Hits are ordered by ascending Distance and then
-// ascending Ordinal.
-type Hit struct {
-	Ordinal  vector.Ordinal
-	Distance float64
-}
+// Hit preserves the former HNSW result name for source compatibility.
+// New code may use vector.Hit directly.
+type Hit = vector.Hit
 
 // QueryConfig contains request-local HNSW tuning.
 type QueryConfig struct {
@@ -57,7 +54,7 @@ type SearchStats struct {
 
 // SearchResult contains ordered vector hits and HNSW execution details.
 type SearchResult struct {
-	Hits       []Hit
+	Hits       []vector.Hit
 	Stats      SearchStats
 	Incomplete bool
 }

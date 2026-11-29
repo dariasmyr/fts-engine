@@ -53,9 +53,6 @@ func (c IndexConfig) Validate() error { _, err := c.normalized(); return err }
 // NormalizeForNew applies defaults and returns a canonical config for a new Index.
 func (c IndexConfig) NormalizeForNew() (IndexConfig, error) { return c.normalized() }
 
-// ValidateCanonical checks that a persisted config is valid without applying defaults.
-func (c IndexConfig) ValidateCanonical() error { return c.validateCanonical() }
-
 func (c IndexConfig) normalized() (IndexConfig, error) {
 	capacity := &c.Operational.Capacity
 	search := &c.Operational.Search
@@ -93,13 +90,14 @@ func (c IndexConfig) normalized() (IndexConfig, error) {
 	if search.MaxVisitLimit == 0 {
 		search.MaxVisitLimit = capacity.MaxLiveVectors
 	}
-	if err := c.validateCanonical(); err != nil {
+	if err := c.ValidateCanonical(); err != nil {
 		return IndexConfig{}, err
 	}
 	return c, nil
 }
 
-func (c IndexConfig) validateCanonical() error {
+// ValidateCanonical checks that a persisted config is valid without applying defaults.
+func (c IndexConfig) ValidateCanonical() error {
 	capacity := c.Operational.Capacity
 	ingestion := c.Operational.Ingestion
 	search := c.Operational.Search

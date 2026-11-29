@@ -123,16 +123,24 @@ func SyncRegularFile(path string) error {
 	return closeErr
 }
 
-func WriteAll(writer io.Writer, data []byte) error {
-	for len(data) > 0 {
-		n, err := writer.Write(data)
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return io.ErrShortWrite
-		}
-		data = data[n:]
+// WriteExclusiveFile creates path exclusively, streams its contents through
+// write, syncs successful output, and closes the file on every path. The caller
+// owns cleanup of path when an error is returned.
+func WriteExclusiveFile(path string, mode os.FileMode, write func(io.Writer) error) error {
+	if write == nil {
+		return os.ErrInvalid
 	}
-	return nil
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if err != nil {
+		return err
+	}
+	writeErr := write(file)
+	if writeErr == nil {
+		writeErr = SyncFile(file)
+	}
+	closeErr := file.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	return closeErr
 }

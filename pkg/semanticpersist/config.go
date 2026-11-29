@@ -4,7 +4,7 @@ import (
 	"math"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/hnswformat"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 // Limits bounds persisted files and decoded data for one operation.
@@ -80,7 +80,7 @@ func DefaultLimits() Limits {
 		maxVectorCount--
 	}
 	return Limits{
-		MaxFileBytes: 512 << 20, MaxVectorBytes: math.MaxUint64 - 128, MaxGraphBytes: 512 << 20,
+		MaxFileBytes: 512 << 20, MaxVectorBytes: math.MaxUint64 - vector.MatrixFileOverhead, MaxGraphBytes: 512 << 20,
 		MaxGraphLinks: math.MaxUint64, MaxOpenBytes: 1 << 30, MaxEfSearch: maxWireInt,
 		MaxVisitLimit: maxWireInt, MaxDimensions: maxWireInt, MaxVectors: maxVectorCount,
 		MaxDocuments: maxWireInt, MaxStringBytes: maxWireInt,
@@ -127,7 +127,7 @@ func defaultIfZero[T comparable](value, fallback T) T {
 
 func validateLimits(limits Limits) error {
 	if limits.MaxFileBytes == 0 || limits.MaxFileBytes >= math.MaxInt64 ||
-		limits.MaxVectorBytes == 0 || limits.MaxVectorBytes > math.MaxUint64-128 ||
+		limits.MaxVectorBytes == 0 || limits.MaxVectorBytes > math.MaxUint64-vector.MatrixFileOverhead ||
 		limits.MaxGraphBytes == 0 || limits.MaxGraphBytes >= math.MaxInt64 || limits.MaxGraphLinks == 0 ||
 		limits.MaxOpenBytes < limits.MaxFileBytes || limits.MaxOpenBytes >= math.MaxInt64 ||
 		limits.MaxEfSearch <= 0 || limits.MaxVisitLimit <= 0 || limits.MaxDimensions <= 0 ||
@@ -155,9 +155,9 @@ func generationFormatConfig(limits Limits) generationformat.Config {
 	}
 }
 
-func vectorFormatConfig(limits Limits) hnswformat.Config {
-	return hnswformat.Config{
+func vectorFormatConfig(limits Limits) vector.MatrixFileLimits {
+	return vector.MatrixFileLimits{
 		MaxVectorBytes: limits.MaxVectorBytes, MaxVectors: limits.MaxVectors,
-		MaxDimensions: limits.MaxDimensions, MaxK: limits.MaxK,
+		MaxDimensions: limits.MaxDimensions,
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/format"
 	"github.com/dariasmyr/fts-engine/v2/internal/persistfs"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 type persistedGeneration struct {
@@ -163,6 +164,9 @@ func (s generationFiles) open(ctx context.Context, id uint64, expectedHash *[sha
 	if err := validatePersistedConfig(state); err != nil {
 		return persistedGeneration{}, mapFormatError(err)
 	}
+	if err := validatePersistedStateMetadata(ctx, state); err != nil {
+		return persistedGeneration{}, err
+	}
 	if len(state.Segments) != len(manifest.Segments) {
 		return persistedGeneration{}, ErrCorrupt
 	}
@@ -179,7 +183,7 @@ func validateOpenReferences(manifestBytes uint64, value generationformat.Generat
 	estimate := manifestBytes
 	components := []struct{ size, multiplier uint64 }{{value.State.Size, 16}}
 	for _, segment := range value.Segments {
-		if segment.Vectors.Size > min(limits.MaxFileBytes, limits.MaxVectorBytes+128) || segment.Graph.Size > min(limits.MaxFileBytes, limits.MaxGraphBytes) {
+		if segment.Vectors.Size > min(limits.MaxFileBytes, limits.MaxVectorBytes+vector.MatrixFileOverhead) || segment.Graph.Size > min(limits.MaxFileBytes, limits.MaxGraphBytes) {
 			return ErrLimitExceeded
 		}
 		components = append(

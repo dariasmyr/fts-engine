@@ -21,6 +21,26 @@ func newCurrentFile(l layout, cfg settings) currentFile {
 	return currentFile{layout: l, limits: cfg.limits, checkpoints: cfg.checkpoints}
 }
 
+func openCurrentGeneration(
+	ctx context.Context,
+	l layout,
+	cfg settings,
+) (generationformat.Head, persistedGeneration, error) {
+	head, err := newCurrentFile(l, cfg).read(ctx)
+	if err != nil {
+		return generationformat.Head{}, persistedGeneration{}, err
+	}
+	persisted, err := newGenerationFiles(l, cfg).open(
+		ctx,
+		head.GenerationID,
+		&head.ManifestHash,
+	)
+	if err != nil {
+		return generationformat.Head{}, persistedGeneration{}, corruptMissingReference(err)
+	}
+	return head, persisted, nil
+}
+
 func (s currentFile) read(ctx context.Context) (generationformat.Head, error) {
 	if err := ctx.Err(); err != nil {
 		return generationformat.Head{}, err

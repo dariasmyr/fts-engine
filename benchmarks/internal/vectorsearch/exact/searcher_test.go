@@ -55,7 +55,7 @@ func TestSearchFiltersOrdersAndCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []exact.Hit{{Ordinal: 1, Distance: 1}, {Ordinal: 2, Distance: 1}, {Ordinal: 0, Distance: 4}}
+	want := []vector.Hit{{Ordinal: 1, Distance: 1}, {Ordinal: 2, Distance: 1}, {Ordinal: 0, Distance: 4}}
 	if !slices.Equal(result.Hits, want) {
 		t.Fatalf("hits = %+v, want %+v", result.Hits, want)
 	}
@@ -132,13 +132,13 @@ func TestSearchMatchesFullSort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	all := make([]exact.Hit, len(vectors))
+	all := make([]vector.Hit, len(vectors))
 	for i, value := range vectors {
 		dx := float64(query[0] - value[0])
 		dy := float64(query[1] - value[1])
-		all[i] = exact.Hit{Ordinal: vector.Ordinal(i), Distance: dx*dx + dy*dy}
+		all[i] = vector.Hit{Ordinal: vector.Ordinal(i), Distance: dx*dx + dy*dy}
 	}
-	slices.SortFunc(all, func(a, b exact.Hit) int {
+	slices.SortFunc(all, func(a, b vector.Hit) int {
 		if a.Distance < b.Distance {
 			return -1
 		}

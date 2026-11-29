@@ -6,8 +6,8 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/internal/persistfs"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/hnswformat"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
@@ -43,28 +43,28 @@ func mapFormatError(err error) error {
 	}
 	switch {
 	case errors.Is(err, generationformat.ErrCorrupt),
-		errors.Is(err, hnswformat.ErrCorrupt),
+		errors.Is(err, vector.ErrCorruptMatrixFile),
 		errors.Is(err, hnsw.ErrCorruptGraph):
 		if err == generationformat.ErrCorrupt ||
-			err == hnswformat.ErrCorrupt ||
+			err == vector.ErrCorruptMatrixFile ||
 			err == hnsw.ErrCorruptGraph {
 			return ErrCorrupt
 		}
 		return fmt.Errorf("%w: %w", ErrCorrupt, err)
 	case errors.Is(err, generationformat.ErrUnsupportedVersion),
-		errors.Is(err, hnswformat.ErrUnsupportedVersion),
+		errors.Is(err, vector.ErrUnsupportedMatrixFileVersion),
 		errors.Is(err, hnsw.ErrUnsupportedGraphVersion):
 		if err == generationformat.ErrUnsupportedVersion ||
-			err == hnswformat.ErrUnsupportedVersion ||
+			err == vector.ErrUnsupportedMatrixFileVersion ||
 			err == hnsw.ErrUnsupportedGraphVersion {
 			return ErrUnsupportedVersion
 		}
 		return fmt.Errorf("%w: %w", ErrUnsupportedVersion, err)
 	case errors.Is(err, generationformat.ErrLimitExceeded),
-		errors.Is(err, hnswformat.ErrLimitExceeded),
+		errors.Is(err, vector.ErrMatrixFileLimitExceeded),
 		errors.Is(err, hnsw.ErrGraphLimitExceeded):
 		if err == generationformat.ErrLimitExceeded ||
-			err == hnswformat.ErrLimitExceeded ||
+			err == vector.ErrMatrixFileLimitExceeded ||
 			err == hnsw.ErrGraphLimitExceeded {
 			return ErrLimitExceeded
 		}

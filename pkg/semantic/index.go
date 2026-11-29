@@ -139,6 +139,16 @@ func (i *Index) View() *IndexView {
 	return view
 }
 
+// DocumentIDs returns each document in the current committed view exactly once.
+// Pending mutations are intentionally excluded. The order is unspecified.
+func (i *Index) DocumentIDs(ctx context.Context) ([]fts.DocID, error) {
+	view, err := i.viewForRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return view.DocumentIDs(ctx)
+}
+
 func (i *Index) viewForRead(ctx context.Context) (*IndexView, error) {
 	if ctx == nil {
 		return nil, vector.ErrNilContext
@@ -146,10 +156,7 @@ func (i *Index) viewForRead(ctx context.Context) (*IndexView, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	i.stateMu.RLock()
-	view := i.state.view
-	i.stateMu.RUnlock()
-	return view, nil
+	return i.View(), nil
 }
 
 type chunkValue struct {

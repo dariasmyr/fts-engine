@@ -16,7 +16,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/persistfs"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/hnswformat"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
@@ -62,7 +61,7 @@ func newSegmentStore(l layout, cfg settings) segmentStore {
 	return segmentStore{layout: l, limits: cfg.limits, checkpoints: cfg.checkpoints}
 }
 
-func (s segmentStore) put(ctx context.Context, index *hnsw.Index, maxK int) (generationformat.SegmentRef, error) {
+func (s segmentStore) put(ctx context.Context, index *hnsw.Index) (generationformat.SegmentRef, error) {
 	segmentTemp, err := os.MkdirTemp(s.layout.segments, ".tmp-seg-")
 	if err != nil {
 		return generationformat.SegmentRef{}, fmt.Errorf("semanticpersist: create segment temp: %w", err)
@@ -80,7 +79,7 @@ func (s segmentStore) put(ctx context.Context, index *hnsw.Index, maxK int) (gen
 	if index == nil || index.Matrix() == nil {
 		return generationformat.SegmentRef{}, ErrCorrupt
 	}
-	vectorsRef, err := s.writeVectors(ctx, filepath.Join(segmentTemp, vectorsFileName), index.Matrix(), maxK)
+	vectorsRef, err := s.writeVectors(ctx, filepath.Join(segmentTemp, vectorsFileName), index.Matrix())
 	if err != nil {
 		return generationformat.SegmentRef{}, err
 	}
@@ -118,7 +117,7 @@ func (s segmentStore) put(ctx context.Context, index *hnsw.Index, maxK int) (gen
 		return generationformat.SegmentRef{}, err
 	}
 	if _, err := os.Lstat(storedPath); err == nil {
-		if err := s.verify(ref); err != nil {
+		if err := s.verify(ctx, ref); err != nil {
 			return generationformat.SegmentRef{}, err
 		}
 		if err := persistfs.SyncDirectory(s.layout.segments); err != nil {
@@ -145,15 +144,15 @@ func (s segmentStore) put(ctx context.Context, index *hnsw.Index, maxK int) (gen
 	return ref, nil
 }
 
-func (s segmentStore) writeVectors(ctx context.Context, path string, source *vector.Matrix, maxK int) (generationformat.FileRef, error) {
+func (s segmentStore) writeVectors(ctx context.Context, path string, source *vector.Matrix) (generationformat.FileRef, error) {
 	ref, err := writeSegmentFile(path, func(writer io.Writer) (generationformat.FileRef, error) {
-		metadata, err := hnswformat.WriteVectorFile(ctx, writer, source, maxK, vectorFormatConfig(s.limits))
-		return metadata.FileRef, err
+		metadata, err := vector.WriteMatrixFile(ctx, writer, source, vectorFormatConfig(s.limits))
+		return generationformat.FileRef{Size: metadata.Size, SHA256: metadata.SHA256}, err
 	})
 	if err != nil {
 		return generationformat.FileRef{}, err
 	}
-	if ref.Size > s.limits.MaxFileBytes || ref.Size > s.limits.MaxVectorBytes+128 {
+	if ref.Size > s.limits.MaxFileBytes || ref.Size > s.limits.MaxVectorBytes+vector.MatrixFileOverhead {
 		return generationformat.FileRef{}, ErrLimitExceeded
 	}
 	return ref, nil
@@ -177,25 +176,19 @@ func writeSegmentFile(
 	path string,
 	write func(io.Writer) (generationformat.FileRef, error),
 ) (generationformat.FileRef, error) {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	var ref generationformat.FileRef
+	err := persistfs.WriteExclusiveFile(path, 0o600, func(writer io.Writer) error {
+		var err error
+		ref, err = write(writer)
+		return err
+	})
 	if err != nil {
-		return generationformat.FileRef{}, err
-	}
-	ref, writeErr := write(file)
-	if writeErr == nil {
-		writeErr = persistfs.SyncFile(file)
-	}
-	closeErr := file.Close()
-	if writeErr != nil {
-		return generationformat.FileRef{}, mapFormatError(writeErr)
-	}
-	if closeErr != nil {
-		return generationformat.FileRef{}, closeErr
+		return generationformat.FileRef{}, mapFormatError(err)
 	}
 	return ref, nil
 }
 
-func (s segmentStore) verify(ref generationformat.SegmentRef) error {
+func (s segmentStore) verify(ctx context.Context, ref generationformat.SegmentRef) error {
 	if !validObjectID(ref.ObjectID) || ref.ObjectID != segmentObjectID(ref.Vectors, ref.Graph) {
 		return ErrCorrupt
 	}
@@ -206,10 +199,10 @@ func (s segmentStore) verify(ref generationformat.SegmentRef) error {
 	if err := validateDirectory(path); err != nil {
 		return corruptMissingReference(err)
 	}
-	if err := verifyReferencedFile(filepath.Join(path, vectorsFileName), ref.Vectors, min(s.limits.MaxFileBytes, s.limits.MaxVectorBytes+128)); err != nil {
+	if err := verifyReferencedFile(ctx, filepath.Join(path, vectorsFileName), ref.Vectors, min(s.limits.MaxFileBytes, s.limits.MaxVectorBytes+vector.MatrixFileOverhead)); err != nil {
 		return err
 	}
-	if err := verifyReferencedFile(filepath.Join(path, graphFileName), ref.Graph, min(s.limits.MaxFileBytes, s.limits.MaxGraphBytes)); err != nil {
+	if err := verifyReferencedFile(ctx, filepath.Join(path, graphFileName), ref.Graph, min(s.limits.MaxFileBytes, s.limits.MaxGraphBytes)); err != nil {
 		return err
 	}
 	return persistfs.SyncDirectory(path)
@@ -230,11 +223,11 @@ func (s segmentStore) open(
 	if err := validateDirectory(path); err != nil {
 		return nil, corruptMissingReference(err)
 	}
-	vectorsData, err := readReferencedFileWithoutHash(filepath.Join(path, vectorsFileName), ref.Vectors, min(s.limits.MaxFileBytes, s.limits.MaxVectorBytes+128))
+	vectorsData, err := readReferencedFileWithoutHash(filepath.Join(path, vectorsFileName), ref.Vectors, min(s.limits.MaxFileBytes, s.limits.MaxVectorBytes+vector.MatrixFileOverhead))
 	if err != nil {
 		return nil, err
 	}
-	vectors, metadata, err := hnswformat.DecodeVectorFile(ctx, vectorsData, vectorFormatConfig(s.limits))
+	vectors, metadata, err := vector.DecodeMatrixFile(ctx, vectorsData, vectorFormatConfig(s.limits))
 	if err != nil {
 		return nil, mapFormatError(err)
 	}
@@ -290,7 +283,11 @@ func validateSegmentIndex(index *hnsw.Index, config semantic.IndexConfig, limits
 		return ErrLimitExceeded
 	}
 	vectorBytes, ok := format.CheckedMultiplyUint64(components, 4)
-	if !ok || vectorBytes > limits.MaxVectorBytes || limits.MaxFileBytes < 44 || vectorBytes > limits.MaxFileBytes-44 {
+	if !ok || vectorBytes > limits.MaxVectorBytes {
+		return ErrLimitExceeded
+	}
+	matrixFileBytes, err := vector.MatrixFileSize(length, dimensions)
+	if err != nil || matrixFileBytes > limits.MaxFileBytes {
 		return ErrLimitExceeded
 	}
 	directedLinks, ok := format.CheckedAddUint64(uint64(graphStats.Level0LinkCount), uint64(graphStats.UpperLinkCount))

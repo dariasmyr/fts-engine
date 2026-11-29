@@ -2,6 +2,7 @@ package semanticpersist
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/persistfs"
@@ -43,12 +44,20 @@ func RecoverGeneration(
 			return err
 		}
 
-		_, current, hasCurrent, err := operation.openCurrentGeneration(ctx, cfg)
-		if err != nil {
+		_, current, err := openCurrentGeneration(ctx, l, cfg)
+		hasCurrent := err == nil
+		if errors.Is(err, ErrCurrentMissing) {
+			err = nil
+		} else if err != nil {
 			return err
 		}
 		if hasCurrent {
-			if err := validateImmutableLineage(current.state, candidate.state); err != nil {
+			if err := validateImmutableLineage(
+				current.state,
+				candidate.state.ID,
+				candidate.state.Config,
+				candidate.state.Pipeline,
+			); err != nil {
 				return err
 			}
 		}

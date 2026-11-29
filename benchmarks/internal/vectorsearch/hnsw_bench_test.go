@@ -68,6 +68,21 @@ func BenchmarkANNAndExactReference(b *testing.B) {
 	})
 }
 
+func BenchmarkRunQuerySweeps(b *testing.B) {
+	config := DefaultConfig()
+	config.DatasetKinds = config.DatasetKinds[:1]
+	config.Metrics = config.Metrics[:1]
+	config.MaxNeighbors = config.MaxNeighbors[:1]
+	config.EfConstruction = config.EfConstruction[:1]
+	config.BuildSeeds = config.BuildSeeds[:1]
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := Run(context.Background(), config); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func benchmarkBuildConfig(dimensions, count int, metric vector.Metric) hnsw.BuildConfig {
 	return hnsw.BuildConfig{
 		MaxNeighbors: 4, EfConstruction: 32, Seed: 17,

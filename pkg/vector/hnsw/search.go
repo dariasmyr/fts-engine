@@ -114,7 +114,7 @@ func search(ctx context.Context, reader *Index, query []float32, value *vector.V
 		AppliedEfSearch:    request.appliedEfSearch,
 		Termination:        TerminationComplete,
 	}
-	complete := SearchResult{Hits: []Hit{}, Stats: stats}
+	complete := SearchResult{Hits: []vector.Hit{}, Stats: stats}
 	if vectorCount == 0 || request.allowedCount == 0 {
 		if err := ctx.Err(); err != nil {
 			return SearchResult{}, err

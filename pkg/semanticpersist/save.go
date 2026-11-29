@@ -247,8 +247,11 @@ func saveCommittedState(
 
 	return withStorageOperationResult(root, operationLayoutPrepare, func(operation *storageOperation) (uint64, error) {
 		l := operation.layout
-		head, current, hasCurrent, err := operation.openCurrentGeneration(ctx, cfg)
-		if err != nil {
+		head, current, err := openCurrentGeneration(ctx, l, cfg)
+		hasCurrent := err == nil
+		if errors.Is(err, ErrCurrentMissing) {
+			err = nil
+		} else if err != nil {
 			return 0, err
 		}
 		currentID := uint64(0)
@@ -259,7 +262,7 @@ func saveCommittedState(
 			return 0, ErrStaleGeneration
 		}
 		if hasCurrent {
-			if err := validateCommittedLineage(current.state, committed, pipeline); err != nil {
+			if err := validateImmutableLineage(current.state, committed.ID, committed.Config, pipeline); err != nil {
 				return 0, err
 			}
 		}
@@ -288,21 +291,6 @@ func saveCommittedState(
 		operation.markPublishedToStorage()
 		return generationID, nil
 	})
-}
-
-func readCurrent(
-	ctx context.Context,
-	l layout,
-	cfg settings,
-) (generationformat.Head, bool, error) {
-	head, err := newCurrentFile(l, cfg).read(ctx)
-	if errors.Is(err, ErrCurrentMissing) {
-		return generationformat.Head{}, false, nil
-	}
-	if err != nil {
-		return generationformat.Head{}, false, err
-	}
-	return head, true, nil
 }
 
 func reusableSegments(
@@ -353,18 +341,14 @@ func (w *generationWriter) write(
 	reused := false
 	for i, segment := range committed.Segments {
 		if ref, ok := w.reusable[segment.ID]; ok {
-			if err := segments.verify(ref); err != nil {
+			if err := segments.verify(ctx, ref); err != nil {
 				return 0, err
 			}
 			segmentRefs[i] = ref
 			reused = true
 			continue
 		}
-		ref, err := segments.put(
-			ctx,
-			segment.Index,
-			indexConfig.Operational.Search.MaxCandidateChunks,
-		)
+		ref, err := segments.put(ctx, segment.Index)
 		if err != nil {
 			return 0, err
 		}

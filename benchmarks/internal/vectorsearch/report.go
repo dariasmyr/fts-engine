@@ -115,6 +115,12 @@ type GraphStatsReport struct {
 	ZeroDegreeNodes  int   `json:"zero_degree_nodes"`
 }
 
+func (r GraphStatsReport) clone() GraphStatsReport {
+	r.LevelNodeCounts = slices.Clone(r.LevelNodeCounts)
+	r.LevelLinkCounts = slices.Clone(r.LevelLinkCounts)
+	return r
+}
+
 type StorageStatsReport struct {
 	VectorRows        int    `json:"vector_rows"`
 	GraphNodes        int    `json:"graph_nodes"`
@@ -155,7 +161,7 @@ type SearchOutcomeReport struct {
 	VisitLimitTerminationRate float64 `json:"visit_limit_termination_rate"`
 }
 
-func StrictRecallAtK(got, want []Hit, k int) float64 {
+func StrictRecallAtK(got, want []vector.Hit, k int) float64 {
 	if k <= 0 {
 		return 0
 	}

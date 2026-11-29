@@ -150,6 +150,41 @@ func TestServiceExportsDetachedCommittedState(t *testing.T) {
 	}
 }
 
+func TestServiceDocumentIDsUsesCommittedView(t *testing.T) {
+	t.Parallel()
+
+	encoder := &serviceTestEncoder{value: []float32{1, 0}}
+	index, err := semantic.NewIndex(serviceTestConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := NewService(index, encoder, encoder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := fts.Document{ID: "doc", Fields: map[string]fts.FieldData{fts.DefaultField: {Text: "x"}}}
+	if err := service.AddDocument(t.Context(), document); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := service.DocumentIDs(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 0 {
+		t.Fatalf("DocumentIDs() before Commit = %v, want empty", ids)
+	}
+	if err := service.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ids, err = service.DocumentIDs(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || ids[0] != document.ID {
+		t.Fatalf("DocumentIDs() after Commit = %v, want [%s]", ids, document.ID)
+	}
+}
+
 func TestServiceCommitWithStatePreservesPendingOnFailure(t *testing.T) {
 	encoder := &serviceTestEncoder{value: []float32{1, 0}}
 	index, err := semantic.NewIndex(serviceTestConfig())

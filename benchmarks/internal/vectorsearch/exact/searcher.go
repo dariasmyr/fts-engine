@@ -32,11 +32,6 @@ type ResultFilter interface {
 	TotalOrdinalCount() uint32
 }
 
-type Hit struct {
-	Ordinal  vector.Ordinal
-	Distance float64
-}
-
 type Stats struct {
 	VisitedNodes         int
 	DistanceComputations int
@@ -45,7 +40,7 @@ type Stats struct {
 }
 
 type Result struct {
-	Hits       []Hit
+	Hits       []vector.Hit
 	Stats      Stats
 	Incomplete bool
 }
@@ -128,7 +123,7 @@ func (s *Searcher) Search(ctx context.Context, query []float32, k int, options O
 			return Result{}, err
 		}
 		stats.DistanceComputations++
-		topK.add(Hit{Ordinal: ordinal, Distance: distance})
+		topK.add(vector.Hit{Ordinal: ordinal, Distance: distance})
 	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err

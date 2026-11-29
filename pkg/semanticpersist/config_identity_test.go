@@ -207,7 +207,7 @@ func TestValidateImmutableLineage(t *testing.T) {
 			pipeline := *base.Pipeline
 			candidate.Pipeline = &pipeline
 			test.mutate(&candidate)
-			if err := validateImmutableLineage(base, candidate); !errors.Is(err, test.want) {
+			if err := validateImmutableLineage(base, candidate.ID, candidate.Config, candidate.Pipeline); !errors.Is(err, test.want) {
 				t.Fatalf("validateImmutableLineage() error = %v, want %v", err, test.want)
 			}
 		})

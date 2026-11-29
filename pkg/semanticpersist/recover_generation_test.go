@@ -120,6 +120,34 @@ func TestRecoverGenerationRejectsCorruptCurrentWithoutPublishing(t *testing.T) {
 	}
 }
 
+func TestRecoverGenerationRejectsMissingCurrentManifestWithoutPublishing(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	generations := saveTestGenerations(t, ctx, root, newTestIndex(t), 2)
+	l := newLayout(root)
+	currentData, err := os.ReadFile(l.current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(l.manifest(generations[1].ID)); err != nil {
+		t.Fatal(err)
+	}
+
+	err = RecoverGeneration(ctx, root, RecoverOptions{Generation: generations[0]})
+	if !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("RecoverGeneration() error = %v, want ErrCorrupt", err)
+	}
+	after, err := os.ReadFile(l.current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(after, currentData) {
+		t.Fatal("CURRENT changed after rejected recovery")
+	}
+}
+
 func TestSaveContinuesAfterRecoveringOlderGeneration(t *testing.T) {
 	t.Parallel()
 

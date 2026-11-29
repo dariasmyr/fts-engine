@@ -8,35 +8,21 @@ import (
 
 func validateImmutableLineage(
 	current generationformat.IndexState,
-	candidate generationformat.IndexState,
+	candidateID semantic.IndexID,
+	candidateConfig semantic.IndexConfig,
+	candidatePipeline *service.PipelineConfig,
 ) error {
-	if current.ID != candidate.ID {
+	if current.ID != candidateID {
 		return ErrIndexIdentityMismatch
 	}
-	if current.Config != candidate.Config {
+	if current.Config != candidateConfig {
 		return ErrImmutableConfigMismatch
 	}
-	if (current.Pipeline == nil) != (candidate.Pipeline == nil) {
+	if (current.Pipeline == nil) != (candidatePipeline == nil) {
 		return ErrPersistenceModeMismatch
 	}
-	if current.Pipeline != nil && *current.Pipeline != *candidate.Pipeline {
+	if current.Pipeline != nil && *current.Pipeline != *candidatePipeline {
 		return ErrImmutableConfigMismatch
 	}
 	return nil
-}
-
-func validateCommittedLineage(
-	current generationformat.IndexState,
-	committed *semantic.CommittedIndexState,
-	pipeline *service.PipelineConfig,
-) error {
-	if committed == nil {
-		return ErrCorrupt
-	}
-	candidate := generationformat.IndexState{
-		ID:       committed.ID,
-		Config:   committed.Config,
-		Pipeline: pipeline,
-	}
-	return validateImmutableLineage(current, candidate)
 }

@@ -144,6 +144,32 @@ func TestBuiltinEncoderPreservesErrorsAndCancellation(t *testing.T) {
 	}
 }
 
+func TestBuiltinEncoderWithoutPrefixPreservesInputs(t *testing.T) {
+	t.Parallel()
+
+	var got []string
+	client, err := embedding.NewClient(embedding.Model{
+		ID: "model", Revision: "v1", Dimensions: 2, ContextTokens: 512,
+	}, func(_ context.Context, texts []string) ([][]float32, error) {
+		got = append([]string(nil), texts...)
+		return [][]float32{{1, 0}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits := InputLimits{MaxFields: 1, MaxSourceBytes: 16, MaxChunks: 1, MaxEmbeddingBytes: 8}
+	encoder, err := NewEncoder(EncoderConfig{Client: client, DocumentLimits: limits, QueryLimits: limits})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := encoder.EncodeQuery(t.Context(), "query"); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, []string{"query"}) {
+		t.Fatalf("embed inputs = %q, want [query]", got)
+	}
+}
+
 func builtinEncoderTestClient(t testing.TB, embed embedding.ClientFunc) embedding.Client {
 	t.Helper()
 	client, err := embedding.NewClient(embedding.Model{

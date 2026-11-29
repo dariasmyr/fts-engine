@@ -195,6 +195,7 @@ var architectureRules = []architectureRule{
 	},
 	repositoryRule(
 		rootModule+"/pkg/semanticpersist",
+		rootModule+"/internal/contextcheck",
 		rootModule+"/internal/format",
 		rootModule+"/internal/persistfs",
 		rootModule+"/pkg/chunk",
@@ -202,7 +203,6 @@ var architectureRules = []architectureRule{
 		rootModule+"/pkg/fts",
 		rootModule+"/pkg/semantic",
 		rootModule+"/pkg/semanticpersist/internal/generationformat",
-		rootModule+"/pkg/semanticpersist/internal/hnswformat",
 		rootModule+"/pkg/semanticpersist/internal/storage",
 		rootModule+"/pkg/vector",
 	),
@@ -230,20 +230,13 @@ var architectureRules = []architectureRule{
 		rule: "generationformat may use immutable domain value types but must contain wire-format logic only",
 		hint: "keep encoding and filesystem persistence orchestration outside generationformat",
 	},
-	{
-		owner:                     rootModule + "/pkg/semanticpersist/internal/hnswformat",
-		restrictRepositoryImports: true,
-		allowedRepositoryImports: []string{
-			rootModule + "/internal/contextcheck",
-			rootModule + "/internal/format",
-			rootModule + "/pkg/vector",
-		},
-		forbiddenImports: []string{"os", "path/filepath", "syscall"},
-		rule:             "hnswformat must contain wire-format logic only",
-		hint:             "move filesystem persistence orchestration into pkg/semanticpersist",
-	},
 	repositoryRule(rootModule+"/pkg/textproc", rootModule+"/pkg/fts"),
-	repositoryRule(rootModule+"/pkg/vector", rootModule+"/pkg/vector/internal/dot"),
+	repositoryRule(
+		rootModule+"/pkg/vector",
+		rootModule+"/internal/contextcheck",
+		rootModule+"/internal/format",
+		rootModule+"/pkg/vector/internal/dot",
+	),
 	repositoryRule(rootModule+"/internal/hnswgraph", rootModule+"/pkg/vector"),
 	repositoryRule(
 		rootModule+"/pkg/vector/hnsw",

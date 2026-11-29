@@ -27,12 +27,12 @@ func Inspect(ctx context.Context, root string, options LoadOptions) (StoredInfo,
 		return StoredInfo{}, err
 	}
 	return withStorageOperationResult(root, operationLayoutExisting, func(operation *storageOperation) (StoredInfo, error) {
-		persisted, generation, err := openCurrentGeneration(ctx, operation.layout, cfg)
+		head, persisted, err := openCurrentGeneration(ctx, operation.layout, cfg)
 		if err != nil {
 			return StoredInfo{}, err
 		}
 		info := StoredInfo{
-			Generation:  generation,
+			Generation:  Generation{ID: head.GenerationID},
 			IndexID:     persisted.state.ID,
 			IndexConfig: persisted.state.Config,
 		}

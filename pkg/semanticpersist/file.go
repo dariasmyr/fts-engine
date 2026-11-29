@@ -1,12 +1,14 @@
 package semanticpersist
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"io"
 	"math"
 	"os"
 
+	"github.com/dariasmyr/fts-engine/v2/internal/format"
 	"github.com/dariasmyr/fts-engine/v2/internal/persistfs"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
 )
@@ -25,6 +27,22 @@ func readReferencedFileWithoutHash(path string, ref generationformat.FileRef, li
 }
 
 func readReferencedFileData(path string, ref generationformat.FileRef, limit uint64, verifyHash bool) ([]byte, error) {
+	file, err := openReferencedFile(path, ref, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, int64(ref.Size)+1))
+	if err != nil {
+		return nil, err
+	}
+	if uint64(len(data)) != ref.Size || (verifyHash && sha256.Sum256(data) != ref.SHA256) {
+		return nil, ErrCorrupt
+	}
+	return data, nil
+}
+
+func openReferencedFile(path string, ref generationformat.FileRef, limit uint64) (*os.File, error) {
 	if ref.Size == 0 || ref.Size > limit || ref.Size >= math.MaxInt64 {
 		return nil, ErrLimitExceeded
 	}
@@ -42,38 +60,27 @@ func readReferencedFileData(path string, ref generationformat.FileRef, limit uin
 	if err != nil {
 		return nil, corruptMissingReference(err)
 	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, int64(ref.Size)+1))
+	openedInfo, err := file.Stat()
 	if err != nil {
+		_ = file.Close()
 		return nil, err
 	}
-	if uint64(len(data)) != ref.Size || (verifyHash && sha256.Sum256(data) != ref.SHA256) {
+	if !openedInfo.Mode().IsRegular() || openedInfo.Size() < 0 || uint64(openedInfo.Size()) != ref.Size {
+		_ = file.Close()
 		return nil, ErrCorrupt
 	}
-	return data, nil
+	return file, nil
 }
 
-func verifyReferencedFile(path string, ref generationformat.FileRef, limit uint64) error {
-	if ref.Size == 0 || ref.Size > limit || ref.Size >= math.MaxInt64 {
-		return ErrLimitExceeded
-	}
-	info, err := os.Lstat(path)
+func verifyReferencedFile(ctx context.Context, path string, ref generationformat.FileRef, limit uint64) error {
+	file, err := openReferencedFile(path, ref, limit)
 	if err != nil {
-		return corruptMissingReference(err)
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return ErrSymlink
-	}
-	if !info.Mode().IsRegular() || info.Size() < 0 || uint64(info.Size()) != ref.Size {
-		return ErrCorrupt
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return corruptMissingReference(err)
+		return err
 	}
 	hash := sha256.New()
 	buffer := make([]byte, 64<<10)
-	written, copyErr := io.CopyBuffer(hash, io.LimitReader(file, int64(ref.Size)+1), buffer)
+	reader := contextReader{ctx: ctx, reader: io.LimitReader(file, int64(ref.Size)+1)}
+	written, copyErr := io.CopyBuffer(hash, reader, buffer)
 	if copyErr == nil && (uint64(written) != ref.Size || !equalSHA256(hash.Sum(nil), ref.SHA256)) {
 		copyErr = ErrCorrupt
 	}
@@ -85,6 +92,18 @@ func verifyReferencedFile(path string, ref generationformat.FileRef, limit uint6
 		return copyErr
 	}
 	return closeErr
+}
+
+type contextReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r contextReader) Read(data []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(data)
 }
 
 func corruptMissingReference(err error) error {
@@ -104,19 +123,9 @@ func equalSHA256(sum []byte, expected [sha256.Size]byte) bool {
 }
 
 func writeDataFile(path string, data []byte) error {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	writeErr := persistfs.WriteAll(file, data)
-	if writeErr == nil {
-		writeErr = persistfs.SyncFile(file)
-	}
-	closeErr := file.Close()
-	if writeErr != nil {
-		return writeErr
-	}
-	return closeErr
+	return persistfs.WriteExclusiveFile(path, 0o600, func(writer io.Writer) error {
+		return format.WriteAll(writer, data)
+	})
 }
 
 func writeTemporaryData(dir, pattern string, data []byte) (string, error) {
@@ -124,6 +133,6 @@ func writeTemporaryData(dir, pattern string, data []byte) (string, error) {
 		dir,
 		pattern,
 		persistfs.TempFileOptions{Sync: true},
-		func(writer io.Writer) error { return persistfs.WriteAll(writer, data) },
+		func(writer io.Writer) error { return format.WriteAll(writer, data) },
 	)
 }

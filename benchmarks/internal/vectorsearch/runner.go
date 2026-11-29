@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/dariasmyr/fts-engine/v2/benchmarks/internal/vectorsearch/exact"
@@ -11,7 +12,10 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
-const BuildPathProduction = "hnsw.Build"
+const (
+	buildOrderAscending = "ascending"
+	buildPathProduction = "hnsw.Build"
+)
 
 type Config struct {
 	DatasetKinds        []DatasetKind
@@ -27,7 +31,6 @@ type Config struct {
 	EfConstruction      []int
 	EfSearch            []int
 	BuildSeeds          []uint64
-	BuildOrders         []BuildOrder
 	FilterSelectivities []float64
 	FilterSeed          uint64
 	VisitLimit          int
@@ -55,7 +58,13 @@ type buildTiming struct {
 type truthSweep struct {
 	filter resultFilter
 	report FilterParametersReport
-	hits   [][]Hit
+	hits   [][]vector.Hit
+}
+
+type indexStatsReport struct {
+	build   BuildInfoReport
+	graph   GraphStatsReport
+	storage StorageStatsReport
 }
 
 func DefaultConfig() Config {
@@ -73,7 +82,6 @@ func DefaultConfig() Config {
 		EfConstruction:      []int{32, 64},
 		EfSearch:            []int{16, 32, 64},
 		BuildSeeds:          []uint64{1, 2},
-		BuildOrders:         []BuildOrder{{Name: "ascending"}},
 		FilterSelectivities: []float64{1, 0.5, 0.1, 0.01, 0.001},
 		FilterSeed:          1,
 		VisitLimit:          1_000,
@@ -88,7 +96,7 @@ func Run(ctx context.Context, config Config) (Report, error) {
 		return Report{}, err
 	}
 	report := Report{SchemaVersion: SchemaVersion, Benchmark: BenchmarkName}
-	builds := len(config.DatasetKinds) * len(config.Metrics) * len(config.MaxNeighbors) * len(config.EfConstruction) * len(config.BuildSeeds) * len(config.BuildOrders)
+	builds := len(config.DatasetKinds) * len(config.Metrics) * len(config.MaxNeighbors) * len(config.EfConstruction) * len(config.BuildSeeds)
 	buildNumber := 0
 	for _, kind := range config.DatasetKinds {
 		dataset, err := GenerateDataset(DatasetConfig{
@@ -108,17 +116,15 @@ func Run(ctx context.Context, config Config) (Report, error) {
 			if err != nil {
 				return Report{}, err
 			}
-			for _, order := range config.BuildOrders {
-				for _, maxNeighbors := range config.MaxNeighbors {
-					for _, efConstruction := range config.EfConstruction {
-						for _, seed := range config.BuildSeeds {
-							buildNumber++
-							runs, err := runBuild(ctx, config, dataset, metric, order, searcher, truth, maxNeighbors, efConstruction, seed, buildNumber, builds)
-							if err != nil {
-								return Report{}, err
-							}
-							report.Runs = append(report.Runs, runs...)
+			for _, maxNeighbors := range config.MaxNeighbors {
+				for _, efConstruction := range config.EfConstruction {
+					for _, seed := range config.BuildSeeds {
+						buildNumber++
+						runs, err := runBuild(ctx, config, dataset, metric, searcher, truth, maxNeighbors, efConstruction, seed, buildNumber, builds)
+						if err != nil {
+							return Report{}, err
 						}
+						report.Runs = append(report.Runs, runs...)
 					}
 				}
 			}
@@ -127,7 +133,7 @@ func Run(ctx context.Context, config Config) (Report, error) {
 	return report, nil
 }
 
-func runBuild(ctx context.Context, config Config, dataset Dataset, metric vector.Metric, order BuildOrder, searcher *exact.Searcher, truth []truthSweep, maxNeighbors, efConstruction int, seed uint64, buildNumber, builds int) ([]RunReport, error) {
+func runBuild(ctx context.Context, config Config, dataset Dataset, metric vector.Metric, searcher *exact.Searcher, truth []truthSweep, maxNeighbors, efConstruction int, seed uint64, buildNumber, builds int) ([]RunReport, error) {
 	hnswConfig := hnsw.Config{
 		Build: hnsw.BuildConfig{
 			MaxNeighbors: maxNeighbors, EfConstruction: efConstruction, Seed: seed,
@@ -138,9 +144,14 @@ func runBuild(ctx context.Context, config Config, dataset Dataset, metric vector
 	}
 	progress := Progress{
 		Dataset: dataset.Config.Kind, Metric: metric.String(), Build: buildNumber, Builds: builds,
-		MaxNeighbors: maxNeighbors, EfConstruction: efConstruction, Seed: seed, Order: order,
+		MaxNeighbors: maxNeighbors, EfConstruction: efConstruction, Seed: seed,
+		Order: BuildOrder{Name: buildOrderAscending}, BuildPath: buildPathProduction,
 	}
-	reader, buildPath, timing, err := buildReader(ctx, searcher, order, hnswConfig, progress, config.Progress)
+	reader, timing, err := buildReader(ctx, searcher, hnswConfig, progress, config.Progress)
+	if err != nil {
+		return nil, err
+	}
+	indexStats, err := benchmarkIndexStats(reader)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +159,7 @@ func runBuild(ctx context.Context, config Config, dataset Dataset, metric vector
 	runs := make([]RunReport, 0, len(config.EfSearch)*len(truth))
 	for _, configuredEfSearch := range config.EfSearch {
 		for _, filteredTruth := range truth {
-			run, err := runQueries(ctx, config, dataset, metric, order, buildPath, reader, filteredTruth, hnswConfig, timing, configuredEfSearch)
+			run, err := runQueries(ctx, config, dataset, metric, reader, filteredTruth, hnswConfig, timing, indexStats, configuredEfSearch)
 			if err != nil {
 				return nil, err
 			}
@@ -158,18 +169,10 @@ func runBuild(ctx context.Context, config Config, dataset Dataset, metric vector
 	return runs, nil
 }
 
-func buildReader(ctx context.Context, searcher *exact.Searcher, order BuildOrder, config hnsw.Config, progress Progress, callback func(Progress)) (*hnsw.Index, string, buildTiming, error) {
-	buildPath := BuildPathProduction
-	progress.BuildPath = buildPath
+func buildReader(ctx context.Context, searcher *exact.Searcher, config hnsw.Config, progress Progress, callback func(Progress)) (*hnsw.Index, buildTiming, error) {
 	var callbackDuration time.Duration
 	started := time.Now()
-	var reader *hnsw.Index
-	var err error
-	if order.Name != "ascending" {
-		err = fmt.Errorf("vectorsearch: unknown build order %q", order.Name)
-	} else {
-		reader, err = hnsw.Build(ctx, searcher.Store(), config)
-	}
+	reader, err := hnsw.Build(ctx, searcher.Store(), config)
 	if callback != nil {
 		callbackStarted := time.Now()
 		callback(progress)
@@ -183,9 +186,9 @@ func buildReader(ctx context.Context, searcher *exact.Searcher, order BuildOrder
 		timing.Duration = 0
 	}
 	if err != nil {
-		return nil, buildPath, timing, fmt.Errorf("vectorsearch: %s build: %w", buildPath, err)
+		return nil, timing, fmt.Errorf("vectorsearch: %s build: %w", buildPathProduction, err)
 	}
-	return reader, buildPath, timing, nil
+	return reader, timing, nil
 }
 
 func ordinalOrder(count int, seed uint64) []int {
@@ -198,7 +201,7 @@ func ordinalOrder(count int, seed uint64) []int {
 	return order
 }
 
-func runQueries(ctx context.Context, config Config, dataset Dataset, metric vector.Metric, order BuildOrder, buildPath string, reader *hnsw.Index, truth truthSweep, hnswConfig hnsw.Config, timing buildTiming, configuredEfSearch int) (RunReport, error) {
+func runQueries(ctx context.Context, config Config, dataset Dataset, metric vector.Metric, reader *hnsw.Index, truth truthSweep, hnswConfig hnsw.Config, timing buildTiming, indexStats indexStatsReport, configuredEfSearch int) (RunReport, error) {
 	latencies := make([]time.Duration, len(dataset.Queries))
 	var recall, documentRecall, exactDocuments, annDocuments float64
 	var visited, expanded, distances, rejected, incomplete, visitLimit int
@@ -211,11 +214,10 @@ func runQueries(ctx context.Context, config Config, dataset Dataset, metric vect
 		if err != nil {
 			return RunReport{}, fmt.Errorf("vectorsearch: search query %d: %w", i, err)
 		}
-		annHits := hnswHits(result.Hits)
-		recall += StrictRecallAtK(annHits, truth.hits[i], config.K)
-		documentRecall += DocumentRecallAtK(annHits, truth.hits[i], config.K, config.ChunksPerDocument)
+		recall += StrictRecallAtK(result.Hits, truth.hits[i], config.K)
+		documentRecall += DocumentRecallAtK(result.Hits, truth.hits[i], config.K, config.ChunksPerDocument)
 		exactDocuments += float64(documentCardinality(truth.hits[i], config.K, config.ChunksPerDocument))
-		annDocuments += float64(documentCardinality(annHits, config.K, config.ChunksPerDocument))
+		annDocuments += float64(documentCardinality(result.Hits, config.K, config.ChunksPerDocument))
 		visited += result.Stats.VisitedNodes
 		expanded += result.Stats.ExpandedNodes
 		distances += result.Stats.DistanceComputations
@@ -229,7 +231,6 @@ func runQueries(ctx context.Context, config Config, dataset Dataset, metric vect
 		}
 	}
 	count := float64(len(dataset.Queries))
-	buildInfo, graph, storage := benchmarkIndexStats(reader)
 	run := RunReport{
 		Dataset: DatasetReport{
 			Kind: dataset.Config.Kind, Hash: dataset.Hash, Metric: metric.String(), Dimensions: dataset.Config.Dimensions,
@@ -237,36 +238,24 @@ func runQueries(ctx context.Context, config Config, dataset Dataset, metric vect
 			GeneratorVersion: SyntheticGeneratorVersion, ChunksPerDocument: dataset.Config.ChunksPerDocument,
 			DocumentCount: (len(dataset.Vectors) + dataset.Config.ChunksPerDocument - 1) / dataset.Config.ChunksPerDocument,
 		},
-		BuildOrder: order,
-		BuildPath:  buildPath,
+		BuildOrder: BuildOrder{Name: buildOrderAscending},
+		BuildPath:  buildPathProduction,
 		BuildParameters: BuildParameters{
 			Dimensions: dataset.Config.Dimensions, Metric: metric.String(), MaxVectors: config.VectorCount,
 			MaxVectorBytes: uint64(config.VectorCount) * uint64(dataset.Config.Dimensions) * 4, MaxNeighbors: hnswConfig.Build.MaxNeighbors,
 			EfConstruction: hnswConfig.Build.EfConstruction, Seed: hnswConfig.Build.Seed,
 		},
-		BuildInfo: BuildInfoReport{
-			BuildVersion: buildInfo.BuildVersion, LevelGeneratorVersion: buildInfo.LevelGeneratorVersion,
-			MaxNeighbors: buildInfo.MaxNeighbors, LevelZeroMaxNeighbors: buildInfo.LevelZeroMaxNeighbors,
-			EfConstruction: buildInfo.EfConstruction, Seed: buildInfo.Seed,
-		},
+		BuildInfo: indexStats.build,
 		SearchParameters: SearchParameters{
-			DefaultEfSearch: hnswConfig.Search.EfSearch, MaxEfSearch: maxSlice(config.EfSearch),
+			DefaultEfSearch: hnswConfig.Search.EfSearch, MaxEfSearch: slices.Max(config.EfSearch),
 			DefaultVisitLimit: hnswConfig.Search.VisitLimit, MaxVisitLimit: config.VisitLimit, MaxK: config.K,
 		},
 		Request: RequestParameters{
 			K: config.K, ConfiguredEfSearch: configuredEfSearch, AppliedEfSearch: appliedEfSearch,
 			VisitLimit: config.VisitLimit, ResultFilter: truth.report,
 		},
-		GraphStats: GraphStatsReport{
-			NodeCount: graph.NodeCount, VectorCount: graph.VectorCount, MaxLevel: graph.MaxLevel,
-			LevelNodeCounts: graph.LevelNodeCounts, LevelLinkCounts: graph.LevelLinkCounts,
-			ReachableNodes: graph.ReachableNodes, UnreachableNodes: graph.UnreachableNodes, ZeroDegreeNodes: graph.ZeroDegreeNodes,
-		},
-		StorageStats: StorageStatsReport{
-			VectorRows: storage.VectorRows, GraphNodes: storage.GraphNodes, LevelPlacements: storage.LevelPlacements,
-			DirectedLinks: storage.DirectedLinks, VectorBytes: storage.VectorBytes, NodeMetadataBytes: storage.NodeMetadataBytes,
-			OffsetBytes: storage.OffsetBytes, LinkBytes: storage.LinkBytes, GraphFileBytes: storage.GraphFileBytes, TotalBytes: storage.TotalBytes,
-		},
+		GraphStats:      indexStats.graph.clone(),
+		StorageStats:    indexStats.storage,
 		BuildDurationNS: timing.Duration.Nanoseconds(), BuildWallDurationNS: timing.WallDuration.Nanoseconds(),
 		ProgressCallbackDurationNS: timing.ProgressDuration.Nanoseconds(),
 		Latency: LatencyReport{
@@ -297,13 +286,13 @@ func exactTruthSweeps(ctx context.Context, searcher *exact.Searcher, queries [][
 		if err != nil {
 			return nil, err
 		}
-		hits := make([][]Hit, len(queries))
+		hits := make([][]vector.Hit, len(queries))
 		for i, query := range queries {
 			result, err := searcher.Search(ctx, query, searcher.Len(), exact.Options{ResultFilter: filter})
 			if err != nil {
 				return nil, fmt.Errorf("vectorsearch: exact query %d at selectivity %g: %w", i, selectivity, err)
 			}
-			hits[i] = exactHits(result.Hits)
+			hits[i] = result.Hits
 		}
 		truth = append(truth, truthSweep{filter: filter, report: report, hits: hits})
 	}
@@ -334,7 +323,7 @@ func deterministicFilter(count int, selectivity float64, seed uint64) (resultFil
 	return filter, report, nil
 }
 
-func DocumentRecallAtK(got, want []Hit, k, chunksPerDocument int) float64 {
+func DocumentRecallAtK(got, want []vector.Hit, k, chunksPerDocument int) float64 {
 	if k <= 0 || chunksPerDocument <= 0 {
 		return 0
 	}
@@ -352,13 +341,13 @@ func DocumentRecallAtK(got, want []Hit, k, chunksPerDocument int) float64 {
 	return float64(matches) / float64(len(wantDocuments))
 }
 
-func documentCardinality(hits []Hit, k, chunksPerDocument int) int {
+func documentCardinality(hits []vector.Hit, k, chunksPerDocument int) int {
 	return len(topDocumentSet(hits, k, chunksPerDocument))
 }
 
 // topDocumentSet groups the distance-ordered chunk stream by the best chunk per
 // document, then retains the first k documents.
-func topDocumentSet(hits []Hit, k, chunksPerDocument int) map[int]struct{} {
+func topDocumentSet(hits []vector.Hit, k, chunksPerDocument int) map[int]struct{} {
 	documents := make(map[int]struct{}, min(k, len(hits)))
 	for _, hit := range hits {
 		documents[int(hit.Ordinal)/chunksPerDocument] = struct{}{}
@@ -387,11 +376,6 @@ func validateConfig(config Config) error {
 			return fmt.Errorf("vectorsearch: invalid metric %d", metric)
 		}
 	}
-	for _, order := range config.BuildOrders {
-		if order.Name != "ascending" {
-			return fmt.Errorf("vectorsearch: unknown build order %q", order.Name)
-		}
-	}
 	for _, maxNeighbors := range config.MaxNeighbors {
 		for _, efConstruction := range config.EfConstruction {
 			if maxNeighbors < 2 || efConstruction < maxNeighbors {
@@ -415,19 +399,15 @@ func validateConfig(config Config) error {
 func configListsEmpty(config Config) bool {
 	return len(config.DatasetKinds) == 0 || len(config.Metrics) == 0 || len(config.MaxNeighbors) == 0 ||
 		len(config.EfConstruction) == 0 || len(config.EfSearch) == 0 || len(config.BuildSeeds) == 0 ||
-		len(config.BuildOrders) == 0 || len(config.FilterSelectivities) == 0
+		len(config.FilterSelectivities) == 0
 }
 
-func maxSlice(values []int) int {
-	maximum := values[0]
-	for _, value := range values[1:] {
-		maximum = max(maximum, value)
-	}
-	return maximum
-}
-
-func benchmarkIndexStats(index *hnsw.Index) (BuildInfoReport, GraphStatsReport, StorageStatsReport) {
+func benchmarkIndexStats(index *hnsw.Index) (indexStatsReport, error) {
 	diagnostics := index.Diagnostics()
+	graphFileBytes, err := hnsw.GraphFileSize(diagnostics.Graph)
+	if err != nil {
+		return indexStatsReport{}, fmt.Errorf("vectorsearch: graph file size: %w", err)
+	}
 	build := BuildInfoReport{
 		BuildVersion:          diagnostics.Build.BuildVersion,
 		LevelGeneratorVersion: diagnostics.Build.LevelGeneratorVersion,
@@ -455,8 +435,9 @@ func benchmarkIndexStats(index *hnsw.Index) (BuildInfoReport, GraphStatsReport, 
 		NodeMetadataBytes: diagnostics.NodeMetadataBytes,
 		OffsetBytes:       diagnostics.OffsetBytes,
 		LinkBytes:         diagnostics.LinkBytes,
+		GraphFileBytes:    graphFileBytes,
 		TotalBytes: diagnostics.VectorBytes + diagnostics.NodeMetadataBytes +
 			diagnostics.OffsetBytes + diagnostics.LinkBytes,
 	}
-	return build, graphStats, storage
+	return indexStatsReport{build: build, graph: graphStats, storage: storage}, nil
 }

@@ -20,14 +20,16 @@ type SegmentState struct {
 	Index         *hnsw.Index
 }
 
-func (s *segment) exportState(words []uint64) SegmentState {
+// exportState takes ownership of livenessWords. Callers must pass detached
+// storage; Rows still requires a copy because the segment retains its slice.
+func (s *segment) exportState(livenessWords []uint64) SegmentState {
 	if s == nil {
 		return SegmentState{}
 	}
 	return SegmentState{
 		ID:            s.id,
 		Rows:          append([]VectorRow(nil), s.rows...),
-		LivenessWords: append([]uint64(nil), words...),
+		LivenessWords: livenessWords,
 		Index:         s.index,
 	}
 }

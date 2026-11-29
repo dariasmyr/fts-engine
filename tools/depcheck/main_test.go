@@ -18,6 +18,14 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 
 	packages := []listedPackage{
 		{
+			ImportPath: rootModule + "/pkg/vector",
+			Imports: []string{
+				rootModule + "/internal/contextcheck",
+				rootModule + "/internal/format",
+				rootModule + "/pkg/vector/internal/dot",
+			},
+		},
+		{
 			ImportPath: rootModule + "/pkg/embedding/ollama",
 			Imports: []string{
 				rootModule + "/pkg/embedding",
@@ -67,7 +75,6 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 				rootModule + "/pkg/embedding",
 				rootModule + "/pkg/semantic",
 				rootModule + "/pkg/semanticpersist/internal/generationformat",
-				rootModule + "/pkg/semanticpersist/internal/hnswformat",
 				rootModule + "/pkg/semanticpersist/internal/storage",
 				rootModule + "/pkg/vector/hnsw",
 			},
@@ -88,14 +95,6 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 				rootModule + "/pkg/semantic",
 				rootModule + "/pkg/semantic/service",
 				rootModule + "/pkg/vector",
-			},
-		},
-		{
-			ImportPath: rootModule + "/pkg/semanticpersist/internal/hnswformat",
-			Imports: []string{
-				"io",
-				rootModule + "/internal/format",
-				rootModule + "/pkg/vector/hnsw",
 			},
 		},
 	}
@@ -179,12 +178,6 @@ func TestArchitectureRulesRejectForbiddenEdges(t *testing.T) {
 			from: rootModule + "/pkg/semanticpersist/internal/generationformat",
 			to:   rootModule + "/pkg/semantic/encoding",
 			rule: "generationformat",
-		},
-		{
-			name: "hnsw format to publication primitives",
-			from: rootModule + "/pkg/semanticpersist/internal/hnswformat",
-			to:   rootModule + "/internal/persistfs",
-			rule: "hnswformat",
 		},
 	}
 

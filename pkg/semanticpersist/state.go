@@ -2,6 +2,7 @@ package semanticpersist
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
@@ -92,7 +93,7 @@ func restoreIndex(
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, ErrCorrupt
+		return nil, fmt.Errorf("%w: restore semantic index: %v", ErrCorrupt, err)
 	}
 	return index, nil
 }

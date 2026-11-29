@@ -67,15 +67,11 @@ func pruneLocked(ctx context.Context, l layout, retainGenerations int, cfg setti
 		}
 	}()
 
-	head, err := newCurrentFile(l, cfg).read(ctx)
-	if err != nil {
-		return result, err
-	}
 	generations := newGenerationFiles(l, cfg)
 	segments := newSegmentStore(l, cfg)
-	current, err := generations.open(ctx, head.GenerationID, &head.ManifestHash)
+	head, current, err := openCurrentGeneration(ctx, l, cfg)
 	if err != nil {
-		return result, corruptMissingReference(err)
+		return result, err
 	}
 	if err := validatePruneGeneration(ctx, current, segments); err != nil {
 		return result, corruptMissingReference(err)
@@ -231,7 +227,7 @@ func validatePruneGeneration(ctx context.Context, generation persistedGeneration
 				return err
 			}
 		}
-		if err := store.verify(ref); err != nil {
+		if err := store.verify(ctx, ref); err != nil {
 			return err
 		}
 	}

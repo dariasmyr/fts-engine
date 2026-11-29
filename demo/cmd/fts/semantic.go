@@ -110,9 +110,13 @@ func populateSemanticDocuments(
 	var before runtime.MemStats
 	runtime.ReadMemStats(&before)
 
-	existingIDs, err := semanticDocumentIDs(ctx, runtimeState.service)
+	committedIDs, err := runtimeState.service.DocumentIDs(ctx)
 	if err != nil {
 		return fmt.Errorf("inspect committed semantic documents: %w", err)
+	}
+	existingIDs := make(map[pkgfts.DocID]struct{}, len(committedIDs))
+	for _, documentID := range committedIDs {
+		existingIDs[documentID] = struct{}{}
 	}
 	missing := make([]models.Document, 0, len(documents)-min(len(documents), len(existingIDs)))
 	for _, document := range documents {
@@ -278,27 +282,6 @@ sendLoop:
 		return fmt.Errorf("embed semantic document after %d new documents: %w", indexed.Load(), firstErr)
 	}
 	return workerCtx.Err()
-}
-
-func semanticDocumentIDs(ctx context.Context, semanticService *service.Service) (map[pkgfts.DocID]struct{}, error) {
-	state, err := semanticService.ExportState(ctx)
-	if err != nil {
-		return nil, err
-	}
-	documentIDs := make(map[pkgfts.DocID]struct{})
-	for _, segment := range state.Segments {
-		for ordinal, row := range segment.Rows {
-			if livenessAllows(segment.LivenessWords, ordinal) {
-				documentIDs[row.Chunk.DocID] = struct{}{}
-			}
-		}
-	}
-	return documentIDs, nil
-}
-
-func livenessAllows(words []uint64, ordinal int) bool {
-	word := ordinal / 64
-	return word >= 0 && word < len(words) && words[word]&(uint64(1)<<uint(ordinal%64)) != 0
 }
 
 func addSemanticDocument(ctx context.Context, semanticService *service.Service, document models.Document) error {

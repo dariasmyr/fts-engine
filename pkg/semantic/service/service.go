@@ -76,6 +76,12 @@ func (s *Service) IndexConfig() semantic.IndexConfig {
 	return s.index.Config()
 }
 
+// DocumentIDs returns each document in the committed semantic view exactly
+// once. Pending mutations are intentionally excluded. The order is unspecified.
+func (s *Service) DocumentIDs(ctx context.Context) ([]fts.DocID, error) {
+	return s.index.DocumentIDs(ctx)
+}
+
 // ExportState returns a detached persistence-neutral copy of the committed
 // index state. Pending mutations must be committed first.
 func (s *Service) ExportState(ctx context.Context) (*semantic.CommittedIndexState, error) {
@@ -162,7 +168,7 @@ func (s *Service) SearchDocumentsWithConfig(
 	maxResultCount int,
 	config semantic.QueryConfig,
 ) (semantic.DocumentSearchResult, error) {
-	if err := s.validateSearchRequest(ctx, maxResultCount, config); err != nil {
+	if err := s.index.ValidateSearchRequest(ctx, maxResultCount, config); err != nil {
 		return semantic.DocumentSearchResult{}, err
 	}
 
@@ -196,7 +202,7 @@ func (s *Service) SearchWithConfig(
 	maxResultCount int,
 	config semantic.QueryConfig,
 ) (semantic.DocumentSearchResult, error) {
-	if err := s.validateSearchRequest(ctx, maxResultCount, config); err != nil {
+	if err := s.index.ValidateSearchRequest(ctx, maxResultCount, config); err != nil {
 		return semantic.DocumentSearchResult{}, err
 	}
 	queries, err := s.queryEncoder.EncodeQuery(ctx, query)
@@ -204,16 +210,6 @@ func (s *Service) SearchWithConfig(
 		return semantic.DocumentSearchResult{}, err
 	}
 	return s.index.Search(ctx, queries, maxResultCount, config)
-}
-
-func (s *Service) validateSearchRequest(ctx context.Context, maxResultCount int, config semantic.QueryConfig) error {
-	if ctx == nil {
-		return vector.ErrNilContext
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return s.index.ValidateSearchRequest(ctx, maxResultCount, config)
 }
 
 // Commit publishes pending document mutations to the in-memory searchable view.

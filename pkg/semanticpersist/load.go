@@ -20,7 +20,7 @@ func Load(
 	}
 
 	loaded, err := withStorageOperationResult(root, operationLayoutExisting, func(operation *storageOperation) (loadOperationResult, error) {
-		persisted, generation, err := openCurrentGeneration(ctx, operation.layout, cfg)
+		head, persisted, err := openCurrentGeneration(ctx, operation.layout, cfg)
 		if err != nil {
 			return loadOperationResult{}, err
 		}
@@ -34,7 +34,7 @@ func Load(
 		}
 		return loadOperationResult{
 			index:      index,
-			generation: generation,
+			generation: Generation{ID: head.GenerationID},
 		}, nil
 	})
 	if err != nil {
@@ -54,26 +54,6 @@ func prepareLoad(ctx context.Context, root string, options LoadOptions) (setting
 		return settings{}, ErrCorrupt
 	}
 	return newSettings(options.Limits)
-}
-
-func openCurrentGeneration(
-	ctx context.Context,
-	l layout,
-	cfg settings,
-) (persistedGeneration, Generation, error) {
-	head, err := newCurrentFile(l, cfg).read(ctx)
-	if err != nil {
-		return persistedGeneration{}, Generation{}, err
-	}
-	persisted, err := newGenerationFiles(l, cfg).open(
-		ctx,
-		head.GenerationID,
-		&head.ManifestHash,
-	)
-	if err != nil {
-		return persistedGeneration{}, Generation{}, corruptMissingReference(err)
-	}
-	return persisted, Generation{ID: head.GenerationID}, nil
 }
 
 type loadOperationResult struct {

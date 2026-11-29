@@ -74,8 +74,8 @@ func TestDuplicateDatasetContainsDuplicatesAndHeldOutQueries(t *testing.T) {
 }
 
 func TestStrictRecallAtKUsesOrdinalIntersectionAndStrictDenominator(t *testing.T) {
-	want := []Hit{{Ordinal: 1}, {Ordinal: 2}, {Ordinal: 3}, {Ordinal: 4}}
-	got := []Hit{{Ordinal: 4}, {Ordinal: 2}, {Ordinal: 9}}
+	want := []vector.Hit{{Ordinal: 1}, {Ordinal: 2}, {Ordinal: 3}, {Ordinal: 4}}
+	got := []vector.Hit{{Ordinal: 4}, {Ordinal: 2}, {Ordinal: 9}}
 	if recall := StrictRecallAtK(got, want, 4); recall != 0.5 {
 		t.Fatalf("recall = %v, want 0.5", recall)
 	}
@@ -117,8 +117,8 @@ func TestDeterministicFilterSelectivityAndNesting(t *testing.T) {
 }
 
 func TestDocumentRecallAndCardinality(t *testing.T) {
-	want := []Hit{{Ordinal: 0}, {Ordinal: 1}, {Ordinal: 4}, {Ordinal: 2}}
-	got := []Hit{{Ordinal: 1}, {Ordinal: 5}, {Ordinal: 8}}
+	want := []vector.Hit{{Ordinal: 0}, {Ordinal: 1}, {Ordinal: 4}, {Ordinal: 2}}
+	got := []vector.Hit{{Ordinal: 1}, {Ordinal: 5}, {Ordinal: 8}}
 	if recall := DocumentRecallAtK(got, want, 3, 2); recall != 2.0/3.0 {
 		t.Fatalf("document recall = %v, want %v", recall, 2.0/3.0)
 	}
@@ -164,7 +164,8 @@ func TestPercentileNearestRankWithoutMutatingInput(t *testing.T) {
 
 func TestReportJSON(t *testing.T) {
 	report := Report{SchemaVersion: SchemaVersion, Benchmark: BenchmarkName, Runs: []RunReport{{
-		Dataset: DatasetReport{Kind: DatasetUniform, Hash: "abc", Metric: "l2_squared", Dimensions: 4, VectorCount: 8, QueryCount: 2},
+		Dataset:      DatasetReport{Kind: DatasetUniform, Hash: "abc", Metric: "l2_squared", Dimensions: 4, VectorCount: 8, QueryCount: 2},
+		StorageStats: StorageStatsReport{GraphFileBytes: 123},
 		Request: RequestParameters{K: 2, ConfiguredEfSearch: 1, AppliedEfSearch: 2, VisitLimit: 8,
 			ResultFilter: FilterParametersReport{RequestedSelectivity: 1, EffectiveSelectivity: 1, EligibleOrdinals: 8, Method: "all_ordinals"}},
 		Mode: "hnsw_ann",
@@ -181,7 +182,8 @@ func TestReportJSON(t *testing.T) {
 	if err := json.Unmarshal(output.Bytes(), &decoded); err != nil {
 		t.Fatalf("invalid report JSON: %v\n%s", err, output.String())
 	}
-	if decoded.SchemaVersion != SchemaVersion || decoded.Benchmark != BenchmarkName || len(decoded.Runs) != 1 || decoded.Runs[0].Dataset.Hash != "abc" {
+	if decoded.SchemaVersion != SchemaVersion || decoded.Benchmark != BenchmarkName || len(decoded.Runs) != 1 ||
+		decoded.Runs[0].Dataset.Hash != "abc" || decoded.Runs[0].StorageStats.GraphFileBytes != 123 {
 		t.Fatalf("decoded report = %+v", decoded)
 	}
 }
@@ -215,10 +217,13 @@ func TestSmokeRunner(t *testing.T) {
 		EfConstruction:      []int{8},
 		EfSearch:            []int{1, 8},
 		BuildSeeds:          []uint64{7, 11},
-		BuildOrders:         []BuildOrder{{Name: "ascending"}},
 		FilterSelectivities: []float64{1, 0.5, 0.1, 0.01, 0.001},
 		FilterSeed:          5,
 		VisitLimit:          32,
+	}
+	var progress []Progress
+	config.Progress = func(update Progress) {
+		progress = append(progress, update)
 	}
 	report, err := Run(context.Background(), config)
 	if err != nil {
@@ -228,11 +233,20 @@ func TestSmokeRunner(t *testing.T) {
 	if len(report.Runs) != wantRuns {
 		t.Fatalf("runs = %d, want %d", len(report.Runs), wantRuns)
 	}
+	wantBuilds := len(config.DatasetKinds) * len(config.Metrics) * len(config.MaxNeighbors) * len(config.EfConstruction) * len(config.BuildSeeds)
+	if len(progress) != wantBuilds {
+		t.Fatalf("progress callbacks = %d, want %d", len(progress), wantBuilds)
+	}
+	for i, update := range progress {
+		if update.Build != i+1 || update.Builds != wantBuilds || update.Order.Name != buildOrderAscending || update.BuildPath != buildPathProduction {
+			t.Fatalf("progress %d = %+v", i, update)
+		}
+	}
 	for i, run := range report.Runs {
 		if run.Mode != "hnsw_ann" {
 			t.Fatalf("run %d did not force HNSW: %+v", i, run)
 		}
-		if run.BuildPath != BuildPathProduction || run.Dataset.GeneratorVersion != SyntheticGeneratorVersion {
+		if run.BuildOrder.Name != buildOrderAscending || run.BuildPath != buildPathProduction || run.Dataset.GeneratorVersion != SyntheticGeneratorVersion {
 			t.Fatalf("run %d provenance = path %q generator %q", i, run.BuildPath, run.Dataset.GeneratorVersion)
 		}
 		if run.Request.AppliedEfSearch != min(max(config.K, run.Request.ConfiguredEfSearch), config.VectorCount) {
@@ -240,6 +254,14 @@ func TestSmokeRunner(t *testing.T) {
 		}
 		if run.GraphStats.VectorCount != config.VectorCount || run.StorageStats.VectorRows != config.VectorCount {
 			t.Fatalf("run %d cardinality mismatch: graph=%+v storage=%+v", i, run.GraphStats, run.StorageStats)
+		}
+		if run.StorageStats.GraphFileBytes == 0 {
+			t.Fatalf("run %d graph file bytes = 0", i)
+		}
+		wantRAMBytes := run.StorageStats.VectorBytes + run.StorageStats.NodeMetadataBytes +
+			run.StorageStats.OffsetBytes + run.StorageStats.LinkBytes
+		if run.StorageStats.TotalBytes != wantRAMBytes {
+			t.Fatalf("run %d total bytes = %d, want RAM bytes %d", i, run.StorageStats.TotalBytes, wantRAMBytes)
 		}
 		if run.Quality.QueryCount != config.QueryCount || run.Quality.MeanRecallAtK < 0 || run.Quality.MeanRecallAtK > 1 {
 			t.Fatalf("run %d quality = %+v", i, run.Quality)
@@ -260,6 +282,58 @@ func TestSmokeRunner(t *testing.T) {
 	}
 }
 
+func TestRunReusesDiagnosticsWithoutAliasingReportSlices(t *testing.T) {
+	config := Config{
+		DatasetKinds:        []DatasetKind{DatasetUniform},
+		Metrics:             []vector.Metric{vector.MetricL2Squared},
+		Dimensions:          4,
+		VectorCount:         32,
+		QueryCount:          3,
+		DatasetSeed:         3,
+		ChunksPerDocument:   2,
+		K:                   3,
+		MaxNeighbors:        []int{2},
+		EfConstruction:      []int{8},
+		EfSearch:            []int{3, 8},
+		BuildSeeds:          []uint64{7},
+		FilterSelectivities: []float64{1, 0.5, 0.1},
+		FilterSeed:          5,
+		VisitLimit:          32,
+	}
+	report, err := Run(context.Background(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Runs) != len(config.EfSearch)*len(config.FilterSelectivities) {
+		t.Fatalf("runs = %d", len(report.Runs))
+	}
+	first := report.Runs[0]
+	for i, run := range report.Runs[1:] {
+		if run.BuildInfo != first.BuildInfo || run.StorageStats != first.StorageStats || !equalGraphStats(run.GraphStats, first.GraphStats) {
+			t.Fatalf("run %d build diagnostics differ: first=%+v run=%+v", i+1, first, run)
+		}
+	}
+	if len(report.Runs[0].GraphStats.LevelNodeCounts) == 0 || len(report.Runs[1].GraphStats.LevelNodeCounts) == 0 {
+		t.Fatal("graph level counts are empty")
+	}
+	want := report.Runs[1].GraphStats.LevelNodeCounts[0]
+	report.Runs[0].GraphStats.LevelNodeCounts[0]++
+	if got := report.Runs[1].GraphStats.LevelNodeCounts[0]; got != want {
+		t.Fatalf("mutating one run changed another: got %d, want %d", got, want)
+	}
+}
+
+func equalGraphStats(a, b GraphStatsReport) bool {
+	return a.NodeCount == b.NodeCount &&
+		a.VectorCount == b.VectorCount &&
+		a.MaxLevel == b.MaxLevel &&
+		slices.Equal(a.LevelNodeCounts, b.LevelNodeCounts) &&
+		slices.Equal(a.LevelLinkCounts, b.LevelLinkCounts) &&
+		a.ReachableNodes == b.ReachableNodes &&
+		a.UnreachableNodes == b.UnreachableNodes &&
+		a.ZeroDegreeNodes == b.ZeroDegreeNodes
+}
+
 func TestQualityGateSmokeRunner(t *testing.T) {
 	config := Config{
 		DatasetKinds:        []DatasetKind{DatasetUniform, DatasetClustered, DatasetDuplicate},
@@ -275,7 +349,6 @@ func TestQualityGateSmokeRunner(t *testing.T) {
 		EfConstruction:      []int{32},
 		EfSearch:            []int{64},
 		BuildSeeds:          []uint64{23},
-		BuildOrders:         []BuildOrder{{Name: "ascending"}},
 		FilterSelectivities: []float64{1},
 		FilterSeed:          7,
 		VisitLimit:          64,
@@ -300,28 +373,6 @@ func TestQualityGateSmokeRunner(t *testing.T) {
 	}
 }
 
-func TestBuildReaderRejectsUnsupportedOrder(t *testing.T) {
-	dataset, err := GenerateDataset(DatasetConfig{Kind: DatasetUniform, Dimensions: 3, Vectors: 24, Queries: 2, Seed: 8, ChunksPerDocument: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	searcher, err := exact.New(dataset.Vectors, 3, vector.MetricL2Squared, 3)
-	if err != nil {
-		t.Fatal(err)
-	}
-	config := hnsw.Config{
-		Build:  hnsw.BuildConfig{MaxNeighbors: 2, EfConstruction: 8, Seed: 4},
-		Search: hnsw.SearchConfig{EfSearch: 3, VisitLimit: 24},
-	}
-	_, path, _, err := buildReader(context.Background(), searcher, BuildOrder{Name: "shuffled"}, config, Progress{}, nil)
-	if err == nil {
-		t.Fatal("unsupported build order succeeded")
-	}
-	if path != BuildPathProduction {
-		t.Fatalf("build path = %q, want %q", path, BuildPathProduction)
-	}
-}
-
 func TestBuildTimingSeparatesProgressCallback(t *testing.T) {
 	dataset, err := GenerateDataset(DatasetConfig{Kind: DatasetUniform, Dimensions: 2, Vectors: 8, Queries: 1, Seed: 2})
 	if err != nil {
@@ -335,14 +386,14 @@ func TestBuildTimingSeparatesProgressCallback(t *testing.T) {
 		Build:  hnsw.BuildConfig{MaxNeighbors: 2, EfConstruction: 4, Seed: 1},
 		Search: hnsw.SearchConfig{EfSearch: 1, VisitLimit: 8},
 	}
-	_, path, timing, err := buildReader(context.Background(), searcher, BuildOrder{Name: "ascending"}, config, Progress{}, func(Progress) {
+	_, timing, err := buildReader(context.Background(), searcher, config, Progress{}, func(Progress) {
 		time.Sleep(100 * time.Microsecond)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if path != BuildPathProduction || timing.ProgressDuration <= 0 || timing.WallDuration < timing.ProgressDuration || timing.Duration != timing.WallDuration-timing.ProgressDuration {
-		t.Fatalf("build timing/path = %q %+v", path, timing)
+	if timing.ProgressDuration <= 0 || timing.WallDuration < timing.ProgressDuration || timing.Duration != timing.WallDuration-timing.ProgressDuration {
+		t.Fatalf("build timing = %+v", timing)
 	}
 }
 

@@ -28,12 +28,20 @@ func TestPositionalArgumentsRejected(t *testing.T) {
 	}
 }
 
+func TestBuildOrdersFlagIsRemoved(t *testing.T) {
+	var stderr bytes.Buffer
+	_, _, _, err := parseFlags([]string{"-build-orders=ascending"}, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "flag provided but not defined") {
+		t.Fatalf("build-orders error = %v", err)
+	}
+}
+
 func TestRunHonorsCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	args := []string{
 		"-datasets=uniform", "-metrics=l2_squared", "-dimensions=2", "-vectors=8", "-queries=1", "-k=1",
-		"-max-neighbors=2", "-ef-construction=4", "-ef-search=1", "-build-seeds=1", "-build-orders=ascending",
+		"-max-neighbors=2", "-ef-construction=4", "-ef-search=1", "-build-seeds=1",
 		"-filter-selectivities=1", "-format=table",
 	}
 	var stdout, stderr bytes.Buffer

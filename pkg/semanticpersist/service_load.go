@@ -28,7 +28,7 @@ func LoadService(
 	}
 
 	loaded, err := withStorageOperationResult(root, operationLayoutExisting, func(operation *storageOperation) (serviceLoadResult, error) {
-		persisted, generation, err := openCurrentGeneration(ctx, operation.layout, cfg)
+		head, persisted, err := openCurrentGeneration(ctx, operation.layout, cfg)
 		if err != nil {
 			return serviceLoadResult{}, err
 		}
@@ -45,7 +45,7 @@ func LoadService(
 		if err != nil {
 			return serviceLoadResult{}, err
 		}
-		return serviceLoadResult{service: restored, generation: generation}, nil
+		return serviceLoadResult{service: restored, generation: Generation{ID: head.GenerationID}}, nil
 	})
 	if err != nil {
 		return nil, Generation{}, err

@@ -25,9 +25,12 @@ func (e *Encoder) embedTexts(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	texts := make([]string, len(inputs))
-	for i, input := range inputs {
-		texts[i] = prefix + input
+	texts := inputs
+	if prefix != "" {
+		texts = make([]string, len(inputs))
+		for i, input := range inputs {
+			texts[i] = prefix + input
+		}
 	}
 	vectors, err := e.client.Embed(ctx, texts)
 	if err != nil {
