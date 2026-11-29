@@ -18,7 +18,7 @@ func (i *Index) CommittedData(ctx context.Context) (IndexMetadata, []*hnsw.Index
 		return IndexMetadata{}, nil, err
 	}
 	i.stateMu.RLock()
-	// Validation boundary: a standalone export never changes search visibility.
+	// Validation boundary: a standalone save never changes search visibility.
 	// It therefore rejects state that still requires Commit.
 	if !i.pending.empty() || i.version != i.view.version {
 		i.stateMu.RUnlock()
@@ -32,7 +32,7 @@ func (i *Index) CommittedData(ctx context.Context) (IndexMetadata, []*hnsw.Index
 	nextSegmentID := i.nextSegmentID
 	i.stateMu.RUnlock()
 
-	return exportRevision(
+	return snapshotRevision(
 		ctx,
 		i.id,
 		config,
@@ -43,7 +43,7 @@ func (i *Index) CommittedData(ctx context.Context) (IndexMetadata, []*hnsw.Index
 	)
 }
 
-func exportRevision(
+func snapshotRevision(
 	ctx context.Context,
 	id IndexID,
 	config Config,

@@ -21,9 +21,9 @@ type StoredInfo struct {
 // ReadCurrentMetadata reads and validates the current generation metadata without restoring
 // the index or requiring an embedding client. It decodes the complete semantic
 // state, so its cost grows with the stored rows even though it does not open
-// vector or HNSW segment objects.
-func ReadCurrentMetadata(ctx context.Context, root string, options LoadOptions) (StoredInfo, error) {
-	cfg, err := loadSettings(ctx, root, options.Limits)
+// vector or HNSW segment objects. Zero limit fields use DefaultLimits.
+func ReadCurrentMetadata(ctx context.Context, root string, limits Limits) (StoredInfo, error) {
+	cfg, err := loadSettings(ctx, root, limits)
 	if err != nil {
 		return StoredInfo{}, err
 	}

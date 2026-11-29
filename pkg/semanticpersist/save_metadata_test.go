@@ -14,8 +14,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/ssta"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/generationstore"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
@@ -31,7 +30,7 @@ func TestPersistedConfigRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	settings, err := storage.NewSettings(storage.Limits{})
+	settings, err := storagefiles.NewSettings(storagefiles.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,11 +43,11 @@ func TestPersistedConfigRoundTrip(t *testing.T) {
 			NextSegmentID: 1,
 		},
 	}
-	data, _, err := generationstore.EncodeMetadata(value, settings.Limits)
+	data, _, err := ssta.EncodeState(value, settings.Limits.StateConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
-	decoded, err := generationstore.DecodeMetadata(data, settings.Limits)
+	decoded, err := ssta.DecodeState(data, settings.Limits.StateConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +69,7 @@ func TestPersistedSegmentMetadataRoundTrip(t *testing.T) {
 		}},
 		LivenessWords: []uint64{1},
 	}
-	settings, err := storage.NewSettings(storage.Limits{})
+	settings, err := storagefiles.NewSettings(storagefiles.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,11 +83,11 @@ func TestPersistedSegmentMetadataRoundTrip(t *testing.T) {
 			Segments:             []index.SegmentMetadata{segmentMetadata},
 		},
 	}
-	data, _, err := generationstore.EncodeMetadata(value, settings.Limits)
+	data, _, err := ssta.EncodeState(value, settings.Limits.StateConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
-	decoded, err := generationstore.DecodeMetadata(data, settings.Limits)
+	decoded, err := ssta.DecodeState(data, settings.Limits.StateConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,18 +115,18 @@ func TestValidatePersistedConfigRejectsRuntimeContractMismatch(t *testing.T) {
 	}
 
 	metadata.Pipeline.EncodingBehaviorVersion++
-	if err := generationstore.ValidateMetadata(t.Context(), metadata); !errors.Is(err, ErrUnsupportedVersion) {
+	if _, _, err := validateAndEncodeIndexMetadata(t.Context(), metadata.IndexMetadata, nil, metadata.Pipeline, storagefiles.DefaultLimits()); !errors.Is(err, ErrUnsupportedVersion) {
 		t.Fatalf("validatePersistedConfig() error = %v, want ErrUnsupportedVersion", err)
 	}
 
 	metadata.Pipeline.EncodingBehaviorVersion = service.CurrentEncodingBehaviorVersion
 	metadata.Config.Metric = 255
-	if err := generationstore.ValidateMetadata(t.Context(), metadata); !errors.Is(err, ErrCorrupt) {
+	if _, _, err := validateAndEncodeIndexMetadata(t.Context(), metadata.IndexMetadata, nil, metadata.Pipeline, storagefiles.DefaultLimits()); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("validatePersistedConfig() error = %v, want ErrCorrupt", err)
 	}
 }
 
-func TestExportValidatesRevisionBeforeCreatingStorage(t *testing.T) {
+func TestSaveValidatesRevisionBeforeCreatingStorage(t *testing.T) {
 	ctx := context.Background()
 	idx := newTestIndex(t)
 	addTestDocumentSegment(t, ctx, idx, "doc", []float32{1, 2})
@@ -135,7 +134,7 @@ func TestExportValidatesRevisionBeforeCreatingStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := storage.NewSettings(storage.Limits{})
+	cfg, err := storagefiles.NewSettings(storagefiles.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,8 +199,8 @@ func TestExportValidatesRevisionBeforeCreatingStorage(t *testing.T) {
 			tt.mutate(&candidate, &indexes)
 			root := filepath.Join(t.TempDir(), "store")
 
-			if _, err := writeRevision(ctx, root, candidate, indexes, nil, 0, cfg); !errors.Is(err, tt.want) {
-				t.Fatalf("writeRevision() error = %v, want %v", err, tt.want)
+			if _, err := writeAndPublishGeneration(ctx, root, candidate, indexes, nil, Generation{}, cfg); !errors.Is(err, tt.want) {
+				t.Fatalf("writeAndPublishGeneration() error = %v, want %v", err, tt.want)
 			}
 			if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("storage root error = %v, want os.ErrNotExist", err)

@@ -13,7 +13,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -22,7 +22,7 @@ const (
 	persistenceBenchmarkDocuments  = 256
 )
 
-func BenchmarkExportTo(b *testing.B) {
+func BenchmarkSave(b *testing.B) {
 	ctx := context.Background()
 	idx := newPersistenceBenchmarkIndex(b)
 	parent := b.TempDir()
@@ -36,8 +36,8 @@ func BenchmarkExportTo(b *testing.B) {
 		}
 		expected := Generation{}
 		b.StartTimer()
-		if _, err := ExportTo(ctx, root, idx, ExportOptions{
-			ExpectedGeneration: &expected,
+		if _, err := Save(ctx, root, idx, SaveOptions{
+			ExpectedCurrentGeneration: &expected,
 		}); err != nil {
 			b.Fatal(err)
 		}
@@ -71,9 +71,8 @@ func BenchmarkServiceLoad(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
-	if _, err := CommitAndExportTo(ctx, root, semanticService.Index(), ExportOptions{
-		Pipeline:           testPipeline(b, semanticService),
-		ExpectedGeneration: &Generation{},
+	if _, err := CommitAndSaveService(ctx, root, semanticService, SaveOptions{
+		ExpectedCurrentGeneration: &Generation{},
 	}); err != nil {
 		b.Fatal(err)
 	}
@@ -91,7 +90,7 @@ func BenchmarkServiceLoad(b *testing.B) {
 	}
 }
 
-func BenchmarkCommitAndExportTo(b *testing.B) {
+func BenchmarkCommitAndSave(b *testing.B) {
 	ctx := context.Background()
 	root := filepath.Join(b.TempDir(), "service")
 	client := persistenceBenchmarkClient(b)
@@ -110,9 +109,8 @@ func BenchmarkCommitAndExportTo(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
-	generation, err := CommitAndExportTo(ctx, root, service.Index(), ExportOptions{
-		Pipeline:           testPipeline(b, service),
-		ExpectedGeneration: &Generation{},
+	generation, err := CommitAndSaveService(ctx, root, service, SaveOptions{
+		ExpectedCurrentGeneration: &Generation{},
 	})
 	if err != nil {
 		b.Fatal(err)
@@ -121,9 +119,8 @@ func BenchmarkCommitAndExportTo(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		next, err := CommitAndExportTo(ctx, root, service.Index(), ExportOptions{
-			Pipeline:           testPipeline(b, service),
-			ExpectedGeneration: &generation,
+		next, err := CommitAndSaveService(ctx, root, service, SaveOptions{
+			ExpectedCurrentGeneration: &generation,
 		})
 		if err != nil {
 			b.Fatal(err)
@@ -132,28 +129,26 @@ func BenchmarkCommitAndExportTo(b *testing.B) {
 	}
 }
 
-func BenchmarkIncrementalExportReusedSegments(b *testing.B) {
+func BenchmarkIncrementalSaveReusedSegments(b *testing.B) {
 	for _, segmentCount := range []int{1, 8, 16} {
 		b.Run(fmt.Sprintf("segments=%d", segmentCount), func(b *testing.B) {
 			ctx := context.Background()
 			root := b.TempDir()
 			client := persistenceBenchmarkClient(b)
 			service := newPersistenceBenchmarkService(b, client, segmentCount)
-			generation, err := CommitAndExportTo(ctx, root, service.Index(), ExportOptions{
-				Pipeline:           testPipeline(b, service),
-				ExpectedGeneration: &Generation{},
+			generation, err := CommitAndSaveService(ctx, root, service, SaveOptions{
+				ExpectedCurrentGeneration: &Generation{},
 			})
 			if err != nil {
 				b.Fatal(err)
 			}
 			before := benchmarkDirectoryBytes(b, root)
-			verifiedBytes := benchmarkDirectoryBytes(b, storage.NewLayout(root).Segments)
+			verifiedBytes := benchmarkDirectoryBytes(b, storagefiles.NewLayout(root).Segments)
 			operations := 0
 			b.ReportAllocs()
 			for b.Loop() {
-				next, err := CommitAndExportTo(ctx, root, service.Index(), ExportOptions{
-					Pipeline:           testPipeline(b, service),
-					ExpectedGeneration: &generation,
+				next, err := CommitAndSaveService(ctx, root, service, SaveOptions{
+					ExpectedCurrentGeneration: &generation,
 				})
 				if err != nil {
 					b.Fatal(err)
@@ -176,9 +171,8 @@ func BenchmarkServiceLoadSegments(b *testing.B) {
 			root := b.TempDir()
 			client := persistenceBenchmarkClient(b)
 			semanticService := newPersistenceBenchmarkService(b, client, segmentCount)
-			if _, err := CommitAndExportTo(ctx, root, semanticService.Index(), ExportOptions{
-				Pipeline:           testPipeline(b, semanticService),
-				ExpectedGeneration: &Generation{},
+			if _, err := CommitAndSaveService(ctx, root, semanticService, SaveOptions{
+				ExpectedCurrentGeneration: &Generation{},
 			}); err != nil {
 				b.Fatal(err)
 			}

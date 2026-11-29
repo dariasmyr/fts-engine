@@ -12,7 +12,7 @@ import (
 func TestRestorePreservesSearchAndOrdinals(t *testing.T) {
 	t.Parallel()
 
-	vectors, err := matrix.NewMatrix(2, vector.MetricL2Squared, [][]float32{
+	vectors, err := matrix.New(2, vector.MetricL2Squared, [][]float32{
 		{0, 0},
 		{1, 0},
 		{3, 0},
@@ -54,7 +54,7 @@ func TestRestorePreservesSearchAndOrdinals(t *testing.T) {
 func TestRestoreAcceptsOlderBuildAndRejectsUnknownVersions(t *testing.T) {
 	t.Parallel()
 
-	vectors, err := matrix.NewMatrix(1, vector.MetricL2Squared, [][]float32{{0}, {1}})
+	vectors, err := matrix.New(1, vector.MetricL2Squared, [][]float32{{0}, {1}})
 	if err != nil {
 		t.Fatal(err)
 	}

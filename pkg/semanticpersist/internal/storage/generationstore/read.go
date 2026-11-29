@@ -9,7 +9,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/ssta"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/internal/files"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 )
 
 // Descriptor contains a generation's decoded manifest and metadata, without
@@ -21,20 +21,10 @@ type Descriptor struct {
 	Metadata    ssta.IndexState
 }
 
-type Files struct {
-	layout      files.Layout
-	limits      files.Limits
-	checkpoints files.Checkpoints
-}
+type Files storagefiles.StoreConfig
 
-func New(l files.Layout, cfg files.Settings) Files {
-	return Files{layout: l, limits: cfg.Limits, checkpoints: cfg.Checkpoints}
-}
-
-// DecodeMetadata reads the SSTA payload without opening any of its references.
-func DecodeMetadata(data []byte, limits files.Limits) (ssta.IndexState, error) {
-	metadata, err := ssta.DecodeState(data, sstaConfig(limits))
-	return metadata, files.MapFormatError(err)
+func New(l storagefiles.Layout, cfg storagefiles.Settings) Files {
+	return Files{Layout: l, Settings: cfg}
 }
 
 func (s Files) Open(ctx context.Context, id uint64, expectedHash *[sha256.Size]byte) (Descriptor, error) {
@@ -42,8 +32,8 @@ func (s Files) Open(ctx context.Context, id uint64, expectedHash *[sha256.Size]b
 	if err != nil {
 		return Descriptor{}, err
 	}
-	if err := ValidateIndexMetadata(ctx, generation.Metadata); err != nil {
-		return Descriptor{}, err
+	if err := index.ValidateMetadata(ctx, generation.Metadata.IndexMetadata); err != nil {
+		return Descriptor{}, storagefiles.MapDomainError(err)
 	}
 	return generation, nil
 }
@@ -55,44 +45,45 @@ func (s Files) Read(ctx context.Context, id uint64, expectedHash *[sha256.Size]b
 	if err := ctx.Err(); err != nil {
 		return Descriptor{}, err
 	}
-	generationPath := s.layout.Generation(id)
-	if err := files.ValidateDirectory(generationPath); err != nil {
+	layout, limits := s.Layout, s.Settings.Limits
+	generationPath := layout.Generation(id)
+	if err := storagefiles.ValidateDirectory(generationPath); err != nil {
 		if expectedHash != nil {
-			err = files.CorruptMissingReference(err)
+			err = storagefiles.CorruptMissingReference(err)
 		}
 		return Descriptor{}, err
 	}
-	manifestData, err := files.ReadRegularFile(s.layout.Manifest(id), s.limits.MaxFileBytes)
+	manifestData, err := storagefiles.ReadRegularFile(layout.Manifest(id), limits.MaxFileBytes)
 	if err != nil {
 		if expectedHash != nil {
-			err = files.CorruptMissingReference(err)
+			err = storagefiles.CorruptMissingReference(err)
 		}
 		return Descriptor{}, err
 	}
 	hash := sha256.Sum256(manifestData)
 	if expectedHash != nil && hash != *expectedHash {
-		return Descriptor{}, files.ErrCorrupt
+		return Descriptor{}, storagefiles.ErrCorrupt
 	}
-	manifest, err := generationformat.DecodeManifest(manifestData, s.limits.ManifestConfig())
+	manifest, err := generationformat.DecodeManifest(manifestData, limits.ManifestConfig())
 	if err != nil {
-		return Descriptor{}, files.MapFormatError(err)
+		return Descriptor{}, storagefiles.MapFormatError(err)
 	}
 	if manifest.GenerationID != id {
-		return Descriptor{}, files.ErrCorrupt
+		return Descriptor{}, storagefiles.ErrCorrupt
 	}
 	if err := validateManifestObjectRefs(manifest); err != nil {
 		return Descriptor{}, err
 	}
-	if err := validateOpenReferences(uint64(len(manifestData)), manifest, 0, s.limits); err != nil {
+	if err := validateOpenReferences(uint64(len(manifestData)), manifest, 0, limits); err != nil {
 		return Descriptor{}, err
 	}
-	sstaBytes, err := files.ReadReferencedFile(s.layout.Metadata(id), manifest.MetadataRef, s.limits.MaxFileBytes)
+	sstaBytes, err := storagefiles.ReadReferencedFile(layout.Metadata(id), manifest.MetadataRef, limits.MaxFileBytes)
 	if err != nil {
 		return Descriptor{}, err
 	}
-	metadata, err := DecodeMetadata(sstaBytes, s.limits)
+	metadata, err := ssta.DecodeState(sstaBytes, limits.StateConfig())
 	if err != nil {
-		return Descriptor{}, err
+		return Descriptor{}, storagefiles.MapFormatError(err)
 	}
 	generation := Descriptor{
 		ID:          id,
@@ -101,7 +92,7 @@ func (s Files) Read(ctx context.Context, id uint64, expectedHash *[sha256.Size]b
 		Metadata:    metadata,
 	}
 	if err := index.ValidateMetadataHeader(metadata.IndexMetadata); err != nil {
-		return Descriptor{}, MapDomainError(err)
+		return Descriptor{}, storagefiles.MapDomainError(err)
 	}
 	if err := s.validateReferences(ctx, generation); err != nil {
 		return Descriptor{}, err

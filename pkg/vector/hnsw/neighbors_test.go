@@ -284,7 +284,7 @@ func newNeighborSelectionTestBuilder(t testing.TB, values [][]float32, maxNeighb
 	if err != nil {
 		t.Fatal(err)
 	}
-	matrix, err := matrix.NewMatrix(spec.Dimensions(), spec.Metric(), values)
+	matrix, err := matrix.New(spec.Dimensions(), spec.Metric(), values)
 	if err != nil {
 		t.Fatal(err)
 	}

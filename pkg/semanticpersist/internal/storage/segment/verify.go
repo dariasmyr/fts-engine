@@ -6,25 +6,37 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/internal/persistfs"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/internal/files"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
 )
 
+// MatchesFiles checks in-memory identities only. Verify must still check disk.
+func MatchesFiles(index *hnsw.Index, ref generationformat.SegmentRef) bool {
+	return index.Matrix().MatchesMatrixFile(ref.Vectors.Size, ref.Vectors.SHA256) &&
+		index.MatchesGraphFile(hnsw.GraphBinding(ref.Vectors), hnsw.GraphBinding(ref.Graph))
+}
+
 func (s Store) Verify(ctx context.Context, ref generationformat.SegmentRef) error {
-	if !ValidObjectID(ref.ObjectID) || ref.ObjectID != ObjectID(ref.Vectors, ref.Graph) {
-		return files.ErrCorrupt
-	}
-	path := s.layout.Segment(ref.ObjectID)
-	if err := s.layout.EnsureContained(path); err != nil {
+	path, err := s.existingObjectPath(ref)
+	if err != nil {
 		return err
 	}
-	if err := files.ValidateDirectory(path); err != nil {
-		return files.CorruptMissingReference(err)
-	}
-	if err := files.VerifyReferencedFile(ctx, filepath.Join(path, files.VectorsFileName), ref.Vectors, min(s.limits.MaxFileBytes, s.limits.MaxVectorBytes+matrix.MatrixFileOverhead)); err != nil {
+	limits := s.Settings.Limits
+	if err := storagefiles.VerifyReferencedFile(
+		ctx,
+		filepath.Join(path, storagefiles.VectorsFileName),
+		ref.Vectors,
+		min(limits.MaxFileBytes, limits.MaxVectorBytes+matrix.FileOverhead),
+	); err != nil {
 		return err
 	}
-	if err := files.VerifyReferencedFile(ctx, filepath.Join(path, files.GraphFileName), ref.Graph, min(s.limits.MaxFileBytes, s.limits.MaxGraphBytes)); err != nil {
+	if err := storagefiles.VerifyReferencedFile(
+		ctx,
+		filepath.Join(path, storagefiles.GraphFileName),
+		ref.Graph,
+		min(limits.MaxFileBytes, limits.MaxGraphBytes),
+	); err != nil {
 		return err
 	}
 	return persistfs.SyncDirectory(path)

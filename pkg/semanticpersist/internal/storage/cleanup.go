@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/persistfs"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/internal/files"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/segment"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 )
 
 type RemovalCounts struct {
@@ -19,7 +19,7 @@ type RemovalCounts struct {
 	RemovedTemporaryEntries int
 }
 
-func RemoveUnretained(ctx context.Context, l files.Layout, retained map[uint64]struct{}, reachable map[string]struct{}) (result RemovalCounts, err error) {
+func RemoveUnretained(ctx context.Context, l storagefiles.Layout, retained map[uint64]struct{}, reachable map[string]struct{}) (result RemovalCounts, err error) {
 	dirtyDirectories := make(map[string]struct{})
 	defer func() {
 		paths := make([]string, 0, len(dirtyDirectories))
@@ -38,7 +38,7 @@ func RemoveUnretained(ctx context.Context, l files.Layout, retained map[uint64]s
 	generationTargets := make([]string, 0)
 	for _, entry := range entries {
 		name := entry.Name()
-		if id, ok := files.ParseGenerationName(name); ok {
+		if id, ok := storagefiles.ParseGenerationName(name); ok {
 			if _, keep := retained[id]; !keep {
 				generationTargets = append(generationTargets, filepath.Join(l.Generations, name))
 			}
@@ -82,7 +82,7 @@ func RemoveUnretained(ctx context.Context, l files.Layout, retained map[uint64]s
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		removed, err := removeKnownContainer(path, map[string]struct{}{files.ManifestFileName: {}, files.MetadataFileName: {}})
+		removed, err := removeKnownContainer(path, map[string]struct{}{storagefiles.ManifestFileName: {}, storagefiles.MetadataFileName: {}})
 		if err != nil {
 			return result, err
 		}
@@ -99,7 +99,7 @@ func RemoveUnretained(ctx context.Context, l files.Layout, retained map[uint64]s
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		removed, err := removeKnownContainer(path, map[string]struct{}{files.VectorsFileName: {}, files.GraphFileName: {}})
+		removed, err := removeKnownContainer(path, map[string]struct{}{storagefiles.VectorsFileName: {}, storagefiles.GraphFileName: {}})
 		if err != nil {
 			return result, err
 		}

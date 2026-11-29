@@ -29,7 +29,7 @@ func TestNewCopiesCompleteVectorSet(t *testing.T) {
 }
 
 func TestNewFromMatrix(t *testing.T) {
-	store, err := matrix.NewMatrix(2, vector.MetricCosine, [][]float32{{1, 0}, {0, 1}})
+	store, err := matrix.New(2, vector.MetricCosine, [][]float32{{1, 0}, {0, 1}})
 	if err != nil {
 		t.Fatal(err)
 	}

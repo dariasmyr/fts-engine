@@ -29,8 +29,8 @@ const (
 	vectorHeaderVectorBytesOffset    = 24
 	vectorHeaderTailOffset           = 32
 
-	// MatrixFileOverhead is the number of non-payload bytes in an SVEC v3 file.
-	MatrixFileOverhead uint64 = vectorHeaderSize + vectorFooterSize
+	// FileOverhead is the number of non-payload bytes in an SVEC v3 file.
+	FileOverhead uint64 = vectorHeaderSize + vectorFooterSize
 )
 
 var (
@@ -39,21 +39,35 @@ var (
 	ErrMatrixFileLimitExceeded      = errors.New("vector: matrix file limit exceeded")
 )
 
-// MatrixFileMetadata describes one encoded matrix file.
-type MatrixFileMetadata struct {
+// FileMetadata describes one encoded matrix file.
+type FileMetadata struct {
 	Size   uint64
 	SHA256 [sha256.Size]byte
 	CRC32  uint32
 }
 
-// MatrixFileLimits bounds resources used while decoding a matrix file.
-type MatrixFileLimits struct {
+// MatchesMatrixFile reports whether a successful decode or encode has already
+// established this file identity for m. A miss does not imply different vectors.
+func (m *Matrix) MatchesMatrixFile(size uint64, sha [sha256.Size]byte) bool {
+	if m == nil || size == 0 {
+		return false
+	}
+	want := format.FileRef{Size: size, SHA256: sha}
+	if m.decodedFile == want {
+		return true
+	}
+	encoded := m.encodedFile.Load()
+	return encoded != nil && *encoded == want
+}
+
+// FileLimits bounds resources used while encoding or decoding a matrix file.
+type FileLimits struct {
 	MaxVectorBytes uint64
 	MaxDimensions  int
 	MaxVectors     int
 }
 
-func (l MatrixFileLimits) validate() error {
+func (l FileLimits) validate() error {
 	if l.MaxVectorBytes == 0 || l.MaxDimensions <= 0 || l.MaxVectors <= 0 {
 		return ErrMatrixFileLimitExceeded
 	}
@@ -64,8 +78,8 @@ func matrixFileErrorf(category error, format string, args ...any) error {
 	return fmt.Errorf("%w: %s", category, fmt.Sprintf(format, args...))
 }
 
-// MatrixFileSize returns the encoded SVEC v3 size for a matrix shape.
-func MatrixFileSize(rows, dimensions int) (uint64, error) {
+// FileSize returns the encoded SVEC v3 size for a matrix shape.
+func FileSize(rows, dimensions int) (uint64, error) {
 	if rows < 0 || dimensions <= 0 || uint64(rows) >= math.MaxUint32 || uint64(dimensions) > math.MaxUint32 {
 		return 0, ErrMatrixFileLimitExceeded
 	}
@@ -77,7 +91,7 @@ func MatrixFileSize(rows, dimensions int) (uint64, error) {
 	if !ok {
 		return 0, ErrMatrixFileLimitExceeded
 	}
-	size, ok := format.CheckedAddUint64(MatrixFileOverhead, vectorBytes)
+	size, ok := format.CheckedAddUint64(FileOverhead, vectorBytes)
 	if !ok {
 		return 0, ErrMatrixFileLimitExceeded
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
 // Service provides document-level semantic indexing and text search. New owns
@@ -110,7 +111,7 @@ func inputLimits(limits EncodingLimits, maxChunks int) encoding.InputLimits {
 // Config returns the built-in model pipeline configuration. The second result
 // is false for services assembled from external encoders with NewService.
 func (s *Service) Config() (Config, bool) {
-	if s.pipeline == nil {
+	if s == nil || s.pipeline == nil {
 		return Config{}, false
 	}
 	return Config{Index: s.index.Config(), Pipeline: *s.pipeline}, true
@@ -122,10 +123,19 @@ func (s *Service) DocumentIDs(ctx context.Context) ([]fts.DocID, error) {
 	return s.index.DocumentIDs(ctx)
 }
 
-// Index returns the underlying index used by the service, including for
-// persistence. Use the service's document methods to apply its encoding pipeline.
+// Index returns the caller-owned index passed to NewService. For a model-backed
+// service it returns nil: all document mutations must go through the pipeline.
 func (s *Service) Index() *index.Index {
+	if s.pipeline != nil {
+		return nil
+	}
 	return s.index
+}
+
+// CommittedData returns detached metadata and immutable physical indexes.
+// It rejects pending mutations and performs no I/O.
+func (s *Service) CommittedData(ctx context.Context) (index.IndexMetadata, []*hnsw.Index, error) {
+	return s.index.CommittedData(ctx)
 }
 
 // AddDocument encodes and stages a new document.
@@ -242,10 +252,11 @@ func (s *Service) SearchWithConfig(
 }
 
 // Commit publishes pending document mutations to the in-memory searchable view.
-// It performs no persistence I/O; use semanticpersist.CommitAndExportTo with
-// the underlying index for a durable commit.
-func (s *Service) Commit(ctx context.Context) error {
-	return s.index.Commit(ctx)
+// It performs no persistence I/O itself. The optional callback follows the
+// contract of [index.Index.Commit]. Use semanticpersist.CommitAndSaveService
+// for a durable model-backed commit.
+func (s *Service) Commit(ctx context.Context, beforePublish ...index.BeforePublish) error {
+	return s.index.Commit(ctx, beforePublish...)
 }
 
 // Compact compacts committed immutable segments in memory. It performs no

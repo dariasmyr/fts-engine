@@ -15,6 +15,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/segment"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
@@ -69,7 +70,7 @@ func TestOperationsRejectCorruptSegmentObject(t *testing.T) {
 				root := t.TempDir()
 				index := newTestIndex(t)
 				addTestSegment(t, ctx, index)
-				generation := exportTestGenerations(t, ctx, root, index, 1)[0]
+				generation := saveTestGenerations(t, ctx, root, index, 1)[0]
 				corruptFirstSegmentFile(t, root, corruption.fileName)
 
 				if err := operation.run(ctx, root, generation.ID); !errors.Is(err, ErrCorrupt) {
@@ -87,17 +88,17 @@ func TestLoadReadsLegacyV2VectorFile(t *testing.T) {
 	root := t.TempDir()
 	index := newTestIndex(t)
 	addTestSegment(t, ctx, index)
-	generation := exportTestGenerations(t, ctx, root, index, 1)[0]
+	generation := saveTestGenerations(t, ctx, root, index, 1)[0]
 	_, segmentIndexes, err := index.CommittedData(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	settings, err := storage.NewSettings(storage.Limits{})
+	settings, err := storagefiles.NewSettings(storagefiles.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := storage.NewLayout(root)
+	l := storagefiles.NewLayout(root)
 	manifestData, err := os.ReadFile(l.Manifest(generation.ID))
 	if err != nil {
 		t.Fatal(err)
@@ -161,7 +162,7 @@ func TestLoadReadsLegacyV2VectorFile(t *testing.T) {
 	if got := loaded.Statistics(); got.Documents != 1 || got.LiveVectors != 1 {
 		t.Fatalf("loaded legacy statistics = %+v", got)
 	}
-	next, err := ExportTo(ctx, root, loaded, ExportOptions{ExpectedGeneration: &generation})
+	next, err := Save(ctx, root, loaded, SaveOptions{ExpectedCurrentGeneration: &loadedResult.Generation})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +204,7 @@ func TestPersistedVectorIdentityDoesNotDependOnSearchPolicy(t *testing.T) {
 		}
 		addTestSegment(t, ctx, index)
 		root := t.TempDir()
-		exportTestGenerations(t, ctx, root, index, 1)
+		saveTestGenerations(t, ctx, root, index, 1)
 		data, err := os.ReadFile(findStoredFile(t, root, vectorsFileName))
 		if err != nil {
 			t.Fatal(err)
@@ -218,7 +219,7 @@ func TestPersistedVectorIdentityDoesNotDependOnSearchPolicy(t *testing.T) {
 func corruptFirstSegmentFile(t *testing.T, root, fileName string) {
 	t.Helper()
 
-	l := storage.NewLayout(root)
+	l := storagefiles.NewLayout(root)
 	entries, err := os.ReadDir(l.Segments)
 	if err != nil {
 		t.Fatal(err)

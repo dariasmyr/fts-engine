@@ -24,13 +24,7 @@ const (
 
 type Options struct {
 	VisitLimit   int
-	ResultFilter ResultFilter
-}
-
-type ResultFilter interface {
-	Allows(vector.Ordinal) bool
-	AllowedOrdinalCount() int
-	TotalOrdinalCount() uint32
+	ResultFilter vector.ResultFilter
 }
 
 type Stats struct {
@@ -56,7 +50,7 @@ type Searcher struct {
 
 // New prepares and copies the complete vector set into an immutable Searcher.
 func New(vectors [][]float32, dimensions int, metric vector.Metric, maxK int) (*Searcher, error) {
-	store, err := matrix.NewMatrix(dimensions, metric, vectors)
+	store, err := matrix.New(dimensions, metric, vectors)
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +132,7 @@ func (s *Searcher) Len() int { return s.store.Len() }
 // Store returns the immutable matrix used by exhaustive search.
 func (s *Searcher) Store() *matrix.Matrix { return s.store }
 
-func allowedCount(rowCount int, filter ResultFilter) (int, error) {
+func allowedCount(rowCount int, filter vector.ResultFilter) (int, error) {
 	if filter == nil {
 		return rowCount, nil
 	}

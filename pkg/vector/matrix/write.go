@@ -14,44 +14,44 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
-// WriteMatrixFile writes one canonical SVEC matrix file and returns its identity.
-func WriteMatrixFile(
+// Write writes one canonical SVEC matrix file and returns its identity.
+func Write(
 	ctx context.Context,
 	writer io.Writer,
 	source *Matrix,
-	limits MatrixFileLimits,
-) (MatrixFileMetadata, error) {
+	limits FileLimits,
+) (FileMetadata, error) {
 	if ctx == nil {
-		return MatrixFileMetadata{}, vector.ErrNilContext
+		return FileMetadata{}, vector.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
-		return MatrixFileMetadata{}, err
+		return FileMetadata{}, err
 	}
 	if err := limits.validate(); err != nil {
-		return MatrixFileMetadata{}, err
+		return FileMetadata{}, err
 	}
 	if writer == nil || source == nil {
-		return MatrixFileMetadata{}, matrixFileErrorf(ErrCorruptMatrixFile, "matrix source is invalid")
+		return FileMetadata{}, matrixFileErrorf(ErrCorruptMatrixFile, "matrix source is invalid")
 	}
 	spec := source.Spec()
 	dimensions := spec.Dimensions()
 	if dimensions <= 0 {
-		return MatrixFileMetadata{}, matrixFileErrorf(ErrCorruptMatrixFile, "matrix source is invalid")
+		return FileMetadata{}, matrixFileErrorf(ErrCorruptMatrixFile, "matrix source is invalid")
 	}
 	if dimensions > limits.MaxDimensions || source.Len() > limits.MaxVectors {
-		return MatrixFileMetadata{}, ErrMatrixFileLimitExceeded
+		return FileMetadata{}, ErrMatrixFileLimitExceeded
 	}
 	if uint64(dimensions) > math.MaxUint32 || uint64(source.Len()) >= math.MaxUint32 {
-		return MatrixFileMetadata{}, ErrMatrixFileLimitExceeded
+		return FileMetadata{}, ErrMatrixFileLimitExceeded
 	}
 
 	components, ok := format.CheckedMultiplyUint64(uint64(source.Len()), uint64(dimensions))
 	if !ok || components > uint64(math.MaxInt) {
-		return MatrixFileMetadata{}, ErrMatrixFileLimitExceeded
+		return FileMetadata{}, ErrMatrixFileLimitExceeded
 	}
 	vectorBytes, ok := format.CheckedMultiplyUint64(components, float32ByteSize)
 	if !ok || vectorBytes > limits.MaxVectorBytes {
-		return MatrixFileMetadata{}, ErrMatrixFileLimitExceeded
+		return FileMetadata{}, ErrMatrixFileLimitExceeded
 	}
 
 	header := make([]byte, vectorHeaderSize)
@@ -68,7 +68,7 @@ func WriteMatrixFile(
 	identity := sha256.New()
 	body := io.MultiWriter(writer, crc, identity)
 	if err := format.WriteAll(body, header); err != nil {
-		return MatrixFileMetadata{}, fmt.Errorf("vector: write matrix header: %w", err)
+		return FileMetadata{}, fmt.Errorf("vector: write matrix header: %w", err)
 	}
 
 	scratch := make([]float32, dimensions)
@@ -76,19 +76,19 @@ func WriteMatrixFile(
 	encoded := make([]byte, rowBytes)
 	for row := range source.Len() {
 		if err := ctx.Err(); err != nil {
-			return MatrixFileMetadata{}, err
+			return FileMetadata{}, err
 		}
 		if err := source.ReadInto(ctx, vector.Ordinal(row), scratch); err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return MatrixFileMetadata{}, err
+				return FileMetadata{}, err
 			}
-			return MatrixFileMetadata{}, matrixFileErrorf(ErrCorruptMatrixFile, "matrix row %d cannot be read: %v", row, err)
+			return FileMetadata{}, matrixFileErrorf(ErrCorruptMatrixFile, "matrix row %d cannot be read: %v", row, err)
 		}
 		for i, value := range scratch {
 			binary.LittleEndian.PutUint32(encoded[i*float32ByteSize:(i+1)*float32ByteSize], math.Float32bits(value))
 		}
 		if err := format.WriteAll(body, encoded); err != nil {
-			return MatrixFileMetadata{}, fmt.Errorf("vector: write matrix values: %w", err)
+			return FileMetadata{}, fmt.Errorf("vector: write matrix values: %w", err)
 		}
 	}
 
@@ -96,14 +96,21 @@ func WriteMatrixFile(
 	var footer [vectorFooterSize]byte
 	binary.LittleEndian.PutUint32(footer[:], checksum)
 	if err := format.WriteAll(io.MultiWriter(writer, identity), footer[:]); err != nil {
-		return MatrixFileMetadata{}, fmt.Errorf("vector: write matrix checksum: %w", err)
+		return FileMetadata{}, fmt.Errorf("vector: write matrix checksum: %w", err)
 	}
 
-	totalSize, ok := format.CheckedAddUint64(MatrixFileOverhead, vectorBytes)
+	totalSize, ok := format.CheckedAddUint64(FileOverhead, vectorBytes)
 	if !ok {
-		return MatrixFileMetadata{}, ErrMatrixFileLimitExceeded
+		return FileMetadata{}, ErrMatrixFileLimitExceeded
 	}
-	metadata := MatrixFileMetadata{Size: totalSize, CRC32: checksum}
+	metadata := FileMetadata{Size: totalSize, CRC32: checksum}
 	copy(metadata.SHA256[:], identity.Sum(nil))
+	// Writes always use v3. Retain a decoded v2 identity separately.
+	if source.encodedFile.Load() == nil {
+		ref := &format.FileRef{Size: metadata.Size, SHA256: metadata.SHA256}
+		if source.decodedFile != *ref {
+			source.encodedFile.CompareAndSwap(nil, ref)
+		}
+	}
 	return metadata, nil
 }

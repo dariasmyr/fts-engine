@@ -14,7 +14,7 @@ func main() {
 	ctx := context.Background()
 	// Matrix is the single in-memory vector representation. It validates,
 	// prepares, and copies rows into contiguous float32 storage.
-	matrix, err := matrix.NewMatrix(2, vector.MetricL2Squared, [][]float32{
+	matrix, err := matrix.New(2, vector.MetricL2Squared, [][]float32{
 		{0, 0},
 		{1, 0},
 		{0, 2},

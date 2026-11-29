@@ -24,15 +24,15 @@ func TestDefaultLimitsAcceptValidSemanticCapacity(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := semanticpersist.ExportTo(
+	if _, err := semanticpersist.Save(
 		t.Context(),
 		t.TempDir(),
 		index,
-		semanticpersist.ExportOptions{
-			Limits:             semanticpersist.DefaultLimits(),
-			ExpectedGeneration: &semanticpersist.Generation{},
+		semanticpersist.SaveOptions{
+			Limits:                    semanticpersist.DefaultLimits(),
+			ExpectedCurrentGeneration: &semanticpersist.Generation{},
 		},
 	); err != nil {
-		t.Fatalf("ExportTo() with default persistence limits: %v", err)
+		t.Fatalf("Save() with default persistence limits: %v", err)
 	}
 }

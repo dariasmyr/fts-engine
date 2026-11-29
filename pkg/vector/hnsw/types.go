@@ -7,13 +7,8 @@ const (
 	TerminationVisitLimit = "visit_limit"
 )
 
-// ResultFilter controls which local vector ordinals may appear in search
-// results.
-type ResultFilter interface {
-	Allows(vector.Ordinal) bool
-	AllowedOrdinalCount() int
-	TotalOrdinalCount() uint32
-}
+// ResultFilter is an alias for vector.ResultFilter.
+type ResultFilter = vector.ResultFilter
 
 // Hit preserves the former HNSW result name for source compatibility.
 // New code may use vector.Hit directly.
@@ -23,7 +18,7 @@ type Hit = vector.Hit
 type QueryConfig struct {
 	EfSearch     int
 	VisitLimit   int
-	ResultFilter ResultFilter
+	ResultFilter vector.ResultFilter
 }
 
 // Validate checks request-local HNSW tuning independently of index size and

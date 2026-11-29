@@ -1,17 +1,21 @@
-// Package semanticpersist provides generation-based persistence for
-// the semantic index.Index.
+// Package semanticpersist saves and loads semantic indexes and model-backed
+// services using immutable generations.
 //
-// ExportTo persists one already committed index generation. CommitAndExportTo
-// prepares pending changes under the index mutation gate and publishes them
-// only after persistence. Both can store the optional pipeline configuration
-// used by Load with a client. Loading owns no persistent filesystem resources.
+// [Save] and [SaveService] save an already committed index and reject
+// pending changes. [CommitAndSave] and [CommitAndSaveService] save the
+// candidate with pending changes before publishing it for search. All four
+// require [SaveOptions.ExpectedCurrentGeneration] and return the newly
+// assigned generation on success.
 //
-// Load restores an index and can optionally bind a model-backed service.
-// ExportTo requires an explicit expected generation.
-// ReadCurrentMetadata validates and returns a detached copy of the current generation's
-// stored index and optional pipeline contract without an embedding client or
-// opening segment objects. It still reads and decodes the complete semantic
-// state, so its cost grows with the stored rows.
+// Service saves use the service's own model pipeline and reject overrides.
+// Raw index saves accept an optional pipeline as a caller assertion; they
+// cannot verify which model produced the vectors.
+//
+// [Load] without a client returns only the raw index. With a matching client,
+// it returns only the model-backed service, without exposing its mutable index.
+// Neither result retains filesystem resources. [ReadCurrentMetadata] reads the
+// stored contract without an embedding client or opening segment objects. It
+// still decodes the complete semantic state, so its cost grows with the rows.
 //
 // The first generation fixes the index identity, complete index.Config, optional
 // PipelineConfig, and raw/model-backed persistence mode for a root. Later writes
@@ -51,7 +55,9 @@
 //   - graph.bin contains the HNSW graph.
 //
 // Segment objects are content-addressed and may be reused by multiple
-// generations.
+// generations. The save operation skips encoding when the matrix and graph have
+// known file identities that match the current manifest. It still verifies
+// the referenced files on disk. A logical segment ID alone is not enough.
 //
 // A generation represents one complete committed snapshot. Its manifest
 // references the segment objects and the index metadata file.
@@ -85,7 +91,7 @@
 // Installing a generation directory does not make that generation committed.
 // The commit point is the successful replacement of CURRENT.
 //
-// This allows ExportTo to leave an orphan generation after a crash without
+// This allows Save to leave an orphan generation after a crash without
 // making partially saved state visible.
 //
 // # Loading
@@ -110,18 +116,18 @@
 //
 // # Concurrency
 //
-// CommitAndExportTo, ExportTo, Load, SetCurrentGeneration, and
-// Prune hold an exclusive filesystem lock for the duration of their filesystem
+// All saves, Load, ReadCurrentMetadata, SetCurrentGeneration, and Prune
+// hold an exclusive filesystem lock for the duration of their filesystem
 // operation. This prevents CURRENT replacement or pruning while a generation
 // is being loaded.
 //
 // Writable locking is supported on Linux, macOS, and FreeBSD. On Windows and
-// other platforms CommitAndExportTo, ExportTo, Load,
-// SetCurrentGeneration, and Prune return ErrLockUnsupported. This is intentionally
+// other platforms these operations return ErrLockUnsupported. This is intentionally
 // stricter than ftspersist, which has a Windows LockFileEx implementation.
 //
-// CommitAndExportTo requires no caller-side mutex. It holds the mutation gate through
-// candidate preparation, storage publish, and in-memory publish.
+// CommitAndSave and CommitAndSaveService require no caller-side mutex.
+// They hold the mutation gate through candidate preparation, storage publish,
+// and in-memory publish.
 // Concurrent mutations wait; search continues against the previous immutable
 // view until persistence succeeds.
 //
@@ -138,8 +144,8 @@
 //
 // # Successful writes
 //
-// CommitAndExportTo, ExportTo, SetCurrentGeneration, and Prune fsync changed files and
-// affected directories before they return successfully.
+// All saves, SetCurrentGeneration, and Prune sync changed files and affected
+// directories before they return successfully.
 //
 // # Integrity
 //

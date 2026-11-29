@@ -3,23 +3,26 @@ package matrix
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 
+	"github.com/dariasmyr/fts-engine/v2/internal/format"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/dense"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/dot"
 )
 
 // Matrix is an immutable contiguous in-memory matrix of canonical vector values.
 // Rows are addressed by Ordinal. Matrix owns its storage and is safe for
-// concurrent reads.
+// concurrent reads. A Matrix must not be copied after first use.
 type Matrix struct {
-	spec   vector.Spec
-	values []float32
+	spec        vector.Spec
+	values      []float32
+	decodedFile format.FileRef
+	encodedFile atomic.Pointer[format.FileRef]
 }
 
-// NewMatrix validates, prepares, and copies vectors into contiguous memory.
-func NewMatrix(dimensions int, metric vector.Metric, vectors [][]float32) (*Matrix, error) {
-	builder, err := NewMatrixBuilder(dimensions, metric, len(vectors))
+// New validates, prepares, and copies vectors into contiguous memory.
+func New(dimensions int, metric vector.Metric, vectors [][]float32) (*Matrix, error) {
+	builder, err := NewBuilder(dimensions, metric, len(vectors))
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +85,7 @@ func (m *Matrix) Distance(query vector.Value, ordinal vector.Ordinal) (float64, 
 	if err != nil {
 		return 0, err
 	}
-	return m.distanceValues(components(query), row), nil
+	return dense.Distance(dense.Metric(m.spec.Metric()), components(query), row), nil
 }
 
 // DistanceBatch returns distances from a query value to a batch of
@@ -111,18 +114,7 @@ func (m *Matrix) DistanceRows(a, b vector.Ordinal) (float64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return m.distanceValues(left, right), nil
-}
-
-func (m *Matrix) distanceValues(a, b []float32) float64 {
-	switch m.spec.Metric() {
-	case vector.MetricCosine:
-		return dense.CosineDistance(a, b)
-	case vector.MetricL2Squared:
-		return dense.L2Squared(a, b)
-	default:
-		panic("vector: distanceValues called with an invalid Spec")
-	}
+	return dense.Distance(dense.Metric(m.spec.Metric()), left, right), nil
 }
 
 func components(value vector.Value) []float32 {
@@ -149,51 +141,31 @@ func (m *Matrix) DistanceRowsBatch(a vector.Ordinal, bs [4]vector.Ordinal, count
 
 func (m *Matrix) distanceValuesBatch(target []float32, ordinals [4]vector.Ordinal, count int) ([4]float64, error) {
 	var rows [4][]float32
+	dimensions, size := m.spec.Dimensions(), uint64(m.Len())
 	for i := range count {
-		row, err := m.row(ordinals[i])
-		if err != nil {
-			return [4]float64{}, err
+		ordinal := ordinals[i]
+		if uint64(ordinal) >= size {
+			return [4]float64{}, ordinalOutOfRange(ordinal)
 		}
-		rows[i] = row
-	}
-	if m.spec.Metric() != vector.MetricCosine {
-		// batch dot products currently target only the cosine build hot path. Other
-		// metrics retain their existing scalar distance implementation.
-		var result [4]float64
-		for i := range count {
-			result[i] = m.distanceValues(target, rows[i])
-		}
-		return result, nil
-	}
-
-	var similarities [4]float64
-	// select the implementation for the actual number of rows, avoiding
-	// unused dot products for an incomplete batch.
-	switch count {
-	case 1:
-		similarities[0] = dot.Float64(target, rows[0])
-	case 2:
-		similarities[0], similarities[1] = dot.Batch2(target, rows[0], rows[1])
-	case 3:
-		similarities[0], similarities[1] = dot.Batch2(target, rows[0], rows[1])
-		similarities[2] = dot.Float64(target, rows[2])
-	case 4:
-		similarities = dot.Batch4(target, rows[0], rows[1], rows[2], rows[3])
+		start := int(ordinal) * dimensions
+		rows[i] = m.values[start : start+dimensions]
 	}
 	var result [4]float64
-	for i := range count {
-		result[i] = dense.CosineDistanceFromDot(similarities[i])
-	}
+	dense.DistanceBatch(dense.Metric(m.spec.Metric()), target, &rows, count, &result)
 	return result, nil
 }
 
 func (m *Matrix) row(ordinal vector.Ordinal) ([]float32, error) {
 	if uint64(ordinal) >= uint64(m.Len()) {
-		return nil, fmt.Errorf("%w: %d", vector.ErrOrdinalOutOfRange, ordinal)
+		return nil, ordinalOutOfRange(ordinal)
 	}
 	dimensions := m.spec.Dimensions()
 	start := int(ordinal) * dimensions
 	return m.values[start : start+dimensions], nil
+}
+
+func ordinalOutOfRange(ordinal vector.Ordinal) error {
+	return fmt.Errorf("%w: %d", vector.ErrOrdinalOutOfRange, ordinal)
 }
 
 func validateBatchCount(count int) error {

@@ -3,29 +3,33 @@ package semanticpersist
 import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 )
 
 // Limits bounds persisted files and decoded data for one operation.
 // Zero fields are replaced by DefaultLimits.
-type Limits storage.Limits
+type Limits storagefiles.Limits
 
 // DefaultLimits returns the validation limits used for zero-valued fields.
-func DefaultLimits() Limits { return Limits(storage.DefaultLimits()) }
+func DefaultLimits() Limits { return Limits(storagefiles.DefaultLimits()) }
 
 // Validate checks the effective limits, using defaults for zero fields.
-func (c Limits) Validate() error { return storage.Limits(c).Validate() }
+func (c Limits) Validate() error { return storagefiles.Limits(c).Validate() }
 
-// ExportOptions configures one export to a storage directory.
-// ExpectedGeneration is required for optimistic concurrency control.
-type ExportOptions struct {
+// SaveOptions configures one save to a storage directory.
+type SaveOptions struct {
 	// Limits bounds files and decoded data. Zero fields use DefaultLimits.
 	Limits Limits
-	// ExpectedGeneration must match CURRENT. Use a zero Generation for the first
-	// export and the generation returned by Load or the previous export thereafter.
-	ExpectedGeneration *Generation
-	// Pipeline is optional. For service restores, supply the canonical pipeline
-	// used to build and query the index. It must match any existing generation.
+	// ExpectedCurrentGeneration is required. Save proceeds only if CURRENT
+	// still points to this generation. Use &Generation{} to require no CURRENT,
+	// or pass the generation from Load or a previous successful save.
+	// The save operation assigns the new generation ID; this field does not select it.
+	ExpectedCurrentGeneration *Generation
+	// Pipeline is an optional provenance assertion for low-level index saves.
+	// Persistence validates the contract, not the origin of vector values. The
+	// assertion must match any existing generation. Leave it nil for service
+	// saves, which use the service's own pipeline and reject overrides.
+	// The caller must not mutate it while an save is in progress.
 	Pipeline *service.PipelineConfig
 }
 
@@ -33,7 +37,7 @@ type ExportOptions struct {
 type LoadOptions struct {
 	// Limits bounds files and decoded data. Zero fields use DefaultLimits.
 	Limits Limits
-	// Client requests a model-backed Service in addition to the raw index.
+	// Client requests a model-backed Service instead of the raw index.
 	// When nil, Load does not require a saved pipeline or bind a client.
 	Client embedding.Client
 }

@@ -11,7 +11,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/ssta"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -217,13 +217,13 @@ func TestCheckSameIndex(t *testing.T) {
 	}
 }
 
-func TestExportRejectsImmutableIndexConfigChangeBeforeWriting(t *testing.T) {
+func TestSaveRejectsImmutableIndexConfigChangeBeforeWriting(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	root := t.TempDir()
 	idx := newTestIndex(t)
-	first, err := ExportTo(ctx, root, idx, ExportOptions{ExpectedGeneration: &Generation{}})
+	first, err := Save(ctx, root, idx, SaveOptions{ExpectedCurrentGeneration: &Generation{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,13 +239,13 @@ func TestExportRejectsImmutableIndexConfigChangeBeforeWriting(t *testing.T) {
 	}
 	addTestDocumentSegment(t, ctx, changed, "new", []float32{2, 1})
 
-	beforeGenerations := directoryEntryNames(t, storage.NewLayout(root).Generations)
-	beforeSegments := directoryEntryNames(t, storage.NewLayout(root).Segments)
-	if _, err := ExportTo(ctx, root, changed, ExportOptions{ExpectedGeneration: &first}); !errors.Is(err, ErrImmutableConfigMismatch) {
-		t.Fatalf("ExportTo() error = %v, want ErrImmutableConfigMismatch", err)
+	beforeGenerations := directoryEntryNames(t, storagefiles.NewLayout(root).Generations)
+	beforeSegments := directoryEntryNames(t, storagefiles.NewLayout(root).Segments)
+	if _, err := Save(ctx, root, changed, SaveOptions{ExpectedCurrentGeneration: &first}); !errors.Is(err, ErrImmutableConfigMismatch) {
+		t.Fatalf("Save() error = %v, want ErrImmutableConfigMismatch", err)
 	}
-	afterGenerations := directoryEntryNames(t, storage.NewLayout(root).Generations)
-	afterSegments := directoryEntryNames(t, storage.NewLayout(root).Segments)
+	afterGenerations := directoryEntryNames(t, storagefiles.NewLayout(root).Generations)
+	afterSegments := directoryEntryNames(t, storagefiles.NewLayout(root).Segments)
 	if len(afterGenerations) != len(beforeGenerations) {
 		t.Fatalf("generation count after rejected save = %d, want %d", len(afterGenerations), len(beforeGenerations))
 	}
@@ -257,12 +257,12 @@ func TestExportRejectsImmutableIndexConfigChangeBeforeWriting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if current != first {
+	if current.ID != first.ID {
 		t.Fatalf("CURRENT generation = %d, want %d", current.ID, first.ID)
 	}
 }
 
-func TestExportRejectsPipelineAndPersistenceModeChanges(t *testing.T) {
+func TestSaveRejectsPipelineAndPersistenceModeChanges(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -278,7 +278,7 @@ func TestExportRejectsPipelineAndPersistenceModeChanges(t *testing.T) {
 
 	t.Run("pipeline config", func(t *testing.T) {
 		root := t.TempDir()
-		first, err := ExportTo(ctx, root, semanticService.Index(), ExportOptions{Pipeline: testPipeline(t, semanticService), ExpectedGeneration: &Generation{}})
+		first, err := SaveService(ctx, root, semanticService, SaveOptions{ExpectedCurrentGeneration: &Generation{}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -289,37 +289,37 @@ func TestExportRejectsPipelineAndPersistenceModeChanges(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := CommitAndExportTo(ctx, root, changedService.Index(), ExportOptions{Pipeline: testPipeline(t, changedService), ExpectedGeneration: &first}); !errors.Is(err, ErrImmutableConfigMismatch) {
-			t.Fatalf("CommitAndExportTo() error = %v, want ErrImmutableConfigMismatch", err)
+		if _, err := CommitAndSaveService(ctx, root, changedService, SaveOptions{ExpectedCurrentGeneration: &first}); !errors.Is(err, ErrImmutableConfigMismatch) {
+			t.Fatalf("CommitAndSave() error = %v, want ErrImmutableConfigMismatch", err)
 		}
 	})
 
 	t.Run("model backed to raw", func(t *testing.T) {
 		root := t.TempDir()
-		first, err := ExportTo(ctx, root, semanticService.Index(), ExportOptions{Pipeline: testPipeline(t, semanticService), ExpectedGeneration: &Generation{}})
+		first, err := SaveService(ctx, root, semanticService, SaveOptions{ExpectedCurrentGeneration: &Generation{}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ExportTo(ctx, root, serviceIndexCopy(t, ctx, semanticService), ExportOptions{ExpectedGeneration: &first}); !errors.Is(err, ErrPersistenceModeMismatch) {
-			t.Fatalf("ExportTo() error = %v, want ErrPersistenceModeMismatch", err)
+		if _, err := Save(ctx, root, serviceIndexCopy(t, ctx, semanticService), SaveOptions{ExpectedCurrentGeneration: &first}); !errors.Is(err, ErrPersistenceModeMismatch) {
+			t.Fatalf("Save() error = %v, want ErrPersistenceModeMismatch", err)
 		}
 	})
 
 	t.Run("raw to model backed", func(t *testing.T) {
 		root := t.TempDir()
-		first, err := ExportTo(ctx, root, serviceIndexCopy(t, ctx, semanticService), ExportOptions{ExpectedGeneration: &Generation{}})
+		first, err := Save(ctx, root, serviceIndexCopy(t, ctx, semanticService), SaveOptions{ExpectedCurrentGeneration: &Generation{}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := CommitAndExportTo(ctx, root, semanticService.Index(), ExportOptions{Pipeline: testPipeline(t, semanticService), ExpectedGeneration: &first}); !errors.Is(err, ErrPersistenceModeMismatch) {
-			t.Fatalf("CommitAndExportTo() error = %v, want ErrPersistenceModeMismatch", err)
+		if _, err := CommitAndSaveService(ctx, root, semanticService, SaveOptions{ExpectedCurrentGeneration: &first}); !errors.Is(err, ErrPersistenceModeMismatch) {
+			t.Fatalf("CommitAndSave() error = %v, want ErrPersistenceModeMismatch", err)
 		}
 	})
 }
 
 func serviceIndexCopy(t *testing.T, ctx context.Context, semanticService *service.Service) *index.Index {
 	t.Helper()
-	indexMetadata, segmentIndexes, err := semanticService.Index().CommittedData(ctx)
+	indexMetadata, segmentIndexes, err := semanticService.CommittedData(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -167,16 +167,11 @@ func populateSemanticDocuments(
 
 		var checkpointSaveDuration, checkpointPruneDuration, checkpointPersistenceDuration time.Duration
 		if runtimeState.persistence && runtimeState.saveOnBuild {
-			exportConfig, ok := runtimeState.service.Config()
-			if !ok {
-				return service.ErrModelServiceUnavailable
-			}
 			persistenceStartedAt := time.Now()
 			saveStartedAt := time.Now()
-			generation, err := semanticpersist.ExportTo(ctx, runtimeState.persistencePath, runtimeState.service.Index(), semanticpersist.ExportOptions{
-				Pipeline:           &exportConfig.Pipeline,
-				ExpectedGeneration: &runtimeState.generation,
-				Limits:             runtimeState.persistenceLimits,
+			generation, err := semanticpersist.SaveService(ctx, runtimeState.persistencePath, runtimeState.service, semanticpersist.SaveOptions{
+				ExpectedCurrentGeneration: &runtimeState.generation,
+				Limits:                    runtimeState.persistenceLimits,
 			})
 			if err != nil {
 				return fmt.Errorf("persist semantic index: %w", err)

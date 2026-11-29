@@ -103,14 +103,7 @@ func (s Spec) Distance(a, b []float32) (float64, error) {
 	}
 	a = dense.Value[Metric, Normalization](valueA).Components()
 	b = dense.Value[Metric, Normalization](valueB).Components()
-	switch s.metric {
-	case MetricCosine:
-		return dense.CosineDistance(a, b), nil
-	case MetricL2Squared:
-		return dense.L2Squared(a, b), nil
-	default:
-		panic("vector: distanceValues called with an invalid Spec")
-	}
+	return dense.Distance(dense.Metric(s.metric), a, b), nil
 }
 
 func (s Spec) validate(value []float32) (float64, error) {

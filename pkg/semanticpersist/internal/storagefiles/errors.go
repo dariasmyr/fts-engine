@@ -1,14 +1,26 @@
-package files
+package storagefiles
 
 import (
 	"errors"
 	"fmt"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/persistfs"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/recordcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
 )
+
+// MapDomainError classifies invalid index state without masking cancellation.
+func MapDomainError(err error) error {
+	switch {
+	case errors.Is(err, index.ErrInvalidSegment), errors.Is(err, index.ErrInvalidConfig),
+		errors.Is(err, index.ErrCapacityExceeded), errors.Is(err, index.ErrInternalState):
+		return fmt.Errorf("%w: %w", ErrCorrupt, err)
+	default:
+		return err
+	}
+}
 
 var (
 	ErrCorrupt             = errors.New("semanticpersist: corrupt data")

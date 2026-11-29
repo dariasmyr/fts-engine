@@ -173,6 +173,7 @@ var architectureRules = []architectureRule{
 			rootModule + "/pkg/semantic/index",
 			rootModule + "/pkg/semantic/encoding",
 			rootModule + "/pkg/vector",
+			rootModule + "/pkg/vector/hnsw",
 		},
 		forbiddenImports: []string{rootModule + "/pkg/semanticpersist"},
 		rule:             "semantic service may orchestrate encoding and index operations but must not depend on persistence",
@@ -205,14 +206,16 @@ var architectureRules = []architectureRule{
 		rootModule+"/pkg/semanticpersist/internal/generationformat",
 		rootModule+"/pkg/semanticpersist/internal/ssta",
 		rootModule+"/pkg/semanticpersist/internal/storage",
+		rootModule+"/pkg/semanticpersist/internal/storagefiles",
 		rootModule+"/pkg/vector",
 	),
 	repositoryRule(
 		rootModule+"/pkg/semanticpersist/internal/storage",
 		rootModule+"/internal/persistfs",
+		rootModule+"/pkg/semantic/index",
 		rootModule+"/pkg/semanticpersist/internal/storage/generationstore",
 		rootModule+"/pkg/semanticpersist/internal/storage/segment",
-		rootModule+"/pkg/semanticpersist/internal/storage/internal/files",
+		rootModule+"/pkg/semanticpersist/internal/storagefiles",
 		rootModule+"/pkg/semanticpersist/internal/generationformat",
 	),
 	repositoryRule(
@@ -221,10 +224,9 @@ var architectureRules = []architectureRule{
 		rootModule+"/internal/format",
 		rootModule+"/internal/persistfs",
 		rootModule+"/pkg/semantic/index",
-		rootModule+"/pkg/semantic/service",
 		rootModule+"/pkg/semanticpersist/internal/generationformat",
 		rootModule+"/pkg/semanticpersist/internal/ssta",
-		rootModule+"/pkg/semanticpersist/internal/storage/internal/files",
+		rootModule+"/pkg/semanticpersist/internal/storagefiles",
 		rootModule+"/pkg/semanticpersist/internal/storage/segment",
 		rootModule+"/pkg/vector/matrix",
 	),
@@ -233,16 +235,19 @@ var architectureRules = []architectureRule{
 		rootModule+"/internal/format",
 		rootModule+"/internal/persistfs",
 		rootModule+"/pkg/semanticpersist/internal/generationformat",
-		rootModule+"/pkg/semanticpersist/internal/storage/internal/files",
+		rootModule+"/pkg/semanticpersist/internal/storagefiles",
 		rootModule+"/pkg/vector/hnsw",
 		rootModule+"/pkg/vector/matrix",
 	),
 	repositoryRule(
-		rootModule+"/pkg/semanticpersist/internal/storage/internal/files",
+		rootModule+"/pkg/semanticpersist/internal/storagefiles",
 		rootModule+"/internal/format",
 		rootModule+"/internal/persistfs",
+		rootModule+"/pkg/semantic/index",
+		rootModule+"/pkg/semantic/service",
 		rootModule+"/pkg/semanticpersist/internal/generationformat",
 		rootModule+"/pkg/semanticpersist/internal/recordcodec",
+		rootModule+"/pkg/semanticpersist/internal/ssta",
 		rootModule+"/pkg/vector/hnsw",
 		rootModule+"/pkg/vector/matrix",
 	),
@@ -257,6 +262,7 @@ var architectureRules = []architectureRule{
 		rootModule+"/pkg/semanticpersist/internal/ssta",
 		[]string{rootModule + "/pkg/vector/hnsw", rootModule + "/pkg/vector/matrix"},
 		rootModule+"/internal/format",
+		rootModule+"/internal/ordinalset",
 		rootModule+"/pkg/fts",
 		rootModule+"/pkg/semantic/index",
 		rootModule+"/pkg/semantic/service",
@@ -265,14 +271,18 @@ var architectureRules = []architectureRule{
 	),
 	repositoryRule(rootModule+"/pkg/textproc", rootModule+"/pkg/fts"),
 	repositoryRule(rootModule+"/pkg/vector", rootModule+"/pkg/vector/internal/dense"),
-	repositoryRule(
-		rootModule+"/pkg/vector/matrix",
-		rootModule+"/internal/contextcheck",
-		rootModule+"/internal/format",
-		rootModule+"/pkg/vector",
-		rootModule+"/pkg/vector/internal/dense",
-		rootModule+"/pkg/vector/internal/dot",
-	),
+	{
+		owner:                     rootModule + "/pkg/vector/matrix",
+		restrictRepositoryImports: true,
+		allowedRepositoryImports: []string{
+			rootModule + "/internal/contextcheck",
+			rootModule + "/internal/format",
+			rootModule + "/pkg/vector",
+		},
+		forbiddenImports: []string{rootModule + "/pkg/vector/internal/dot"},
+		rule:             "pkg/vector/matrix must use dense for distance calculation",
+		hint:             "keep dot kernel selection in pkg/vector/internal/dense",
+	},
 	repositoryRule(rootModule+"/internal/hnswgraph", rootModule+"/pkg/vector"),
 	repositoryRule(
 		rootModule+"/pkg/vector/hnsw",
@@ -289,6 +299,12 @@ var architectureRules = []architectureRule{
 	),
 	repositoryRule(rootModule+"/pkg/vector/internal/dense", rootModule+"/pkg/vector/internal/dot"),
 	repositoryRule(rootModule + "/pkg/vector/internal/dot"),
+	{
+		owner:            benchmarksModule + "/internal/vectorsearch/exact",
+		forbiddenImports: []string{rootModule + "/pkg/vector/hnsw"},
+		rule:             "exact search is independent of HNSW",
+		hint:             "use the shared vector contracts without importing HNSW",
+	},
 }
 
 func repositoryRule(owner string, allowed ...string) architectureRule {
@@ -330,6 +346,7 @@ func main() {
 	violations = append(violations, checkImportRules(packagesByModule["demo"], importRules[2])...)
 	violations = append(violations, checkImportRules(packagesByModule["benchmarks"], importRules[3])...)
 	violations = append(violations, checkArchitectureRules(packagesByModule["."], architectureRules)...)
+	violations = append(violations, checkArchitectureRules(packagesByModule["benchmarks"], architectureRules)...)
 	violations = append(violations, checkArchitectureCoverage(packagesByModule["."], architectureRules)...)
 
 	if len(violations) == 0 {

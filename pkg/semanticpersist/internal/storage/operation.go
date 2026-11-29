@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/persistfs"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 )
 
 type LayoutMode uint8
@@ -15,7 +16,7 @@ const (
 )
 
 type Operation struct {
-	Layout             Layout
+	Layout             storagefiles.Layout
 	rootCreated        bool
 	publishedToStorage bool
 }
@@ -35,7 +36,7 @@ func WithOperation(
 	run func(*Operation) error,
 ) error {
 	if root == "" || run == nil {
-		return ErrCorrupt
+		return storagefiles.ErrCorrupt
 	}
 	_, err := WithOperationResult(root, mode, func(operation *Operation) (struct{}, error) {
 		return struct{}{}, run(operation)
@@ -49,10 +50,10 @@ func WithOperationResult[T any](
 	run func(*Operation) (T, error),
 ) (result T, err error) {
 	if root == "" || run == nil {
-		return result, ErrCorrupt
+		return result, storagefiles.ErrCorrupt
 	}
 
-	l := NewLayout(root)
+	l := storagefiles.NewLayout(root)
 	rootCreated := false
 	switch mode {
 	case Existing:
@@ -60,7 +61,7 @@ func WithOperationResult[T any](
 	case Prepare:
 		rootCreated, err = l.Prepare()
 	default:
-		err = ErrCorrupt
+		err = storagefiles.ErrCorrupt
 	}
 	if err != nil {
 		return result, err

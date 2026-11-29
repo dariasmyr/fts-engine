@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func BenchmarkExport(b *testing.B) {
+func BenchmarkSave(b *testing.B) {
 	const (
 		documents    = 4096
 		segmentCount = 8

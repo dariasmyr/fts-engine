@@ -11,17 +11,17 @@ import (
 
 var ErrMatrixBuilderFinalized = errors.New("vector: matrix builder is finalized")
 
-// MatrixBuilder incrementally constructs one immutable Matrix. It owns its
+// Builder incrementally constructs one immutable Matrix. It owns its
 // backing storage and validates raw or canonical input at the boundary where it
 // enters the builder. Build transfers that storage without rescanning it.
-type MatrixBuilder struct {
+type Builder struct {
 	spec      vector.Spec
 	values    []float32
 	finalized bool
 }
 
-// NewMatrixBuilder creates an empty builder with capacity for rowCapacity rows.
-func NewMatrixBuilder(dimensions int, metric vector.Metric, rowCapacity int) (*MatrixBuilder, error) {
+// NewBuilder creates an empty builder with capacity for rowCapacity rows.
+func NewBuilder(dimensions int, metric vector.Metric, rowCapacity int) (*Builder, error) {
 	spec, err := vector.NewSpec(dimensions, metric)
 	if err != nil {
 		return nil, err
@@ -29,14 +29,14 @@ func NewMatrixBuilder(dimensions int, metric vector.Metric, rowCapacity int) (*M
 	if rowCapacity < 0 || rowCapacity > math.MaxInt/dimensions {
 		return nil, vector.ErrDimensionMismatch
 	}
-	return &MatrixBuilder{
+	return &Builder{
 		spec:   spec,
 		values: make([]float32, 0, rowCapacity*dimensions),
 	}, nil
 }
 
 // Add validates, prepares, and appends one raw vector.
-func (b *MatrixBuilder) Add(value []float32) error {
+func (b *Builder) Add(value []float32) error {
 	if err := b.ready(); err != nil {
 		return err
 	}
@@ -50,7 +50,7 @@ func (b *MatrixBuilder) Add(value []float32) error {
 
 // AddCanonical validates and appends one canonical stored vector. It is for
 // untrusted imported representations that claim to already be canonical.
-func (b *MatrixBuilder) AddCanonical(value []float32) error {
+func (b *Builder) AddCanonical(value []float32) error {
 	if err := b.ready(); err != nil {
 		return err
 	}
@@ -64,7 +64,7 @@ func (b *MatrixBuilder) AddCanonical(value []float32) error {
 
 // AddValue appends a vector previously produced for the same vector spec.
 // Compatibility is checked from opaque provenance without rescanning components.
-func (b *MatrixBuilder) AddValue(value vector.Value) error {
+func (b *Builder) AddValue(value vector.Value) error {
 	if err := b.ready(); err != nil {
 		return err
 	}
@@ -77,7 +77,7 @@ func (b *MatrixBuilder) AddValue(value vector.Value) error {
 
 // AddRow copies one trusted row from an immutable compatible Matrix
 // without rescanning its components.
-func (b *MatrixBuilder) AddRow(matrix *Matrix, ordinal vector.Ordinal) error {
+func (b *Builder) AddRow(matrix *Matrix, ordinal vector.Ordinal) error {
 	if err := b.ready(); err != nil {
 		return err
 	}
@@ -93,7 +93,7 @@ func (b *MatrixBuilder) AddRow(matrix *Matrix, ordinal vector.Ordinal) error {
 }
 
 // Len returns the number of appended rows.
-func (b *MatrixBuilder) Len() int {
+func (b *Builder) Len() int {
 	if b == nil || b.spec.Dimensions() <= 0 {
 		return 0
 	}
@@ -102,7 +102,7 @@ func (b *MatrixBuilder) Len() int {
 
 // Build finalizes the builder and transfers its backing storage to a Matrix.
 // Calls after a successful Build return ErrMatrixBuilderFinalized.
-func (b *MatrixBuilder) Build() (*Matrix, error) {
+func (b *Builder) Build() (*Matrix, error) {
 	if err := b.ready(); err != nil {
 		return nil, err
 	}
@@ -113,7 +113,7 @@ func (b *MatrixBuilder) Build() (*Matrix, error) {
 	return matrix, nil
 }
 
-func (b *MatrixBuilder) ready() error {
+func (b *Builder) ready() error {
 	if b == nil || b.spec.Dimensions() <= 0 {
 		return vector.ErrInvalidDimensions
 	}
@@ -123,7 +123,7 @@ func (b *MatrixBuilder) ready() error {
 	return nil
 }
 
-func (b *MatrixBuilder) appendRow() []float32 {
+func (b *Builder) appendRow() []float32 {
 	dimensions := b.spec.Dimensions()
 	start := len(b.values)
 	b.values = slices.Grow(b.values, dimensions)

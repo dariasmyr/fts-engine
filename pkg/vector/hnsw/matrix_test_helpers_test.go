@@ -11,7 +11,7 @@ func newCanonicalTestMatrix(dimensions int, metric vector.Metric, values []float
 	if dimensions <= 0 || len(values)%dimensions != 0 {
 		return nil, vector.ErrDimensionMismatch
 	}
-	buildState, err := matrix.NewMatrixBuilder(dimensions, metric, len(values)/dimensions)
+	buildState, err := matrix.NewBuilder(dimensions, metric, len(values)/dimensions)
 	if err != nil {
 		return nil, err
 	}

@@ -83,6 +83,39 @@ func TestStateVersionAndLifecycleLimitsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestStateChecksWireShapeAndPhysicalBudgets(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*IndexState, *Config)
+		want   error
+	}{
+		{name: "trailing liveness bits", mutate: func(state *IndexState, _ *Config) {
+			state.Segments[0].LivenessWords[0] |= 4
+		}, want: recordcodec.ErrCorrupt},
+		{name: "invalid UTF-8", mutate: func(state *IndexState, _ *Config) {
+			state.Segments[0].Rows[0].Chunk.Field = "\xff"
+		}, want: recordcodec.ErrLimitExceeded},
+		{name: "stale chunks count toward the physical budget", mutate: func(state *IndexState, limits *Config) {
+			state.Config.Operational.Ingestion.MaxChunksPerDocument = 1
+			state.Segments[0].LivenessWords[0] = 1
+			limits.MaxChunksPerDocument = 1
+		}, want: recordcodec.ErrLimitExceeded},
+		{name: "stale documents count toward the physical budget", mutate: func(state *IndexState, limits *Config) {
+			state.Segments[0].Rows[1].Chunk.DocID = "stale-doc"
+			state.Segments[0].LivenessWords[0] = 1
+			limits.MaxDocuments = 1
+		}, want: recordcodec.ErrLimitExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state, limits := testIndexState(t), testStateLimits()
+			tc.mutate(&state, &limits)
+			if _, _, err := EncodeState(state, limits); !errors.Is(err, tc.want) {
+				t.Fatalf("EncodeState() = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestStateRoundTrip(t *testing.T) {
 	value := testIndexState(t)
 	data, _, err := EncodeState(value, testStateLimits())

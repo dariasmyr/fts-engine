@@ -1,10 +1,11 @@
-package files
+package storagefiles
 
 import (
 	"math"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/recordcodec"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/ssta"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
 )
 
@@ -32,6 +33,12 @@ type Settings struct {
 	Checkpoints Checkpoints
 }
 
+// StoreConfig binds validated operation settings to a storage layout.
+type StoreConfig struct {
+	Layout   Layout
+	Settings Settings
+}
+
 func NewSettings(limits Limits) (Settings, error) {
 	limits, err := limits.normalized()
 	if err != nil {
@@ -51,7 +58,7 @@ func DefaultLimits() Limits {
 		maxVectorCount--
 	}
 	return Limits{
-		MaxFileBytes: 512 << 20, MaxVectorBytes: math.MaxUint64 - matrix.MatrixFileOverhead, MaxGraphBytes: 512 << 20,
+		MaxFileBytes: 512 << 20, MaxVectorBytes: math.MaxUint64 - matrix.FileOverhead, MaxGraphBytes: 512 << 20,
 		MaxGraphLinks: math.MaxUint64, MaxOpenBytes: 1 << 30, MaxEfSearch: maxWireInt,
 		MaxVisitLimit: maxWireInt, MaxDimensions: maxWireInt, MaxVectors: maxVectorCount,
 		MaxDocuments: maxWireInt, MaxStringBytes: maxWireInt,
@@ -98,7 +105,7 @@ func defaultIfZero[T comparable](value, fallback T) T {
 
 func validateLimits(limits Limits) error {
 	if limits.MaxFileBytes == 0 || limits.MaxFileBytes >= math.MaxInt64 ||
-		limits.MaxVectorBytes == 0 || limits.MaxVectorBytes > math.MaxUint64-matrix.MatrixFileOverhead ||
+		limits.MaxVectorBytes == 0 || limits.MaxVectorBytes > math.MaxUint64-matrix.FileOverhead ||
 		limits.MaxGraphBytes == 0 || limits.MaxGraphBytes >= math.MaxInt64 || limits.MaxGraphLinks == 0 ||
 		limits.MaxOpenBytes < limits.MaxFileBytes || limits.MaxOpenBytes >= math.MaxInt64 ||
 		limits.MaxEfSearch <= 0 || limits.MaxVisitLimit <= 0 || limits.MaxDimensions <= 0 ||
@@ -126,8 +133,19 @@ func (limits Limits) ManifestConfig() generationformat.Config {
 	}
 }
 
-func (limits Limits) MatrixFormatConfig() matrix.MatrixFileLimits {
-	return matrix.MatrixFileLimits{
+func (limits Limits) StateConfig() ssta.Config {
+	return ssta.Config{
+		Limits:         limits.RecordLimits(),
+		MaxVectorBytes: limits.MaxVectorBytes, MaxDimensions: limits.MaxDimensions,
+		MaxVectors: limits.MaxVectors, MaxSegments: limits.MaxVectors,
+		MaxDocuments: limits.MaxDocuments, MaxChunksPerDocument: limits.MaxChunksPerDocument,
+		MaxQueryChunks: limits.MaxQueryChunks,
+		MaxK:           limits.MaxK, MaxEfSearch: limits.MaxEfSearch, MaxVisitLimit: limits.MaxVisitLimit,
+	}
+}
+
+func (limits Limits) MatrixFormatConfig() matrix.FileLimits {
+	return matrix.FileLimits{
 		MaxVectorBytes: limits.MaxVectorBytes, MaxVectors: limits.MaxVectors,
 		MaxDimensions: limits.MaxDimensions,
 	}

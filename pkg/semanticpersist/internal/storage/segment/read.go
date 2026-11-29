@@ -6,7 +6,7 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/internal/format"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/internal/files"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
 )
@@ -16,31 +16,34 @@ func (s Store) Open(
 	ref generationformat.SegmentRef,
 	config hnsw.Config,
 ) (*hnsw.Index, error) {
-	if !ValidObjectID(ref.ObjectID) || ref.ObjectID != ObjectID(ref.Vectors, ref.Graph) {
-		return nil, files.ErrCorrupt
-	}
-	path := s.layout.Segment(ref.ObjectID)
-	if err := s.layout.EnsureContained(path); err != nil {
-		return nil, err
-	}
-	if err := files.ValidateDirectory(path); err != nil {
-		return nil, files.CorruptMissingReference(err)
-	}
-	vectorsData, err := files.ReadReferencedFileWithoutHash(filepath.Join(path, files.VectorsFileName), ref.Vectors, min(s.limits.MaxFileBytes, s.limits.MaxVectorBytes+matrix.MatrixFileOverhead))
+	path, err := s.existingObjectPath(ref)
 	if err != nil {
 		return nil, err
 	}
-	vectors, metadata, err := matrix.DecodeMatrixFile(ctx, vectorsData, s.limits.MatrixFormatConfig())
+	limits := s.Settings.Limits
+	vectorsData, err := storagefiles.ReadReferencedFileWithoutHash(
+		filepath.Join(path, storagefiles.VectorsFileName),
+		ref.Vectors,
+		min(limits.MaxFileBytes, limits.MaxVectorBytes+matrix.FileOverhead),
+	)
 	if err != nil {
-		return nil, files.MapFormatError(err)
+		return nil, err
+	}
+	vectors, metadata, err := matrix.Decode(ctx, vectorsData, limits.MatrixFormatConfig())
+	if err != nil {
+		return nil, storagefiles.MapFormatError(err)
 	}
 	if metadata.Size != ref.Vectors.Size || metadata.SHA256 != ref.Vectors.SHA256 {
-		return nil, files.ErrCorrupt
+		return nil, storagefiles.ErrCorrupt
 	}
 	if vectors == nil {
-		return nil, files.ErrCorrupt
+		return nil, storagefiles.ErrCorrupt
 	}
-	graphFileData, err := files.ReadReferencedFileWithoutHash(filepath.Join(path, files.GraphFileName), ref.Graph, min(s.limits.MaxFileBytes, s.limits.MaxGraphBytes))
+	graphFileData, err := storagefiles.ReadReferencedFileWithoutHash(
+		filepath.Join(path, storagefiles.GraphFileName),
+		ref.Graph,
+		min(limits.MaxFileBytes, limits.MaxGraphBytes),
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -48,62 +51,58 @@ func (s Store) Open(
 		ctx,
 		graphFileData,
 		vectors,
-		graphBinding(ref.Vectors),
+		hnsw.GraphBinding(ref.Vectors),
 		hnsw.DecodeLimits{
-			MaxGraphBytes:  min(s.limits.MaxFileBytes, s.limits.MaxGraphBytes),
-			MaxVectorBytes: s.limits.MaxVectorBytes,
-			MaxLinks:       s.limits.MaxGraphLinks,
-			MaxDimensions:  s.limits.MaxDimensions,
-			MaxVectors:     s.limits.MaxVectors,
+			MaxGraphBytes:  min(limits.MaxFileBytes, limits.MaxGraphBytes),
+			MaxVectorBytes: limits.MaxVectorBytes,
+			MaxLinks:       limits.MaxGraphLinks,
+			MaxDimensions:  limits.MaxDimensions,
+			MaxVectors:     limits.MaxVectors,
 		},
 		config,
 	)
 	if err != nil {
-		return nil, files.MapFormatError(err)
+		return nil, storagefiles.MapFormatError(err)
 	}
 	if graphMetadata.Size != ref.Graph.Size || graphMetadata.SHA256 != ref.Graph.SHA256 {
-		return nil, files.ErrCorrupt
+		return nil, storagefiles.ErrCorrupt
 	}
-	if err := ValidateLimits(index, s.limits); err != nil {
+	if err := ValidateLimits(index, limits); err != nil {
 		return nil, err
 	}
 	return index, nil
 }
 
-func graphBinding(ref generationformat.FileRef) hnsw.GraphBinding {
-	return hnsw.GraphBinding{Size: ref.Size, SHA256: ref.SHA256}
-}
-
 // ValidateLimits applies external storage budgets to an immutable index.
-func ValidateLimits(index *hnsw.Index, limits files.Limits) error {
+func ValidateLimits(index *hnsw.Index, limits storagefiles.Limits) error {
 	if index.Matrix() == nil {
-		return files.ErrCorrupt
+		return storagefiles.ErrCorrupt
 	}
 	dimensions := index.Dimensions()
 	length := index.Len()
 	graphStats := index.Stats()
 	if dimensions <= 0 || dimensions > limits.MaxDimensions || length < 0 || length > limits.MaxVectors {
-		return files.ErrLimitExceeded
+		return storagefiles.ErrLimitExceeded
 	}
 	components, ok := format.CheckedMultiplyUint64(uint64(length), uint64(dimensions))
 	if !ok {
-		return files.ErrLimitExceeded
+		return storagefiles.ErrLimitExceeded
 	}
 	vectorBytes, ok := format.CheckedMultiplyUint64(components, 4)
 	if !ok || vectorBytes > limits.MaxVectorBytes {
-		return files.ErrLimitExceeded
+		return storagefiles.ErrLimitExceeded
 	}
-	matrixFileBytes, err := matrix.MatrixFileSize(length, dimensions)
+	matrixFileBytes, err := matrix.FileSize(length, dimensions)
 	if err != nil || matrixFileBytes > limits.MaxFileBytes {
-		return files.ErrLimitExceeded
+		return storagefiles.ErrLimitExceeded
 	}
 	directedLinks, ok := format.CheckedAddUint64(uint64(graphStats.Level0LinkCount), uint64(graphStats.UpperLinkCount))
 	if !ok || directedLinks > limits.MaxGraphLinks {
-		return files.ErrLimitExceeded
+		return storagefiles.ErrLimitExceeded
 	}
 	graphBytes, err := hnsw.GraphFileSize(graphStats)
 	if err != nil || graphBytes > min(limits.MaxFileBytes, limits.MaxGraphBytes) {
-		return files.ErrLimitExceeded
+		return storagefiles.ErrLimitExceeded
 	}
 	return nil
 }

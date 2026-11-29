@@ -116,7 +116,7 @@ func TestServiceValidatesSearchBeforeEncoding(t *testing.T) {
 	}
 }
 
-func TestServiceExportsDetachedCommittedState(t *testing.T) {
+func TestServiceSavesDetachedCommittedState(t *testing.T) {
 	encoder := &serviceTestEncoder{value: []float32{1, 0}}
 	idx, err := index.New(serviceTestConfig())
 	if err != nil {
@@ -138,13 +138,13 @@ func TestServiceExportsDetachedCommittedState(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	exported, _, err := service.Index().CommittedData(t.Context())
+	saved, _, err := service.Index().CommittedData(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	exported.Segments[0].Rows[0].Chunk.DocID = "changed"
-	exported.Segments[0].LivenessWords[0] = 0
-	exported.Segments = nil
+	saved.Segments[0].Rows[0].Chunk.DocID = "changed"
+	saved.Segments[0].LivenessWords[0] = 0
+	saved.Segments = nil
 
 	again, _, err := service.Index().CommittedData(t.Context())
 	if err != nil {
@@ -152,7 +152,7 @@ func TestServiceExportsDetachedCommittedState(t *testing.T) {
 	}
 	if len(again.Segments) != 1 || again.Segments[0].Rows[0].Chunk.DocID != "doc" ||
 		again.Segments[0].LivenessWords[0] == 0 {
-		t.Fatalf("mutating exported state changed Service state: %+v", again.Segments)
+		t.Fatalf("mutating saved state changed Service state: %+v", again.Segments)
 	}
 }
 
@@ -191,7 +191,7 @@ func TestServiceDocumentIDsUsesCommittedView(t *testing.T) {
 	}
 }
 
-func TestServiceCommitWithExportPreservesPendingOnFailure(t *testing.T) {
+func TestServiceCommitPreservesPendingOnCallbackFailure(t *testing.T) {
 	encoder := &serviceTestEncoder{value: []float32{1, 0}}
 	idx, err := index.New(serviceTestConfig())
 	if err != nil {
@@ -207,14 +207,14 @@ func TestServiceCommitWithExportPreservesPendingOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := errors.New("reject candidate")
-	err = service.Index().CommitWithExport(t.Context(), func(metadata index.IndexMetadata, _ []*hnsw.Index) error {
+	err = service.Commit(t.Context(), func(metadata index.IndexMetadata, _ []*hnsw.Index) error {
 		if metadata.Config != service.Index().Config() || metadata.IndexVersion != 1 {
 			t.Fatalf("candidate = config %+v, revision %d", metadata.Config, metadata.IndexVersion)
 		}
 		return want
 	})
 	if !errors.Is(err, want) {
-		t.Fatalf("CommitWithExport() error = %v, want callback error", err)
+		t.Fatalf("Commit() error = %v, want callback error", err)
 	}
 	if _, _, err := service.Index().CommittedData(t.Context()); !errors.Is(err, index.ErrPendingMutations) {
 		t.Fatalf("CommittedData() error = %v, want ErrPendingMutations", err)
@@ -227,7 +227,7 @@ func TestServiceCommitWithExportPreservesPendingOnFailure(t *testing.T) {
 		t.Fatalf("failed candidate became searchable: %+v", result.Hits)
 	}
 
-	if err := service.Index().CommitWithExport(t.Context(), func(metadata index.IndexMetadata, _ []*hnsw.Index) error {
+	if err := service.Commit(t.Context(), func(metadata index.IndexMetadata, _ []*hnsw.Index) error {
 		metadata.Segments[0].Rows[0].Chunk.DocID = "changed"
 		return nil
 	}); err != nil {

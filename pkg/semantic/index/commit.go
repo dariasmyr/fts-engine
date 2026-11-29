@@ -12,56 +12,25 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
 )
 
-// Commit publishes the complete pending batch in memory as one new immutable
-// HNSW segment plus liveness changes to older segments. It performs no
-// persistence I/O. Expensive construction happens while holding the mutation
-// gate but outside the short-lived state lock, so searches continue against the
-// previous immutable view. Use semanticpersist.CommitAndSave when the same
-// transition must also be durable.
-func (i *Index) Commit(ctx context.Context) error {
-	if ctx == nil {
-		return vector.ErrNilContext
-	}
-	if err := i.lockMutations(ctx); err != nil {
-		return err
-	}
-	defer i.unlockMutations()
-	candidate, err := i.prepareCommitCandidate(ctx)
-	if err != nil {
-		return err
-	}
-	if err := i.validateCandidate(candidate); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
+// BeforePublish accepts a prepared commit's detached metadata and immutable
+// HNSW indexes before that commit becomes searchable. It runs with mutations
+// blocked and may search the current view, but must not mutate the index, call
+// Commit, or call Compact.
+type BeforePublish func(IndexMetadata, []*hnsw.Index) error
 
-	// State transition: the prepared view becomes searchable only after all
-	// fallible construction and validation have completed.
-	i.publishToMemory(candidate)
-	return nil
-}
-
-// CommitWithExport prepares the complete pending batch and passes its metadata
-// and matching immutable HNSW indexes to accept before making it searchable. The Index
-// performs no persistence I/O itself; accept may establish an external commit
-// point. The mutation gate is held through accept. If accept returns an error,
-// the previous view remains searchable and the pending batch remains available
-// for retry.
+// Commit publishes the pending batch in memory. It performs no persistence
+// I/O itself. An optional BeforePublish callback may establish an external
+// commit point. If it returns an error, the previous view remains searchable
+// and the batch stays pending for retry. Commit accepts at most one non-nil
+// callback.
 //
-// Once accept returns nil, the in-memory publish is a non-failing state
-// transition. Callers must therefore return nil only after any external commit
-// point associated with the candidate state has completed. The callback may
-// search the index but must not call mutation, Commit, or Compact methods on it.
-func (i *Index) CommitWithExport(
-	ctx context.Context,
-	accept func(IndexMetadata, []*hnsw.Index) error,
-) error {
+// After the callback returns nil, publication cannot be canceled or fail.
+// Searches continue against the previous immutable view until publication.
+func (i *Index) Commit(ctx context.Context, beforePublish ...BeforePublish) error {
 	if ctx == nil {
 		return vector.ErrNilContext
 	}
-	if accept == nil {
+	if len(beforePublish) > 1 || (len(beforePublish) == 1 && beforePublish[0] == nil) {
 		return ErrInvalidConfig
 	}
 	if err := i.lockMutations(ctx); err != nil {
@@ -78,18 +47,19 @@ func (i *Index) CommitWithExport(
 	if err := i.validateCandidate(candidate); err != nil {
 		return err
 	}
-	metadata, indexes, err := i.exportCommitCandidate(ctx, candidate)
-	if err != nil {
+	if len(beforePublish) != 0 {
+		metadata, indexes, err := i.snapshotCommitCandidate(ctx, candidate)
+		if err != nil {
+			return err
+		}
+		if err := beforePublish[0](metadata, indexes); err != nil {
+			return err
+		}
+	} else if err := ctx.Err(); err != nil {
 		return err
 	}
 
-	// Validation boundary: accept must complete the external commit point before
-	// this method changes the searchable view.
-	if err := accept(metadata, indexes); err != nil {
-		return err
-	}
-
-	// State transition: after accept succeeds, the in-memory publish cannot be
+	// State transition: after acceptance, the in-memory publish cannot be
 	// canceled or fail without diverging from the externally committed state.
 	i.publishToMemory(candidate)
 	return nil
@@ -201,7 +171,7 @@ func (i *Index) captureCommitState(ctx context.Context) (commitState, error) {
 	}, nil
 }
 
-func (i *Index) exportCommitCandidate(
+func (i *Index) snapshotCommitCandidate(
 	ctx context.Context,
 	candidate stateCandidate,
 ) (IndexMetadata, []*hnsw.Index, error) {
@@ -210,7 +180,7 @@ func (i *Index) exportCommitCandidate(
 	if candidate.allocatedSegment {
 		nextSegmentID++
 	}
-	return exportRevision(
+	return snapshotRevision(
 		ctx,
 		i.id,
 		i.config,
@@ -231,7 +201,7 @@ func buildPendingSegment(
 	if len(pending) == 0 {
 		return nil, nil
 	}
-	builder, err := matrix.NewMatrixBuilder(spec.Dimensions(), spec.Metric(), len(pending))
+	builder, err := matrix.NewBuilder(spec.Dimensions(), spec.Metric(), len(pending))
 	if err != nil {
 		return nil, err
 	}

@@ -66,7 +66,7 @@ func newGraphBenchmark(b *testing.B) (*Index, *matrix.Matrix, GraphBinding, Conf
 			rows[row][dimension] = float32((row+1)*(dimension+3)%1009) / 1009
 		}
 	}
-	vectors, err := matrix.NewMatrix(benchmarkGraphDimensions, vector.MetricL2Squared, rows)
+	vectors, err := matrix.New(benchmarkGraphDimensions, vector.MetricL2Squared, rows)
 	if err != nil {
 		b.Fatal(err)
 	}

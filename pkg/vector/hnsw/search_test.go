@@ -252,7 +252,7 @@ func newLinkedTestIndex(t *testing.T, values [][]float32, links [][]nodeOrdinal)
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := matrix.NewMatrix(spec.Dimensions(), spec.Metric(), values)
+	store, err := matrix.New(spec.Dimensions(), spec.Metric(), values)
 	if err != nil {
 		t.Fatal(err)
 	}

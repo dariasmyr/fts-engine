@@ -9,6 +9,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/generationstore"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/segment"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -19,7 +20,7 @@ type PruneResult storage.RemovalCounts
 // reachable from any retained manifest, and recognized save temporary entries.
 // It holds the operation lock for the complete operation.
 func Prune(ctx context.Context, root string, options PruneOptions) (PruneResult, error) {
-	cfg, err := storage.NewSettings(storage.Limits(options.Limits))
+	cfg, err := storagefiles.NewSettings(storagefiles.Limits(options.Limits))
 	if err != nil {
 		return PruneResult{}, err
 	}
@@ -31,7 +32,7 @@ func prune(
 	ctx context.Context,
 	root string,
 	retainGenerations int,
-	cfg storage.Settings,
+	cfg storagefiles.Settings,
 ) (PruneResult, error) {
 	if ctx == nil {
 		return PruneResult{}, vector.ErrNilContext
@@ -47,7 +48,7 @@ func prune(
 	})
 }
 
-func pruneLocked(ctx context.Context, l storage.Layout, retainGenerations int, cfg storage.Settings) (PruneResult, error) {
+func pruneLocked(ctx context.Context, l storagefiles.Layout, retainGenerations int, cfg storagefiles.Settings) (PruneResult, error) {
 	var result PruneResult
 
 	generations := generationstore.New(l, cfg)
@@ -57,7 +58,7 @@ func pruneLocked(ctx context.Context, l storage.Layout, retainGenerations int, c
 		return result, err
 	}
 	if err := validatePruneGeneration(ctx, current, segments); err != nil {
-		return result, storage.CorruptMissingReference(err)
+		return result, storagefiles.CorruptMissingReference(err)
 	}
 
 	ids, err := generationstore.IDs(l)

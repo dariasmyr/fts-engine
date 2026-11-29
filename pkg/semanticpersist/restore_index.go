@@ -6,6 +6,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/generationstore"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/segment"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
@@ -21,5 +22,5 @@ func restoreIndex(ctx context.Context, persisted generationstore.Descriptor, sto
 		segmentIndexes[i] = physical
 	}
 	restored, err := index.Restore(ctx, persisted.Metadata.IndexMetadata, segmentIndexes)
-	return restored, generationstore.MapDomainError(err)
+	return restored, storagefiles.MapDomainError(err)
 }

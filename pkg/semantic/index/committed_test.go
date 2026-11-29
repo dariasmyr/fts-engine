@@ -11,7 +11,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
-func TestExportRestoreRoundTripPreservesCommittedIndex(t *testing.T) {
+func TestSaveRestoreRoundTripPreservesCommittedIndex(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -127,7 +127,7 @@ func TestRestoreOwnsRowsAndLiveness(t *testing.T) {
 	}
 }
 
-func TestIndexExportReturnsIndependentRowsAndLiveness(t *testing.T) {
+func TestIndexSaveReturnsIndependentRowsAndLiveness(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -148,10 +148,10 @@ func TestIndexExportReturnsIndependentRowsAndLiveness(t *testing.T) {
 	first.Segments[0].LivenessWords[0] = 0
 
 	if got := second.Segments[0].Rows[0].Chunk.DocID; got != "doc-a" {
-		t.Fatalf("second export document ID = %q, want doc-a", got)
+		t.Fatalf("second save document ID = %q, want doc-a", got)
 	}
 	if got := second.Segments[0].LivenessWords[0]; got != 1 {
-		t.Fatalf("second export liveness = %#x, want 0x1", got)
+		t.Fatalf("second save liveness = %#x, want 0x1", got)
 	}
 	oldIDs, err := oldView.DocumentIDs(ctx)
 	if err != nil {
@@ -177,14 +177,14 @@ func TestIndexExportReturnsIndependentRowsAndLiveness(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := next.Segments[0].Rows[0].Chunk.DocID; got != "doc-a" {
-		t.Fatalf("next export document ID = %q, want doc-a", got)
+		t.Fatalf("next save document ID = %q, want doc-a", got)
 	}
 	if got := next.Segments[0].LivenessWords[0]; got != 1 {
-		t.Fatalf("next export liveness = %#x, want 0x1", got)
+		t.Fatalf("next save liveness = %#x, want 0x1", got)
 	}
 }
 
-func TestIndexExportRejectsPendingMutations(t *testing.T) {
+func TestIndexSaveRejectsPendingMutations(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -217,7 +217,7 @@ func TestIndexExportRejectsPendingMutations(t *testing.T) {
 	}
 }
 
-func TestIndexCommitWithExportCommitsPendingRevision(t *testing.T) {
+func TestCommitPassesPreparedRevisionToCallback(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -225,16 +225,16 @@ func TestIndexCommitWithExportCommitsPendingRevision(t *testing.T) {
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
 
 	var indexMetadata IndexMetadata
-	err := index.CommitWithExport(ctx, func(metadata IndexMetadata, _ []*hnsw.Index) error {
+	err := index.Commit(ctx, func(metadata IndexMetadata, _ []*hnsw.Index) error {
 		indexMetadata = metadata
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("CommitWithExport() error = %v", err)
+		t.Fatalf("Commit() error = %v", err)
 	}
 	if indexMetadata.IndexVersion != 1 || len(indexMetadata.Segments) != 1 {
 		t.Fatalf(
-			"exported revision %d, segments %d; want 1, 1",
+			"saved revision %d, segments %d; want 1, 1",
 			indexMetadata.IndexVersion,
 			len(indexMetadata.Segments),
 		)
@@ -243,11 +243,11 @@ func TestIndexCommitWithExportCommitsPendingRevision(t *testing.T) {
 		t.Fatalf("committed document = %q, want doc-a", got)
 	}
 	if _, _, err := index.CommittedData(ctx); err != nil {
-		t.Fatalf("CommittedData() after CommitWithExport error = %v", err)
+		t.Fatalf("CommittedData() after Commit error = %v", err)
 	}
 }
 
-func TestIndexCommitWithExportRejectsCandidateWithoutPublishing(t *testing.T) {
+func TestCommitCallbackRejectsCandidateWithoutPublishing(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -255,7 +255,7 @@ func TestIndexCommitWithExportRejectsCandidateWithoutPublishing(t *testing.T) {
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
 	rejected := errors.New("reject candidate")
 
-	err := index.CommitWithExport(ctx, func(indexMetadata IndexMetadata, _ []*hnsw.Index) error {
+	err := index.Commit(ctx, func(indexMetadata IndexMetadata, _ []*hnsw.Index) error {
 		if indexMetadata.IndexVersion != 1 || indexMetadata.MaxAllocatedVectorID != 1 ||
 			indexMetadata.NextSegmentID != 2 || len(indexMetadata.Segments) != 1 {
 			t.Fatalf(
@@ -281,19 +281,19 @@ func TestIndexCommitWithExportRejectsCandidateWithoutPublishing(t *testing.T) {
 		return rejected
 	})
 	if !errors.Is(err, rejected) {
-		t.Fatalf("CommitWithExport() error = %v, want rejected candidate", err)
+		t.Fatalf("Commit() error = %v, want rejected candidate", err)
 	}
 	if _, _, err := index.CommittedData(ctx); !errors.Is(err, ErrPendingMutations) {
 		t.Fatalf("CommittedData() after rejection error = %v, want ErrPendingMutations", err)
 	}
 
-	if err := index.CommitWithExport(ctx, func(IndexMetadata, []*hnsw.Index) error { return nil }); err != nil {
+	if err := index.Commit(ctx, func(IndexMetadata, []*hnsw.Index) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	assertNearestDocument(t, index, []float32{0, 0}, "doc-a")
 }
 
-func TestIndexCommitWithExportReturnsDetachedRowsAndLiveness(t *testing.T) {
+func TestCommitCallbackReceivesDetachedRowsAndLiveness(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -301,7 +301,7 @@ func TestIndexCommitWithExportReturnsDetachedRowsAndLiveness(t *testing.T) {
 	oldView := index.View()
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
 
-	if err := index.CommitWithExport(ctx, func(indexMetadata IndexMetadata, _ []*hnsw.Index) error {
+	if err := index.Commit(ctx, func(indexMetadata IndexMetadata, _ []*hnsw.Index) error {
 		indexMetadata.Segments[0].Rows[0].Chunk.DocID = "changed"
 		indexMetadata.Segments[0].LivenessWords[0] = 0
 		return nil
@@ -322,38 +322,45 @@ func TestIndexCommitWithExportReturnsDetachedRowsAndLiveness(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := next.Segments[0].Rows[0].Chunk.DocID; got != "doc-a" {
-		t.Fatalf("next export document ID = %q, want doc-a", got)
+		t.Fatalf("next save document ID = %q, want doc-a", got)
 	}
 	if got := next.Segments[0].LivenessWords[0]; got != 1 {
-		t.Fatalf("next export liveness = %#x, want 0x1", got)
+		t.Fatalf("next save liveness = %#x, want 0x1", got)
 	}
 }
 
-func TestIndexCommitWithExportRejectsNilCallback(t *testing.T) {
+func TestCommitRejectsInvalidCallbacks(t *testing.T) {
 	t.Parallel()
 
 	index := newTestIndex(t)
-	if err := index.CommitWithExport(context.Background(), nil); !errors.Is(err, ErrInvalidConfig) {
-		t.Fatalf("CommitWithExport() error = %v, want ErrInvalidConfig", err)
+	if err := index.Commit(t.Context(), nil); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("Commit(ctx, nil) error = %v, want ErrInvalidConfig", err)
 	}
-	if err := index.CommitWithExport(nil, nil); !errors.Is(err, vector.ErrNilContext) {
-		t.Fatalf("CommitWithExport(nil) error = %v, want vector.ErrNilContext", err)
+	if err := index.Commit(nil, nil); !errors.Is(err, vector.ErrNilContext) {
+		t.Fatalf("Commit(nil, nil) error = %v, want vector.ErrNilContext", err)
+	}
+	callback := func(IndexMetadata, []*hnsw.Index) error {
+		t.Fatal("Commit invoked a callback with multiple callbacks supplied")
+		return nil
+	}
+	if err := index.Commit(t.Context(), callback, callback); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("Commit(ctx, callback, callback) error = %v, want ErrInvalidConfig", err)
 	}
 }
 
-func TestIndexCommitWithExportPublishesAfterAcceptedContextCancellation(t *testing.T) {
+func TestCommitPublishesAfterAcceptedContextCancellation(t *testing.T) {
 	t.Parallel()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	index := newTestIndex(t)
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
 
-	err := index.CommitWithExport(ctx, func(IndexMetadata, []*hnsw.Index) error {
+	err := index.Commit(ctx, func(IndexMetadata, []*hnsw.Index) error {
 		cancel()
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("CommitWithExport() error = %v, want nil after acceptance", err)
+		t.Fatalf("Commit() error = %v, want nil after acceptance", err)
 	}
 	assertNearestDocument(t, index, []float32{0, 0}, "doc-a")
 }

@@ -4,6 +4,7 @@ import (
 	"math"
 	"unicode/utf8"
 
+	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/recordcodec"
@@ -64,18 +65,11 @@ func indexStateSize(value IndexState, limits Config) (uint64, error) {
 		if !recordcodec.AccumulateEncodedSize(&encodedSize, stateSegmentFixedSize) || uint64(len(segment.LivenessWords)) > math.MaxUint64/recordcodec.Uint64Size || !recordcodec.AccumulateEncodedSize(&encodedSize, uint64(len(segment.LivenessWords))*recordcodec.Uint64Size) {
 			return 0, recordcodec.ErrLimitExceeded
 		}
-		expectedWordCount := len(segment.Rows) / 64
-		if len(segment.Rows)%64 != 0 {
-			expectedWordCount++
-		}
-		if len(segment.LivenessWords) != expectedWordCount {
-			return 0, recordcodec.CodecErrorf(recordcodec.ErrCorrupt, "state segment %d has %d liveness words, want %d for %d rows", segmentIndex, len(segment.LivenessWords), expectedWordCount, len(segment.Rows))
-		}
-		if len(segment.Rows) > limits.MaxVectors-totalRows {
+		if len(segment.Rows) > limits.MaxVectors-totalRows || uint64(len(segment.Rows)) > math.MaxUint32 {
 			return 0, recordcodec.CodecErrorf(recordcodec.ErrLimitExceeded, "state segment %d raises total row count above limit %d", segmentIndex, limits.MaxVectors)
 		}
-		if len(segment.LivenessWords) > 0 && len(segment.Rows)%64 != 0 && segment.LivenessWords[len(segment.LivenessWords)-1]>>uint(len(segment.Rows)%64) != 0 {
-			return 0, recordcodec.CodecErrorf(recordcodec.ErrCorrupt, "state segment %d has non-zero liveness bits beyond row count %d", segmentIndex, len(segment.Rows))
+		if err := ordinalset.ValidateWords(uint32(len(segment.Rows)), segment.LivenessWords); err != nil {
+			return 0, recordcodec.CodecErrorf(recordcodec.ErrCorrupt, "state segment %d liveness: %v", segmentIndex, err)
 		}
 		for rowIndex, row := range segment.Rows {
 			if !recordcodec.AccumulateEncodedSize(&encodedSize, stateRowFixedSize) {
@@ -85,9 +79,6 @@ func indexStateSize(value IndexState, limits Config) (uint64, error) {
 				if !utf8.ValidString(text) || len(text) > limits.MaxStringBytes || !recordcodec.AccumulateEncodedStringSize(&encodedSize, text) {
 					return 0, recordcodec.ErrLimitExceeded
 				}
-			}
-			if err := row.Chunk.ValidateMetadata(); err != nil {
-				return 0, recordcodec.CodecErrorf(recordcodec.ErrCorrupt, "state segment %d row %d reference: %v", segmentIndex, rowIndex, err)
 			}
 			documentID := string(row.Chunk.DocID)
 			documentChunks[documentID]++

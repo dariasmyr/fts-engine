@@ -13,6 +13,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/segment"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -22,7 +23,7 @@ func TestPruneRetainsCurrentAndLatestValidGenerations(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	idx := newTestIndex(t)
-	generations := exportTestGenerations(t, ctx, root, idx, 3)
+	generations := saveTestGenerations(t, ctx, root, idx, 3)
 
 	result, err := pruneForTest(ctx, root, 2, Limits{})
 	if err != nil {
@@ -31,11 +32,11 @@ func TestPruneRetainsCurrentAndLatestValidGenerations(t *testing.T) {
 	if result.RemovedGenerations != 1 {
 		t.Fatalf("removed generations = %d, want 1", result.RemovedGenerations)
 	}
-	if _, err := os.Lstat(storage.NewLayout(root).Generation(generations[0].ID)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(storagefiles.NewLayout(root).Generation(generations[0].ID)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("oldest generation error = %v, want os.ErrNotExist", err)
 	}
 	for _, generation := range generations[1:] {
-		if err := persistfs.ValidateDirectory(storage.NewLayout(root).Generation(generation.ID)); err != nil {
+		if err := persistfs.ValidateDirectory(storagefiles.NewLayout(root).Generation(generation.ID)); err != nil {
 			t.Fatalf("retained generation %d: %v", generation.ID, err)
 		}
 	}
@@ -49,8 +50,8 @@ func TestPruneSkipsCorruptGenerationWhenSelectingRetention(t *testing.T) {
 
 	ctx := context.Background()
 	root := t.TempDir()
-	generations := exportTestGenerations(t, ctx, root, newTestIndex(t), 3)
-	if err := os.WriteFile(storage.NewLayout(root).Manifest(generations[1].ID), []byte("corrupt"), 0o600); err != nil {
+	generations := saveTestGenerations(t, ctx, root, newTestIndex(t), 3)
+	if err := os.WriteFile(storagefiles.NewLayout(root).Manifest(generations[1].ID), []byte("corrupt"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -61,11 +62,11 @@ func TestPruneSkipsCorruptGenerationWhenSelectingRetention(t *testing.T) {
 	if result.RemovedGenerations != 1 {
 		t.Fatalf("removed generations = %d, want 1", result.RemovedGenerations)
 	}
-	if _, err := os.Lstat(storage.NewLayout(root).Generation(generations[1].ID)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(storagefiles.NewLayout(root).Generation(generations[1].ID)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("corrupt generation error = %v, want os.ErrNotExist", err)
 	}
 	for _, generation := range []Generation{generations[0], generations[2]} {
-		if err := persistfs.ValidateDirectory(storage.NewLayout(root).Generation(generation.ID)); err != nil {
+		if err := persistfs.ValidateDirectory(storagefiles.NewLayout(root).Generation(generation.ID)); err != nil {
 			t.Fatalf("retained generation %d: %v", generation.ID, err)
 		}
 	}
@@ -78,16 +79,16 @@ func TestPrunePreservesReusedSegmentObject(t *testing.T) {
 	root := t.TempDir()
 	idx := newTestIndex(t)
 	addTestSegment(t, ctx, idx)
-	exportTestGenerations(t, ctx, root, idx, 2)
+	saveTestGenerations(t, ctx, root, idx, 2)
 
-	entries, err := os.ReadDir(storage.NewLayout(root).Segments)
+	entries, err := os.ReadDir(storagefiles.NewLayout(root).Segments)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(entries) != 1 || !segment.ValidObjectID(entries[0].Name()) {
 		t.Fatalf("segment entries = %v, want one object", entries)
 	}
-	objectPath := storage.NewLayout(root).Segment(entries[0].Name())
+	objectPath := storagefiles.NewLayout(root).Segment(entries[0].Name())
 
 	result, err := pruneForTest(ctx, root, 1, Limits{})
 	if err != nil {
@@ -106,15 +107,15 @@ func TestPruneRejectsCorruptCurrentBeforeDeletion(t *testing.T) {
 
 	ctx := context.Background()
 	root := t.TempDir()
-	generations := exportTestGenerations(t, ctx, root, newTestIndex(t), 2)
-	if err := os.WriteFile(storage.NewLayout(root).Manifest(generations[1].ID), []byte("corrupt"), 0o600); err != nil {
+	generations := saveTestGenerations(t, ctx, root, newTestIndex(t), 2)
+	if err := os.WriteFile(storagefiles.NewLayout(root).Manifest(generations[1].ID), []byte("corrupt"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	if _, err := pruneForTest(ctx, root, 1, Limits{}); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("Prune error = %v, want ErrCorrupt", err)
 	}
-	if err := persistfs.ValidateDirectory(storage.NewLayout(root).Generation(generations[0].ID)); err != nil {
+	if err := persistfs.ValidateDirectory(storagefiles.NewLayout(root).Generation(generations[0].ID)); err != nil {
 		t.Fatalf("older generation was changed: %v", err)
 	}
 }
@@ -124,8 +125,8 @@ func TestPruneRemovesRecognizedOrphansAndTempsOnly(t *testing.T) {
 
 	ctx := context.Background()
 	root := t.TempDir()
-	exportTestGenerations(t, ctx, root, newTestIndex(t), 1)
-	l := storage.NewLayout(root)
+	saveTestGenerations(t, ctx, root, newTestIndex(t), 1)
+	l := storagefiles.NewLayout(root)
 
 	makeKnownContainer(t, l.Generation(2), manifestFileName, metadataFileName)
 	makeKnownContainer(t, filepath.Join(l.Generations, ".tmp-gen-test"), manifestFileName, metadataFileName)
@@ -175,7 +176,7 @@ func TestPruneCancellationDoesNotDelete(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	generations := exportTestGenerations(t, context.Background(), root, newTestIndex(t), 2)
+	generations := saveTestGenerations(t, context.Background(), root, newTestIndex(t), 2)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -183,7 +184,7 @@ func TestPruneCancellationDoesNotDelete(t *testing.T) {
 		t.Fatalf("Prune error = %v, want context.Canceled", err)
 	}
 	for _, generation := range generations {
-		if err := persistfs.ValidateDirectory(storage.NewLayout(root).Generation(generation.ID)); err != nil {
+		if err := persistfs.ValidateDirectory(storagefiles.NewLayout(root).Generation(generation.ID)); err != nil {
 			t.Fatalf("generation %d was changed: %v", generation.ID, err)
 		}
 	}
@@ -194,8 +195,8 @@ func TestPruneRequiresExclusiveOperationLock(t *testing.T) {
 
 	ctx := context.Background()
 	root := t.TempDir()
-	generations := exportTestGenerations(t, ctx, root, newTestIndex(t), 2)
-	lock, err := storage.AcquireOperationLock(storage.NewLayout(root).Lock)
+	generations := saveTestGenerations(t, ctx, root, newTestIndex(t), 2)
+	lock, err := storage.AcquireOperationLock(storagefiles.NewLayout(root).Lock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +206,7 @@ func TestPruneRequiresExclusiveOperationLock(t *testing.T) {
 		t.Fatalf("Prune error = %v, want ErrLocked", err)
 	}
 	for _, generation := range generations {
-		if err := persistfs.ValidateDirectory(storage.NewLayout(root).Generation(generation.ID)); err != nil {
+		if err := persistfs.ValidateDirectory(storagefiles.NewLayout(root).Generation(generation.ID)); err != nil {
 			t.Fatalf("generation %d was changed: %v", generation.ID, err)
 		}
 	}
@@ -216,8 +217,8 @@ func TestLoadRequiresExclusiveOperationLock(t *testing.T) {
 
 	ctx := context.Background()
 	root := t.TempDir()
-	exportTestGenerations(t, ctx, root, newTestIndex(t), 1)
-	lock, err := storage.AcquireOperationLock(storage.NewLayout(root).Lock)
+	saveTestGenerations(t, ctx, root, newTestIndex(t), 1)
+	lock, err := storage.AcquireOperationLock(storagefiles.NewLayout(root).Lock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,22 +229,22 @@ func TestLoadRequiresExclusiveOperationLock(t *testing.T) {
 	}
 }
 
-func TestExportRequiresExclusiveOperationLock(t *testing.T) {
+func TestSaveRequiresExclusiveOperationLock(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	root := t.TempDir()
 	idx := newTestIndex(t)
-	generation := exportTestGenerations(t, ctx, root, idx, 1)[0]
-	lock, err := storage.AcquireOperationLock(storage.NewLayout(root).Lock)
+	generation := saveTestGenerations(t, ctx, root, idx, 1)[0]
+	lock, err := storage.AcquireOperationLock(storagefiles.NewLayout(root).Lock)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer lock.Close()
 
-	_, err = ExportTo(ctx, root, idx, ExportOptions{ExpectedGeneration: &generation})
+	_, err = Save(ctx, root, idx, SaveOptions{ExpectedCurrentGeneration: &generation})
 	if !errors.Is(err, ErrLocked) {
-		t.Fatalf("ExportTo() error = %v, want ErrLocked", err)
+		t.Fatalf("Save() error = %v, want ErrLocked", err)
 	}
 }
 
@@ -251,7 +252,7 @@ func TestPruneRejectsInvalidOptions(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	exportTestGenerations(t, context.Background(), root, newTestIndex(t), 1)
+	saveTestGenerations(t, context.Background(), root, newTestIndex(t), 1)
 	tests := []struct {
 		name      string
 		retention int
@@ -270,13 +271,13 @@ func TestPruneRejectsInvalidOptions(t *testing.T) {
 	}
 }
 
-func exportTestGenerations(t *testing.T, ctx context.Context, root string, idx *index.Index, count int) []Generation {
+func saveTestGenerations(t *testing.T, ctx context.Context, root string, idx *index.Index, count int) []Generation {
 	t.Helper()
 
 	result := make([]Generation, 0, count)
 	expected := Generation{}
 	for range count {
-		generation, err := ExportTo(ctx, root, idx, ExportOptions{ExpectedGeneration: &expected})
+		generation, err := Save(ctx, root, idx, SaveOptions{ExpectedCurrentGeneration: &expected})
 		if err != nil {
 			t.Fatal(err)
 		}

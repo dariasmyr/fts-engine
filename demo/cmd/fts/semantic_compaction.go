@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist"
 )
 
@@ -100,11 +99,12 @@ func runSemanticCompaction(
 		return report, fmt.Errorf("measure semantic persistence before compaction: %w", err)
 	}
 
+	config, _ := runtimeState.service.Config()
 	log.Info("Starting semantic compaction",
 		"segments", stats.Segments,
 		"live_vectors", stats.LiveVectors,
 		"physical_vectors", stats.PhysicalVectors,
-		"dimensions", runtimeState.service.Index().Config().Dimensions,
+		"dimensions", config.Index.Dimensions,
 	)
 	stopHeartbeat := startSemanticCompactionHeartbeat(log)
 	startedAt := time.Now()
@@ -129,18 +129,13 @@ func runSemanticCompaction(
 	)
 
 	saveStartedAt := time.Now()
-	exportConfig, ok := runtimeState.service.Config()
-	if !ok {
-		return report, service.ErrModelServiceUnavailable
-	}
-	generation, saveErr := semanticpersist.ExportTo(
+	generation, saveErr := semanticpersist.SaveService(
 		ctx,
 		runtimeState.persistencePath,
-		runtimeState.service.Index(),
-		semanticpersist.ExportOptions{
-			Pipeline:           &exportConfig.Pipeline,
-			ExpectedGeneration: &runtimeState.generation,
-			Limits:             runtimeState.persistenceLimits,
+		runtimeState.service,
+		semanticpersist.SaveOptions{
+			ExpectedCurrentGeneration: &runtimeState.generation,
+			Limits:                    runtimeState.persistenceLimits,
 		},
 	)
 	report.saveDuration = time.Since(saveStartedAt)
@@ -212,7 +207,7 @@ func verifySemanticGeneration(
 	if err != nil {
 		return err
 	}
-	if loaded.Generation != wantGeneration {
+	if loaded.Generation.ID != wantGeneration.ID {
 		return fmt.Errorf("loaded generation %d, want %d", loaded.Generation.ID, wantGeneration.ID)
 	}
 	if stats := loaded.Index.Statistics(); stats != wantStats {

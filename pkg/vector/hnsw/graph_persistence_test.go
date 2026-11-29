@@ -124,7 +124,7 @@ func TestGraphFileRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vectors, err := matrix.NewMatrix(spec.Dimensions(), spec.Metric(), [][]float32{{0, 0}, {1, 0}, {3, 0}, {10, 0}})
+	vectors, err := matrix.New(spec.Dimensions(), spec.Metric(), [][]float32{{0, 0}, {1, 0}, {3, 0}, {10, 0}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,6 +168,13 @@ func TestGraphFileRoundTrip(t *testing.T) {
 	if decodedMetadata != metadata {
 		t.Fatalf("decoded metadata = %+v, want %+v", decodedMetadata, metadata)
 	}
+	wrongBinding := vectorRef
+	wrongBinding.SHA256[0] ^= 1
+	for _, graph := range []*Index{index, restored} {
+		if !graph.MatchesGraphFile(vectorRef, metadata.GraphBinding) || graph.MatchesGraphFile(wrongBinding, metadata.GraphBinding) {
+			t.Fatal("graph file identity must match the encoded vector binding")
+		}
+	}
 	got, err := restored.Search(ctx, []float32{1.1, 0}, 4, QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
@@ -180,7 +187,7 @@ func TestGraphFileRoundTrip(t *testing.T) {
 func graphV2GoldenDependencies(t *testing.T) (*matrix.Matrix, GraphBinding, Config, DecodeLimits) {
 	t.Helper()
 
-	vectors, err := matrix.NewMatrix(2, vector.MetricL2Squared, [][]float32{{0, 0}, {2, 0}})
+	vectors, err := matrix.New(2, vector.MetricL2Squared, [][]float32{{0, 0}, {2, 0}})
 	if err != nil {
 		t.Fatal(err)
 	}

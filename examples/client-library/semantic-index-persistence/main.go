@@ -37,12 +37,12 @@ func main() {
 		chunkEmbedding("boats", []float32{0, 1}),
 	}))
 
-	generation, err := semanticpersist.CommitAndExportTo(
+	generation, err := semanticpersist.CommitAndSave(
 		ctx,
 		root,
 		idx,
-		semanticpersist.ExportOptions{
-			ExpectedGeneration: &semanticpersist.Generation{},
+		semanticpersist.SaveOptions{
+			ExpectedCurrentGeneration: &semanticpersist.Generation{},
 		},
 	)
 	must(err)

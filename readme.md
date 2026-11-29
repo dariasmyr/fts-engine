@@ -304,7 +304,7 @@ owns a contiguous in-memory `[]float32`, validates and prepares input rows, and
 supports concurrent immutable reads. `hnsw.Build` retains the matrix for
 search; persistence encodes it to bytes and reconstructs the same concrete type
 on load. `vector.Spec` is only a low-level validation and distance helper: it
-does not store vectors or binary data. `matrix.MatrixBuilder` validates raw and
+does not store vectors or binary data. `matrix.Builder` validates raw and
 canonical input at ingestion, accepts compatible opaque `vector.Value` values and
 immutable matrix rows without rescanning their components, and seals its owned
 backing array in `Build`.
@@ -717,8 +717,8 @@ See `examples/client-library/README.md` for the exact run order. The load exampl
 
 ### Semantic Persistence
 
-Create the model-bound service in memory, then atomically commit and capture the
-revision that will be saved:
+Create the model-bound service in memory, then save and publish the same index
+snapshot:
 
 ```go
 config, err := service.DefaultConfig(embeddingClient.Model())
@@ -733,32 +733,29 @@ if err != nil {
 if err := semanticService.AddDocument(ctx, document); err != nil {
 	return err
 }
-exportConfig, ok := semanticService.Config()
-if !ok {
-	return service.ErrModelServiceUnavailable
-}
-generation, err := semanticpersist.CommitAndExportTo(
+generation, err := semanticpersist.CommitAndSaveService(
 	ctx,
 	"./data/semantic",
-	semanticService.Index(),
-	semanticpersist.ExportOptions{
-		ExpectedGeneration: &semanticpersist.Generation{},
-		Pipeline:           &exportConfig.Pipeline,
+	semanticService,
+	semanticpersist.SaveOptions{
+		ExpectedCurrentGeneration: &semanticpersist.Generation{},
 	},
 )
 ```
 
-`CommitAndExportTo` prepares one revision, persists that exact candidate, and
+`CommitAndSaveService` prepares one snapshot, saves that exact snapshot, and
 only then makes it searchable. The generation stores `index.Config` plus the
 service-level model, chunking, prefixes, and encoding limits.
 `semanticpersist.Load` with `LoadOptions.Client` restores that configuration and only requires a
-matching embedding client:
+matching embedding client. This returns `Loaded.Service` only; without a client,
+`Load` returns `Loaded.Index` only. Model-backed `Service.Index()` returns nil.
+Saving a service uses its own pipeline and rejects overrides:
 
 ```go
 info, err := semanticpersist.ReadCurrentMetadata(
 	ctx,
 	"./data/semantic",
-	semanticpersist.LoadOptions{},
+	semanticpersist.Limits{},
 )
 if err != nil {
 	return err
@@ -775,7 +772,7 @@ if err != nil {
 	return err
 }
 semanticService = loaded.Service
-generation := loaded.Generation
+generation = loaded.Generation
 ```
 
 `ReadCurrentMetadata` validates the selected generation's metadata without an embedding
@@ -789,16 +786,16 @@ returns `ErrStaleGeneration`. None of these errors changes `CURRENT`.
 
 #### Raw index persistence
 
-Raw indexes and services with external encoders use the same export functions,
-with `ExportOptions.Pipeline` left nil:
+Raw indexes and services with external encoders use the same save functions,
+with `SaveOptions.Pipeline` left nil:
 
 ```go
-generation, err := semanticpersist.CommitAndExportTo(
+generation, err := semanticpersist.CommitAndSave(
 	ctx,
 	"./data/semantic-raw",
 	index,
-	semanticpersist.ExportOptions{
-		ExpectedGeneration: &semanticpersist.Generation{},
+	semanticpersist.SaveOptions{
+		ExpectedCurrentGeneration: &semanticpersist.Generation{},
 	},
 )
 if err != nil {
@@ -827,10 +824,11 @@ if err != nil {
 }
 ```
 
-`CommitAndExportTo` prepares pending mutations, persists that exact candidate,
-and publishes it in memory only after the storage commit point. `ExportTo` accepts only
+`CommitAndSave` prepares pending mutations, persists that exact candidate,
+and publishes it in memory only after the storage commit point. `Save` accepts only
 an already committed index and rejects pending mutations. Both require an
-explicit `ExpectedGeneration` token.
+explicit `ExpectedCurrentGeneration`: write only if `CURRENT` still matches this
+generation. The save operation assigns and returns the new generation ID.
 
 Raw persistence stores `index.Config`, refs, vectors, liveness, `IndexVersion`, and
 allocation metadata, but never stores embedding clients or custom encoders.
@@ -851,12 +849,13 @@ Replacement and deletion leave stale physical vectors in the service until
 and removes stale rows from the new committed in-memory view. Persistence does
 not delete old on-disk generations; retention and garbage collection are
 separate operations. `Compact` publishes the rewritten layout in memory without
-persistence I/O. Call `semanticpersist.ExportTo`
-afterward to persist that layout. A crash before that save restores the previous
+persistence I/O. Call `semanticpersist.Save`
+for raw indexes or `semanticpersist.SaveService` for model-backed services
+to persist that layout. A crash before that save restores the previous
 layout; if the current index version was already durable, only the compaction
 work is lost.
 
-`CommitAndExportTo` holds the index mutation gate through preparation, persistence,
+`CommitAndSave` and `CommitAndSaveService` hold the index mutation gate through preparation, persistence,
 and publication. Concurrent mutations wait, while searches continue against the
 previous committed view. A stale generation or failure before replacement of
 `CURRENT` leaves the candidate invisible and its mutations pending for retry.
@@ -868,9 +867,13 @@ owns no filesystem resources and requires no persistence cleanup. Saving always
 uses file and directory `fsync` before returning successfully.
 
 Advanced callers that manage an already committed `index.Index` directly can
-use `semanticpersist.ExportTo` and `semanticpersist.Load`.
-`ExportTo` rejects pending mutations. Saving requires an explicit expected
-generation. `CommitAndExportTo`, `ExportTo`, `Load`, `Prune`, and `SetCurrentGeneration`
+use `semanticpersist.Save` and `semanticpersist.Load`.
+For low-level imports, `SaveOptions.Pipeline` is a caller assertion about
+vector provenance, not a check of which model produced the vectors. Likewise,
+`service.Restore` is a trusted attachment that takes ownership of the supplied
+index. Custom-encoder services retain their caller-owned index and save it via `Save`.
+`Save` rejects pending mutations. Saving requires an explicit expected
+generation. `CommitAndSave`, `Save`, `Load`, `Prune`, and `SetCurrentGeneration`
 acquire a filesystem lock only for the duration of the operation; write
 operations always fully sync their changes. Operation locking is supported on
 Linux, macOS, and FreeBSD.
@@ -879,7 +882,7 @@ Intermediate single-segment semantic formats are rejected rather than migrated.
 Semantic runtime uses HNSW-only immutable segments; exact comparison remains a
 benchmark-owned `exact.Searcher` and is not a production fallback.
 
-`ExportTo` and `CommitAndExportTo` publish their newly written generation as `CURRENT`
+`Save` and `CommitAndSave` publish their newly written generation as `CURRENT`
 automatically. `Load` follows that pointer and never changes it.
 
 Use `SetCurrentGeneration` only to explicitly select an existing generation. It

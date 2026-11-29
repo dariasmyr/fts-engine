@@ -1,12 +1,14 @@
 package vector
 
+import "github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/dense"
+
 // Metric defines how vectors are ordered. Every supported metric returns a
 // distance where a smaller value is better.
 type Metric uint8
 
 const (
-	MetricCosine Metric = iota + 1
-	MetricL2Squared
+	MetricCosine    Metric = Metric(dense.MetricCosine)
+	MetricL2Squared Metric = Metric(dense.MetricL2Squared)
 )
 
 func (m Metric) String() string {

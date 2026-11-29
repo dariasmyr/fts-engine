@@ -46,8 +46,8 @@ Standalone examples:
 - `rank-profile/main.go` - multi-field ranking with weighted field scoring
 - `hnsw-matrix/main.go` - direct HNSW use with the concrete in-memory `matrix.Matrix`
 - `semantic-commit/main.go` - mutable document search and explicit `Commit` visibility
-- `semantic-persistence/main.go` - `service.New`, `CommitAndExportTo` with a pipeline, `ReadCurrentMetadata`, mismatch rejection, and `semanticpersist.Load` with a client
-- `semantic-index-persistence/main.go` - raw `Index` persistence with `CommitAndExportTo`, `Load`, and request-local `QueryConfig`
+- `semantic-persistence/main.go` - `service.New`, `CommitAndSaveService` with the service's own pipeline, `ReadCurrentMetadata`, mismatch rejection, and `semanticpersist.Load` with a client
+- `semantic-index-persistence/main.go` - raw `Index` persistence with `CommitAndSave`, `Load`, and request-local `QueryConfig`
 - `semantic-ollama/main.go` - external Ollama embeddings with separate document and query prompts
 
 Snapshot examples:
@@ -117,7 +117,8 @@ go run ./examples/client-library/segment-load-mmap
 
 Notes:
 
-- the persistence examples write under `./data/segments`
+- the lexical snapshot and segment examples use `./data/segments`; the semantic
+  persistence examples use temporary directories
 - snapshot restore returns a writable service
 - segment restore returns a read-only service
 - `mmap` applies only to segment loading

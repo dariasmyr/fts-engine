@@ -16,15 +16,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist"
 )
 
-func compactionTestPipeline(t *testing.T, svc *service.Service) *service.PipelineConfig {
-	t.Helper()
-	config, ok := svc.Config()
-	if !ok {
-		t.Fatal("expected a model-backed service")
-	}
-	return &config.Pipeline
-}
-
 func TestRunSemanticCompactionSavesThenVerifiesAndPrunesOnSkippedRun(t *testing.T) {
 	ctx := t.Context()
 	semanticService := newCompactionTestService(t)
@@ -41,9 +32,8 @@ func TestRunSemanticCompactionSavesThenVerifiesAndPrunesOnSkippedRun(t *testing.
 	}
 
 	root := filepath.Join(t.TempDir(), "semantic")
-	generation, err := semanticpersist.ExportTo(ctx, root, semanticService.Index(), semanticpersist.ExportOptions{
-		Pipeline:           compactionTestPipeline(t, semanticService),
-		ExpectedGeneration: &semanticpersist.Generation{},
+	generation, err := semanticpersist.SaveService(ctx, root, semanticService, semanticpersist.SaveOptions{
+		ExpectedCurrentGeneration: &semanticpersist.Generation{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -125,9 +115,8 @@ func TestVerifySemanticGenerationRejectsUnexpectedGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := filepath.Join(t.TempDir(), "semantic")
-	generation, err := semanticpersist.ExportTo(ctx, root, semanticService.Index(), semanticpersist.ExportOptions{
-		Pipeline:           compactionTestPipeline(t, semanticService),
-		ExpectedGeneration: &semanticpersist.Generation{},
+	generation, err := semanticpersist.SaveService(ctx, root, semanticService, semanticpersist.SaveOptions{
+		ExpectedCurrentGeneration: &semanticpersist.Generation{},
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -27,8 +27,12 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 				rootModule + "/internal/contextcheck",
 				rootModule + "/internal/format",
 				rootModule + "/pkg/vector",
-				rootModule + "/pkg/vector/internal/dot",
+				rootModule + "/pkg/vector/internal/dense",
 			},
+		},
+		{
+			ImportPath: rootModule + "/pkg/vector/internal/dense",
+			Imports:    []string{rootModule + "/pkg/vector/internal/dot"},
 		},
 		{
 			ImportPath: rootModule + "/pkg/embedding/ollama",
@@ -105,17 +109,24 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 			ImportPath: rootModule + "/pkg/semanticpersist/internal/storage/generationstore",
 			Imports: []string{
 				rootModule + "/pkg/semantic/index",
-				rootModule + "/pkg/semantic/service",
 				rootModule + "/pkg/semanticpersist/internal/generationformat",
 				rootModule + "/pkg/semanticpersist/internal/ssta",
-				rootModule + "/pkg/semanticpersist/internal/storage/internal/files",
+				rootModule + "/pkg/semanticpersist/internal/storagefiles",
+			},
+		},
+		{
+			ImportPath: rootModule + "/pkg/semanticpersist/internal/storagefiles",
+			Imports: []string{
+				rootModule + "/pkg/semantic/index",
+				rootModule + "/pkg/semantic/service",
+				rootModule + "/pkg/semanticpersist/internal/ssta",
 			},
 		},
 		{
 			ImportPath: rootModule + "/pkg/semanticpersist/internal/storage/segment",
 			Imports: []string{
 				rootModule + "/pkg/semanticpersist/internal/generationformat",
-				rootModule + "/pkg/semanticpersist/internal/storage/internal/files",
+				rootModule + "/pkg/semanticpersist/internal/storagefiles",
 				rootModule + "/pkg/vector/hnsw",
 				rootModule + "/pkg/vector/matrix",
 			},
@@ -221,10 +232,28 @@ func TestArchitectureRulesRejectForbiddenEdges(t *testing.T) {
 			rule: "pkg/vector",
 		},
 		{
+			name: "matrix to dot kernel",
+			from: rootModule + "/pkg/vector/matrix",
+			to:   rootModule + "/pkg/vector/internal/dot",
+			rule: "pkg/vector/matrix",
+		},
+		{
+			name: "dense to vector",
+			from: rootModule + "/pkg/vector/internal/dense",
+			to:   rootModule + "/pkg/vector",
+			rule: "pkg/vector/internal/dense",
+		},
+		{
 			name: "graph codec to hnsw",
 			from: rootModule + "/pkg/vector/hnsw/internal/graph",
 			to:   rootModule + "/pkg/vector/hnsw",
 			rule: "pkg/vector/hnsw/internal/graph",
+		},
+		{
+			name: "exact search to hnsw",
+			from: benchmarksModule + "/internal/vectorsearch/exact",
+			to:   rootModule + "/pkg/vector/hnsw",
+			rule: "exact search is independent of HNSW",
 		},
 		{
 			name: "generation storage to parent storage",

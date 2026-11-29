@@ -12,7 +12,7 @@ import (
 )
 
 func TestMatrixBuilderBuildsRawRows(t *testing.T) {
-	builder, err := matrix.NewMatrixBuilder(2, vector.MetricCosine, 2)
+	builder, err := matrix.NewBuilder(2, vector.MetricCosine, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestMatrixBuilderValidatesCanonicalRows(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			builder, err := matrix.NewMatrixBuilder(2, test.metric, 1)
+			builder, err := matrix.NewBuilder(2, test.metric, 1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -72,7 +72,7 @@ func TestMatrixBuilderAddsValuesAndRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	builder, err := matrix.NewMatrixBuilder(2, vector.MetricCosine, 1)
+	builder, err := matrix.NewBuilder(2, vector.MetricCosine, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestMatrixBuilderAddsValuesAndRows(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	copyBuilder, err := matrix.NewMatrixBuilder(2, vector.MetricCosine, 1)
+	copyBuilder, err := matrix.NewBuilder(2, vector.MetricCosine, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func newCanonicalTestMatrix(dimensions int, metric vector.Metric, values []float
 	if dimensions <= 0 || len(values)%dimensions != 0 {
 		return nil, vector.ErrDimensionMismatch
 	}
-	builder, err := matrix.NewMatrixBuilder(dimensions, metric, len(values)/dimensions)
+	builder, err := matrix.NewBuilder(dimensions, metric, len(values)/dimensions)
 	if err != nil {
 		return nil, err
 	}

@@ -17,15 +17,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
-func testPipeline(t *testing.T, svc *service.Service) *service.PipelineConfig {
-	t.Helper()
-	config, ok := svc.Config()
-	if !ok {
-		t.Fatal("expected a model-backed service")
-	}
-	return &config.Pipeline
-}
-
 func TestServiceLoadRejectsInvalidArguments(t *testing.T) {
 	client := persistentTestClient(t, "v1")
 	tests := []struct {
@@ -57,7 +48,7 @@ func (invalidPersistenceClient) Embed(context.Context, []string) ([][]float32, e
 	return nil, nil
 }
 
-func TestCommitAndExportServiceLoadRoundTrip(t *testing.T) {
+func TestCommitAndSaveServiceLoadRoundTrip(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
 	client := persistentTestClient(t, "v1")
@@ -69,13 +60,12 @@ func TestCommitAndExportServiceLoadRoundTrip(t *testing.T) {
 	if err := semanticService.AddDocument(ctx, testDocument("alpha", "alpha")); err != nil {
 		t.Fatal(err)
 	}
-	generation, err := semanticpersist.CommitAndExportTo(
+	generation, err := semanticpersist.CommitAndSaveService(
 		ctx,
 		root,
-		semanticService.Index(),
-		semanticpersist.ExportOptions{
-			Pipeline:           testPipeline(t, semanticService),
-			ExpectedGeneration: &semanticpersist.Generation{},
+		semanticService,
+		semanticpersist.SaveOptions{
+			ExpectedCurrentGeneration: &semanticpersist.Generation{},
 		},
 	)
 	if err != nil {
@@ -85,7 +75,7 @@ func TestCommitAndExportServiceLoadRoundTrip(t *testing.T) {
 		t.Fatalf("generation = %d, want 1", generation.ID)
 	}
 	assertSearchHit(t, semanticService, "alpha", "alpha")
-	savedMetadata, _, err := semanticService.Index().CommittedData(ctx)
+	savedMetadata, _, err := semanticService.CommittedData(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,8 +88,8 @@ func TestCommitAndExportServiceLoadRoundTrip(t *testing.T) {
 	if loadedGeneration != generation {
 		t.Fatalf("loaded generation = %d, want %d", loadedGeneration.ID, generation.ID)
 	}
-	if loadedResult.Index == nil || loadedResult.Service == nil {
-		t.Fatal("Load with a client must return both the index and the service")
+	if loadedResult.Index != nil || loadedResult.Service == nil || loadedResult.Service.Index() != nil {
+		t.Fatal("Load with a client must return only an isolated service")
 	}
 	raw, err := semanticpersist.Load(ctx, root, semanticpersist.LoadOptions{})
 	if err != nil {
@@ -108,7 +98,7 @@ func TestCommitAndExportServiceLoadRoundTrip(t *testing.T) {
 	if raw.Index == nil || raw.Service != nil || raw.Generation != loadedGeneration {
 		t.Fatalf("Load without a client must return only the index and generation %d", loadedGeneration.ID)
 	}
-	loadedMetadata, _, err := loaded.Index().CommittedData(ctx)
+	loadedMetadata, _, err := loaded.CommittedData(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,13 +110,12 @@ func TestCommitAndExportServiceLoadRoundTrip(t *testing.T) {
 	if err := loaded.AddDocument(ctx, testDocument("beta", "beta")); err != nil {
 		t.Fatal(err)
 	}
-	next, err := semanticpersist.CommitAndExportTo(
+	next, err := semanticpersist.CommitAndSaveService(
 		ctx,
 		root,
-		loaded.Index(),
-		semanticpersist.ExportOptions{
-			Pipeline:           testPipeline(t, loaded),
-			ExpectedGeneration: &loadedGeneration,
+		loaded,
+		semanticpersist.SaveOptions{
+			ExpectedCurrentGeneration: &loadedGeneration,
 		},
 	)
 	if err != nil {
@@ -136,14 +125,84 @@ func TestCommitAndExportServiceLoadRoundTrip(t *testing.T) {
 		t.Fatalf("next generation = %d, want 2", next.ID)
 	}
 
-	_, err = semanticpersist.ExportTo(
+	_, err = semanticpersist.Save(
 		ctx,
 		root,
-		exportedServiceIndex(t, ctx, semanticService),
-		semanticpersist.ExportOptions{ExpectedGeneration: &semanticpersist.Generation{}},
+		restoredServiceIndex(t, ctx, semanticService),
+		semanticpersist.SaveOptions{ExpectedCurrentGeneration: &semanticpersist.Generation{}},
 	)
 	if !errors.Is(err, semanticpersist.ErrStaleGeneration) {
-		t.Fatalf("first ExportTo() over existing data error = %v, want ErrStaleGeneration", err)
+		t.Fatalf("first Save() over existing data error = %v, want ErrStaleGeneration", err)
+	}
+}
+
+func TestModelBoundFirstSaveRejectsPipelineOverride(t *testing.T) {
+	t.Parallel()
+	ctx, root := t.Context(), t.TempDir()
+	modelA := persistentTestClient(t, "v1")
+	config := persistentTestConfig(t, modelA)
+	svc, err := service.New(modelA, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if svc.Index() != nil {
+		t.Fatal("model-backed service exposes a path for raw ingestion")
+	}
+	if err := svc.AddDocument(ctx, testDocument("alpha", "alpha")); err != nil {
+		t.Fatal(err)
+	}
+	other := config.Pipeline
+	other.Model.ID, other.Model.Revision = "different-model", "v2"
+	other.Model.DocumentPrefix, other.Model.QueryPrefix = "B document: ", "B query: "
+	first := semanticpersist.Generation{}
+	for _, tc := range []struct {
+		name string
+		save func(context.Context, string, *service.Service, semanticpersist.SaveOptions) (semanticpersist.Generation, error)
+	}{
+		{"committed-save", semanticpersist.SaveService},
+		{"commit-and-save", semanticpersist.CommitAndSaveService},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := tc.save(ctx, root, svc, semanticpersist.SaveOptions{
+				Pipeline: &other, ExpectedCurrentGeneration: &first,
+			}); !errors.Is(err, semanticpersist.ErrImmutableConfigMismatch) {
+				t.Fatalf("pipeline override error = %v, want ErrImmutableConfigMismatch", err)
+			}
+			if _, err := os.Stat(filepath.Join(root, "CURRENT")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("rejected save touched CURRENT: %v", err)
+			}
+		})
+	}
+	if _, _, err := svc.CommittedData(ctx); !errors.Is(err, index.ErrPendingMutations) {
+		t.Fatalf("rejected save did not keep pending mutations: %v", err)
+	}
+	saved, err := semanticpersist.CommitAndSaveService(ctx, root, svc, semanticpersist.SaveOptions{ExpectedCurrentGeneration: &first})
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := semanticpersist.ReadCurrentMetadata(ctx, root, semanticpersist.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metadata.Generation.ID != saved.ID || !metadata.HasPipeline || metadata.Pipeline != config.Pipeline {
+		t.Fatalf("unexpected saved contract: %+v", metadata)
+	}
+	loaded, err := semanticpersist.Load(ctx, root, semanticpersist.LoadOptions{Client: modelA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertSearchHit(t, loaded.Service, "alpha", "alpha")
+	if _, err := semanticpersist.Load(ctx, root, semanticpersist.LoadOptions{Client: persistentTestClient(t, "v2")}); !errors.Is(err, service.ErrModelServiceUnavailable) {
+		t.Fatalf("load with a different model revision = %v, want ErrModelServiceUnavailable", err)
+	}
+
+	// A deliberately detached raw index still supports a caller assertion.
+	// Unlike the model-bound API, this does not attest vector provenance.
+	rawRoot := t.TempDir()
+	if _, err := semanticpersist.Save(ctx, rawRoot, restoredServiceIndex(t, ctx, svc), semanticpersist.SaveOptions{
+		Pipeline: &other, ExpectedCurrentGeneration: &first,
+	}); err != nil {
+		t.Fatalf("explicit raw import assertion was rejected: %v", err)
 	}
 }
 
@@ -157,11 +216,11 @@ func TestServiceLoadRestoresSavedConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := semanticpersist.ExportTo(
+	if _, err := semanticpersist.SaveService(
 		ctx,
 		root,
-		semanticService.Index(),
-		semanticpersist.ExportOptions{Pipeline: testPipeline(t, semanticService), ExpectedGeneration: &semanticpersist.Generation{}},
+		semanticService,
+		semanticpersist.SaveOptions{ExpectedCurrentGeneration: &semanticpersist.Generation{}},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -202,11 +261,11 @@ func TestServiceLoadRoundTripsUnicodeMetadata(t *testing.T) {
 	if err := semanticService.AddDocument(ctx, document); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := semanticpersist.CommitAndExportTo(
+	if _, err := semanticpersist.CommitAndSaveService(
 		ctx,
 		root,
-		semanticService.Index(),
-		semanticpersist.ExportOptions{Pipeline: testPipeline(t, semanticService), ExpectedGeneration: &semanticpersist.Generation{}},
+		semanticService,
+		semanticpersist.SaveOptions{ExpectedCurrentGeneration: &semanticpersist.Generation{}},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +275,7 @@ func TestServiceLoadRoundTripsUnicodeMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	indexMetadata, _, err := loaded.Index().CommittedData(ctx)
+	indexMetadata, _, err := loaded.CommittedData(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,11 +304,11 @@ func TestServiceLoadChecksModelBeforeSegmentObjects(t *testing.T) {
 	if err := semanticService.AddDocument(ctx, testDocument("alpha", "alpha")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := semanticpersist.CommitAndExportTo(
+	if _, err := semanticpersist.CommitAndSaveService(
 		ctx,
 		root,
-		semanticService.Index(),
-		semanticpersist.ExportOptions{Pipeline: testPipeline(t, semanticService), ExpectedGeneration: &semanticpersist.Generation{}},
+		semanticService,
+		semanticpersist.SaveOptions{ExpectedCurrentGeneration: &semanticpersist.Generation{}},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -292,11 +351,11 @@ func TestServiceLoadChecksMetadataBeforeModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := semanticpersist.ExportTo(
+	if _, err := semanticpersist.SaveService(
 		ctx,
 		root,
-		semanticService.Index(),
-		semanticpersist.ExportOptions{Pipeline: testPipeline(t, semanticService), ExpectedGeneration: &semanticpersist.Generation{}},
+		semanticService,
+		semanticpersist.SaveOptions{ExpectedCurrentGeneration: &semanticpersist.Generation{}},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -334,11 +393,11 @@ func TestServiceLoadRejectsRawIndexGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := semanticpersist.ExportTo(
+	if _, err := semanticpersist.Save(
 		ctx,
 		root,
-		exportedServiceIndex(t, ctx, semanticService),
-		semanticpersist.ExportOptions{ExpectedGeneration: &semanticpersist.Generation{}},
+		restoredServiceIndex(t, ctx, semanticService),
+		semanticpersist.SaveOptions{ExpectedCurrentGeneration: &semanticpersist.Generation{}},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -362,11 +421,11 @@ func TestServiceLoadPreservesCancellationAndPersistenceLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := semanticpersist.ExportTo(
+	if _, err := semanticpersist.SaveService(
 		t.Context(),
 		root,
-		semanticService.Index(),
-		semanticpersist.ExportOptions{Pipeline: testPipeline(t, semanticService), ExpectedGeneration: &semanticpersist.Generation{}},
+		semanticService,
+		semanticpersist.SaveOptions{ExpectedCurrentGeneration: &semanticpersist.Generation{}},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -411,13 +470,13 @@ func persistentTestConfig(t *testing.T, client embedding.Client) service.Config 
 	return config
 }
 
-func exportedServiceIndex(
+func restoredServiceIndex(
 	t *testing.T,
 	ctx context.Context,
 	semanticService *service.Service,
 ) *index.Index {
 	t.Helper()
-	indexMetadata, segmentIndexes, err := semanticService.Index().CommittedData(ctx)
+	indexMetadata, segmentIndexes, err := semanticService.CommittedData(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

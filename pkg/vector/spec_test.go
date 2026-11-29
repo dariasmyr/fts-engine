@@ -91,7 +91,7 @@ func TestSpecPrepareIntoReturnsValueView(t *testing.T) {
 
 func valueRow(t *testing.T, spec vector.Spec, value vector.Value) []float32 {
 	t.Helper()
-	builder, err := matrix.NewMatrixBuilder(spec.Dimensions(), spec.Metric(), 1)
+	builder, err := matrix.NewBuilder(spec.Dimensions(), spec.Metric(), 1)
 	if err != nil {
 		t.Fatal(err)
 	}

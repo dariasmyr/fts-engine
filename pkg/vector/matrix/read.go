@@ -12,36 +12,36 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
-// DecodeMatrixFile validates and decodes one complete SVEC matrix file. It
+// Decode validates and decodes one complete SVEC matrix file. It
 // accepts legacy v2 files while new writes always use v3.
-func DecodeMatrixFile(ctx context.Context, data []byte, limits MatrixFileLimits) (*Matrix, MatrixFileMetadata, error) {
+func Decode(ctx context.Context, data []byte, limits FileLimits) (*Matrix, FileMetadata, error) {
 	if ctx == nil {
-		return nil, MatrixFileMetadata{}, vector.ErrNilContext
+		return nil, FileMetadata{}, vector.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, MatrixFileMetadata{}, err
+		return nil, FileMetadata{}, err
 	}
 	if err := limits.validate(); err != nil {
-		return nil, MatrixFileMetadata{}, err
+		return nil, FileMetadata{}, err
 	}
 	if len(data) < vectorHeaderSize+vectorFooterSize || string(data[vectorHeaderMagicOffset:vectorHeaderVersionOffset]) != vectorMagic {
-		return nil, MatrixFileMetadata{}, ErrCorruptMatrixFile
+		return nil, FileMetadata{}, ErrCorruptMatrixFile
 	}
 	version := binary.LittleEndian.Uint16(data[vectorHeaderVersionOffset:vectorHeaderSizeOffset])
 	if version != vectorVersion && version != legacyVersion {
-		return nil, MatrixFileMetadata{}, ErrUnsupportedMatrixFileVersion
+		return nil, FileMetadata{}, ErrUnsupportedMatrixFileVersion
 	}
 	if binary.LittleEndian.Uint16(data[vectorHeaderSizeOffset:vectorHeaderDimensionsOffset]) != vectorHeaderSize ||
 		data[vectorHeaderReservedOffset] != 0 || data[vectorHeaderReservedOffset+1] != 0 ||
 		binary.LittleEndian.Uint64(data[vectorHeaderTailOffset:vectorHeaderSize]) != 0 {
-		return nil, MatrixFileMetadata{}, ErrCorruptMatrixFile
+		return nil, FileMetadata{}, ErrCorruptMatrixFile
 	}
 	// Version 2 stored a search-policy maxK in this field. It never affected
 	// matrix decoding or allocation, so compatibility requires only its original
 	// structural non-zero invariant. Version 3 reserves the field as zero.
 	legacyMaxK := binary.LittleEndian.Uint32(data[vectorHeaderReservedPolicyOffset:vectorHeaderVectorBytesOffset])
 	if (version == vectorVersion && legacyMaxK != 0) || (version == legacyVersion && legacyMaxK == 0) {
-		return nil, MatrixFileMetadata{}, ErrCorruptMatrixFile
+		return nil, FileMetadata{}, ErrCorruptMatrixFile
 	}
 
 	body := data[:len(data)-vectorFooterSize]
@@ -49,10 +49,10 @@ func DecodeMatrixFile(ctx context.Context, data []byte, limits MatrixFileLimits)
 	checksum := binary.LittleEndian.Uint32(footer)
 	actualChecksum, identity, err := vectorFileHashes(ctx, body, footer)
 	if err != nil {
-		return nil, MatrixFileMetadata{}, err
+		return nil, FileMetadata{}, err
 	}
 	if actualChecksum != checksum {
-		return nil, MatrixFileMetadata{}, ErrCorruptMatrixFile
+		return nil, FileMetadata{}, ErrCorruptMatrixFile
 	}
 
 	dimensions := int(binary.LittleEndian.Uint32(data[vectorHeaderDimensionsOffset:vectorHeaderMetricOffset]))
@@ -63,42 +63,42 @@ func DecodeMatrixFile(ctx context.Context, data []byte, limits MatrixFileLimits)
 	if dimensions <= 0 || dimensions > limits.MaxDimensions ||
 		count > uint64(limits.MaxVectors) ||
 		vectorBytes > limits.MaxVectorBytes {
-		return nil, MatrixFileMetadata{}, ErrMatrixFileLimitExceeded
+		return nil, FileMetadata{}, ErrMatrixFileLimitExceeded
 	}
 
 	expectedComponents, ok := format.CheckedMultiplyUint64(count, uint64(dimensions))
 	if !ok || expectedComponents > uint64(math.MaxInt) {
-		return nil, MatrixFileMetadata{}, ErrMatrixFileLimitExceeded
+		return nil, FileMetadata{}, ErrMatrixFileLimitExceeded
 	}
 	expectedBytes, ok := format.CheckedMultiplyUint64(expectedComponents, float32ByteSize)
 	if !ok {
-		return nil, MatrixFileMetadata{}, ErrMatrixFileLimitExceeded
+		return nil, FileMetadata{}, ErrMatrixFileLimitExceeded
 	}
 	if expectedBytes != vectorBytes {
-		return nil, MatrixFileMetadata{}, ErrCorruptMatrixFile
+		return nil, FileMetadata{}, ErrCorruptMatrixFile
 	}
-	expectedSize, ok := format.CheckedAddUint64(MatrixFileOverhead, vectorBytes)
+	expectedSize, ok := format.CheckedAddUint64(FileOverhead, vectorBytes)
 	if !ok {
-		return nil, MatrixFileMetadata{}, ErrMatrixFileLimitExceeded
+		return nil, FileMetadata{}, ErrMatrixFileLimitExceeded
 	}
 	if expectedSize != uint64(len(data)) {
-		return nil, MatrixFileMetadata{}, ErrCorruptMatrixFile
+		return nil, FileMetadata{}, ErrCorruptMatrixFile
 	}
 
 	spec, err := vector.NewSpec(dimensions, metric)
 	if err != nil || spec.Normalization() != normalization {
-		return nil, MatrixFileMetadata{}, ErrCorruptMatrixFile
+		return nil, FileMetadata{}, ErrCorruptMatrixFile
 	}
 
-	builder, err := NewMatrixBuilder(dimensions, metric, int(count))
+	builder, err := NewBuilder(dimensions, metric, int(count))
 	if err != nil {
-		return nil, MatrixFileMetadata{}, ErrCorruptMatrixFile
+		return nil, FileMetadata{}, ErrCorruptMatrixFile
 	}
 	row := make([]float32, dimensions)
 	payload := data[vectorHeaderSize : len(data)-vectorFooterSize]
 	for rowIndex := range int(count) {
 		if err := contextcheck.PeriodicError(ctx, rowIndex); err != nil {
-			return nil, MatrixFileMetadata{}, err
+			return nil, FileMetadata{}, err
 		}
 		componentOffset := rowIndex * dimensions
 		for component := range dimensions {
@@ -107,20 +107,21 @@ func DecodeMatrixFile(ctx context.Context, data []byte, limits MatrixFileLimits)
 			row[component] = math.Float32frombits(bits)
 		}
 		if err := builder.AddCanonical(row); err != nil {
-			return nil, MatrixFileMetadata{}, matrixFileErrorf(ErrCorruptMatrixFile, "matrix row %d is invalid: %v", rowIndex, err)
+			return nil, FileMetadata{}, matrixFileErrorf(ErrCorruptMatrixFile, "matrix row %d is invalid: %v", rowIndex, err)
 		}
 	}
 	store, err := builder.Build()
 	if err != nil {
-		return nil, MatrixFileMetadata{}, matrixFileErrorf(ErrCorruptMatrixFile, "matrix is invalid: %v", err)
+		return nil, FileMetadata{}, matrixFileErrorf(ErrCorruptMatrixFile, "matrix is invalid: %v", err)
 	}
 
-	metadata := MatrixFileMetadata{
+	metadata := FileMetadata{
 		Size: uint64(len(data)), SHA256: identity, CRC32: checksum,
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, MatrixFileMetadata{}, err
+		return nil, FileMetadata{}, err
 	}
+	store.decodedFile = format.FileRef{Size: metadata.Size, SHA256: metadata.SHA256}
 	return store, metadata, nil
 }
 

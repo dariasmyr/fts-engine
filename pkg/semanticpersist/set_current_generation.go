@@ -8,11 +8,12 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/generationstore"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/segment"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 // SetCurrentGeneration validates an existing generation and makes it current.
-// ExportTo and CommitAndExportTo publish new generations without calling this function.
+// Save and CommitAndSave publish new generations without calling this function.
 // Normal Load never scans for or promotes orphan generations. Recovery is
 // strict: an existing CURRENT must be readable and compatible with the selected
 // generation. A corrupt CURRENT returns ErrCorrupt and is left unchanged.
@@ -30,7 +31,7 @@ func SetCurrentGeneration(
 	if root == "" || options.Generation.ID == 0 {
 		return ErrCorrupt
 	}
-	cfg, err := storage.NewSettings(storage.Limits(options.Limits))
+	cfg, err := storagefiles.NewSettings(storagefiles.Limits(options.Limits))
 	if err != nil {
 		return err
 	}

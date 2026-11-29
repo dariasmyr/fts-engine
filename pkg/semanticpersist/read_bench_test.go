@@ -57,7 +57,7 @@ func BenchmarkPersistenceRead(b *testing.B) {
 			root := b.TempDir()
 			generation := Generation{}
 			for range 2 {
-				generation, err = ExportTo(ctx, root, idx, ExportOptions{ExpectedGeneration: &generation})
+				generation, err = Save(ctx, root, idx, SaveOptions{ExpectedCurrentGeneration: &generation})
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -71,7 +71,7 @@ func BenchmarkPersistenceRead(b *testing.B) {
 			})
 			b.Run("ReadCurrentMetadata", func(b *testing.B) {
 				for b.Loop() {
-					if _, err := ReadCurrentMetadata(ctx, root, LoadOptions{}); err != nil {
+					if _, err := ReadCurrentMetadata(ctx, root, Limits{}); err != nil {
 						b.Fatal(err)
 					}
 				}

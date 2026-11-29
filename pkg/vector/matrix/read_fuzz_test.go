@@ -14,7 +14,7 @@ func FuzzDecodeMatrixFile(f *testing.F) {
 	f.Add(seed)
 	f.Add([]byte("SVEC"))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		decoded, _, err := DecodeMatrixFile(context.Background(), data, limits)
+		decoded, _, err := Decode(context.Background(), data, limits)
 		if err != nil {
 			return
 		}

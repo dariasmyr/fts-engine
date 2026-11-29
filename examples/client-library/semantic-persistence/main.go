@@ -37,20 +37,15 @@ func main() {
 
 	semanticService, err := service.New(embedder, config)
 	must(err)
-	exportConfig, ok := semanticService.Config()
-	if !ok {
-		panic(service.ErrModelServiceUnavailable)
-	}
 
 	must(semanticService.AddDocument(ctx, document("doc-a", "a-v1")))
 	must(semanticService.AddDocument(ctx, document("doc-b", "b")))
-	generation, err := semanticpersist.CommitAndExportTo(
+	generation, err := semanticpersist.CommitAndSaveService(
 		ctx,
 		root,
-		semanticService.Index(),
-		semanticpersist.ExportOptions{
-			Pipeline:           &exportConfig.Pipeline,
-			ExpectedGeneration: &semanticpersist.Generation{},
+		semanticService,
+		semanticpersist.SaveOptions{
+			ExpectedCurrentGeneration: &semanticpersist.Generation{},
 		},
 	)
 	must(err)
@@ -58,19 +53,18 @@ func main() {
 	search(ctx, semanticService, "query-v1", "after commit and save")
 
 	must(semanticService.ReplaceDocument(ctx, document("doc-a", "a-v2")))
-	generation, err = semanticpersist.CommitAndExportTo(
+	generation, err = semanticpersist.CommitAndSaveService(
 		ctx,
 		root,
-		semanticService.Index(),
-		semanticpersist.ExportOptions{
-			Pipeline:           &exportConfig.Pipeline,
-			ExpectedGeneration: &generation,
+		semanticService,
+		semanticpersist.SaveOptions{
+			ExpectedCurrentGeneration: &generation,
 		},
 	)
 	must(err)
 	fmt.Printf("updated generation=%d\n", generation.ID)
 
-	info, err := semanticpersist.ReadCurrentMetadata(ctx, root, semanticpersist.LoadOptions{})
+	info, err := semanticpersist.ReadCurrentMetadata(ctx, root, semanticpersist.Limits{})
 	must(err)
 	fmt.Printf(
 		"stored generation=%d dimensions=%d model=%s\n",
@@ -81,11 +75,11 @@ func main() {
 
 	otherService, err := service.New(embedder, config)
 	must(err)
-	_, err = semanticpersist.ExportTo(
+	_, err = semanticpersist.SaveService(
 		ctx,
 		root,
-		otherService.Index(),
-		semanticpersist.ExportOptions{Pipeline: &exportConfig.Pipeline, ExpectedGeneration: &generation},
+		otherService,
+		semanticpersist.SaveOptions{ExpectedCurrentGeneration: &generation},
 	)
 	if !errors.Is(err, semanticpersist.ErrIndexIdentityMismatch) {
 		panic(fmt.Errorf("save with another index identity: %w", err))
@@ -99,15 +93,11 @@ func main() {
 	search(ctx, loaded.Service, "query-v2", "after reopen")
 
 	must(loaded.Service.AddDocument(ctx, document("doc-c", "c")))
-	loadedConfig, ok := loaded.Service.Config()
-	if !ok {
-		panic(service.ErrModelServiceUnavailable)
-	}
-	generation, err = semanticpersist.CommitAndExportTo(
+	generation, err = semanticpersist.CommitAndSaveService(
 		ctx,
 		root,
-		loaded.Service.Index(),
-		semanticpersist.ExportOptions{Pipeline: &loadedConfig.Pipeline, ExpectedGeneration: &generation},
+		loaded.Service,
+		semanticpersist.SaveOptions{ExpectedCurrentGeneration: &generation},
 	)
 	must(err)
 	fmt.Printf("post-reopen generation=%d\n", generation.ID)

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 )
 
 func TestWithStorageOperationPreparesValidatesAndReleases(t *testing.T) {
@@ -49,7 +51,7 @@ func TestWithStorageOperationRejectsLockedStore(t *testing.T) {
 	if err := WithOperation(root, Prepare, func(*Operation) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	lock, err := AcquireOperationLock(NewLayout(root).Lock)
+	lock, err := AcquireOperationLock(storagefiles.NewLayout(root).Lock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,8 +82,8 @@ func TestWithStorageOperationRejectsInvalidSetup(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if err := WithOperation(tt.root, tt.mode, tt.run); !errors.Is(err, ErrCorrupt) {
-				t.Fatalf("operation error = %v, want ErrCorrupt", err)
+			if err := WithOperation(tt.root, tt.mode, tt.run); !errors.Is(err, storagefiles.ErrCorrupt) {
+				t.Fatalf("operation error = %v, want storagefiles.ErrCorrupt", err)
 			}
 		})
 	}

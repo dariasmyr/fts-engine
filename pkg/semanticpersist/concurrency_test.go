@@ -8,7 +8,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 )
 
-func TestConcurrentSearchDuringExport(t *testing.T) {
+func TestConcurrentSearchDuringSave(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -16,8 +16,8 @@ func TestConcurrentSearchDuringExport(t *testing.T) {
 	idx := newTestIndex(t)
 	addTestSegment(t, ctx, idx)
 
-	generation, err := ExportTo(ctx, root, idx, ExportOptions{
-		ExpectedGeneration: &Generation{},
+	generation, err := Save(ctx, root, idx, SaveOptions{
+		ExpectedCurrentGeneration: &Generation{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -44,8 +44,8 @@ func TestConcurrentSearchDuringExport(t *testing.T) {
 
 	close(start)
 	for range 3 {
-		generation, err = ExportTo(ctx, root, idx, ExportOptions{
-			ExpectedGeneration: &generation,
+		generation, err = Save(ctx, root, idx, SaveOptions{
+			ExpectedCurrentGeneration: &generation,
 		})
 		if err != nil {
 			t.Fatal(err)

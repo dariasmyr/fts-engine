@@ -1,4 +1,4 @@
-package files
+package storagefiles
 
 import (
 	"context"

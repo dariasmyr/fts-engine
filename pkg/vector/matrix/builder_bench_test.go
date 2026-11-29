@@ -34,7 +34,7 @@ func BenchmarkMatrixBuilderBulk(b *testing.B) {
 		start := row * dimensions
 		sourceRows[row] = flat[start : start+dimensions]
 	}
-	source, err := NewMatrix(dimensions, vector.MetricL2Squared, sourceRows)
+	source, err := New(dimensions, vector.MetricL2Squared, sourceRows)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func BenchmarkMatrixBuilderBulk(b *testing.B) {
 	b.Run("AddCanonical", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			builder, err := NewMatrixBuilder(dimensions, vector.MetricL2Squared, rows)
+			builder, err := NewBuilder(dimensions, vector.MetricL2Squared, rows)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -62,7 +62,7 @@ func BenchmarkMatrixBuilderBulk(b *testing.B) {
 	b.Run("AddValue", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			builder, err := NewMatrixBuilder(dimensions, vector.MetricL2Squared, rows)
+			builder, err := NewBuilder(dimensions, vector.MetricL2Squared, rows)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -81,7 +81,7 @@ func BenchmarkMatrixBuilderBulk(b *testing.B) {
 	b.Run("AddRow", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			builder, err := NewMatrixBuilder(dimensions, vector.MetricL2Squared, rows)
+			builder, err := NewBuilder(dimensions, vector.MetricL2Squared, rows)
 			if err != nil {
 				b.Fatal(err)
 			}

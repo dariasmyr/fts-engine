@@ -22,7 +22,7 @@ type searchExecution struct {
 	ctx        context.Context
 	index      *Index
 	query      vector.Value
-	filter     ResultFilter
+	filter     vector.ResultFilter
 	visitLimit int
 	workspace  *searchWorkspace
 	stats      SearchStats
@@ -34,7 +34,7 @@ type request struct {
 	appliedEfSearch    int
 	visitLimit         int
 	allowedCount       int
-	filter             ResultFilter
+	filter             vector.ResultFilter
 }
 
 func resolveSearchRequest(defaults SearchConfig, vectorCount, k int, config QueryConfig) (request, error) {

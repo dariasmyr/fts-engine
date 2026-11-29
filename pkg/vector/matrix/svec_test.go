@@ -34,7 +34,7 @@ func TestMatrixFileRoundTrip(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			source := testMatrix(t, test.dimensions, test.metric, test.rows)
 			data, metadata := encodeTestMatrix(t, source)
-			decoded, decodedMetadata, err := DecodeMatrixFile(t.Context(), data, testMatrixLimits(source))
+			decoded, decodedMetadata, err := Decode(t.Context(), data, testMatrixLimits(source))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -93,14 +93,22 @@ func TestDecodeMatrixFileReadsLegacyV2(t *testing.T) {
 	binary.LittleEndian.PutUint32(v2[vectorHeaderReservedPolicyOffset:vectorHeaderVectorBytesOffset], 128)
 	rewriteMatrixChecksum(v2)
 
-	decoded, metadata, err := DecodeMatrixFile(t.Context(), v2, testMatrixLimits(source))
+	decoded, metadata, err := Decode(t.Context(), v2, testMatrixLimits(source))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if decoded.Len() != source.Len() || metadata.SHA256 != sha256.Sum256(v2) {
 		t.Fatalf("legacy decode = len %d metadata %+v", decoded.Len(), metadata)
 	}
-	if _, _, err := DecodeMatrixFile(t.Context(), withLegacyMaxK(v2, 0), testMatrixLimits(source)); !errors.Is(err, ErrCorruptMatrixFile) {
+	if !decoded.MatchesMatrixFile(metadata.Size, metadata.SHA256) || decoded.MatchesMatrixFile(metadata.Size, sha256.Sum256(v3)) {
+		t.Fatal("decoded identity does not distinguish original v2 from v3")
+	}
+	_, written := encodeTestMatrix(t, decoded)
+	if written.SHA256 != sha256.Sum256(v3) || !decoded.MatchesMatrixFile(written.Size, written.SHA256) ||
+		!decoded.MatchesMatrixFile(metadata.Size, metadata.SHA256) {
+		t.Fatal("encoding v3 did not preserve both known file identities")
+	}
+	if _, _, err := Decode(t.Context(), withLegacyMaxK(v2, 0), testMatrixLimits(source)); !errors.Is(err, ErrCorruptMatrixFile) {
 		t.Fatalf("zero legacy maxK error = %v, want ErrCorruptMatrixFile", err)
 	}
 }
@@ -113,7 +121,7 @@ func TestDecodeMatrixFileRejectsMalformedData(t *testing.T) {
 	tests := []struct {
 		name    string
 		data    func() []byte
-		limits  func(MatrixFileLimits) MatrixFileLimits
+		limits  func(FileLimits) FileLimits
 		wantErr error
 	}{
 		{name: "short", data: func() []byte { return []byte("SVEC") }, wantErr: ErrCorruptMatrixFile},
@@ -133,7 +141,7 @@ func TestDecodeMatrixFileRejectsMalformedData(t *testing.T) {
 			rewriteMatrixChecksum(data)
 			return data
 		}, wantErr: ErrCorruptMatrixFile},
-		{name: "vector byte limit", data: func() []byte { return valid }, limits: func(l MatrixFileLimits) MatrixFileLimits {
+		{name: "vector byte limit", data: func() []byte { return valid }, limits: func(l FileLimits) FileLimits {
 			l.MaxVectorBytes--
 			return l
 		}, wantErr: ErrMatrixFileLimitExceeded},
@@ -150,8 +158,8 @@ func TestDecodeMatrixFileRejectsMalformedData(t *testing.T) {
 			if test.limits != nil {
 				limits = test.limits(limits)
 			}
-			if _, _, err := DecodeMatrixFile(t.Context(), test.data(), limits); !errors.Is(err, test.wantErr) {
-				t.Fatalf("DecodeMatrixFile() error = %v, want %v", err, test.wantErr)
+			if _, _, err := Decode(t.Context(), test.data(), limits); !errors.Is(err, test.wantErr) {
+				t.Fatalf("Decode() error = %v, want %v", err, test.wantErr)
 			}
 		})
 	}
@@ -179,8 +187,8 @@ func TestWriteMatrixFileRejectsInvalidInputAndShortWrites(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if _, err := WriteMatrixFile(test.ctx, test.writer, test.matrix, limits); !errors.Is(err, test.wantErr) {
-				t.Fatalf("WriteMatrixFile() error = %v, want %v", err, test.wantErr)
+			if _, err := Write(test.ctx, test.writer, test.matrix, limits); !errors.Is(err, test.wantErr) {
+				t.Fatalf("Write() error = %v, want %v", err, test.wantErr)
 			}
 		})
 	}
@@ -189,11 +197,11 @@ func TestWriteMatrixFileRejectsInvalidInputAndShortWrites(t *testing.T) {
 func TestMatrixFileSize(t *testing.T) {
 	t.Parallel()
 
-	if got, err := MatrixFileSize(4, 2); err != nil || got != 76 {
-		t.Fatalf("MatrixFileSize(4, 2) = %d, %v; want 76, nil", got, err)
+	if got, err := FileSize(4, 2); err != nil || got != 76 {
+		t.Fatalf("FileSize(4, 2) = %d, %v; want 76, nil", got, err)
 	}
-	if _, err := MatrixFileSize(-1, 2); !errors.Is(err, ErrMatrixFileLimitExceeded) {
-		t.Fatalf("MatrixFileSize(-1, 2) error = %v, want ErrMatrixFileLimitExceeded", err)
+	if _, err := FileSize(-1, 2); !errors.Is(err, ErrMatrixFileLimitExceeded) {
+		t.Fatalf("FileSize(-1, 2) error = %v, want ErrMatrixFileLimitExceeded", err)
 	}
 }
 
@@ -203,28 +211,28 @@ func TestDecodeMatrixFileCancellation(t *testing.T) {
 	limits := testMatrixLimits(source)
 
 	t.Run("nil context", func(t *testing.T) {
-		if _, _, err := DecodeMatrixFile(nil, data, limits); !errors.Is(err, vector.ErrNilContext) {
-			t.Fatalf("DecodeMatrixFile error = %v, want ErrNilContext", err)
+		if _, _, err := Decode(nil, data, limits); !errors.Is(err, vector.ErrNilContext) {
+			t.Fatalf("Decode error = %v, want ErrNilContext", err)
 		}
 	})
 	t.Run("pre-canceled", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		if _, _, err := DecodeMatrixFile(ctx, data, limits); !errors.Is(err, context.Canceled) {
-			t.Fatalf("DecodeMatrixFile error = %v, want context.Canceled", err)
+		if _, _, err := Decode(ctx, data, limits); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Decode error = %v, want context.Canceled", err)
 		}
 	})
 	t.Run("during decode", func(t *testing.T) {
 		ctx := newMatrixCancelAfterChecksContext(8)
-		if _, _, err := DecodeMatrixFile(ctx, data, limits); !errors.Is(err, context.Canceled) {
-			t.Fatalf("DecodeMatrixFile error = %v, want context.Canceled", err)
+		if _, _, err := Decode(ctx, data, limits); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Decode error = %v, want context.Canceled", err)
 		}
 	})
 }
 
 func testMatrix(t testing.TB, dimensions int, metric vector.Metric, rows [][]float32) *Matrix {
 	t.Helper()
-	builder, err := NewMatrixBuilder(dimensions, metric, len(rows))
+	builder, err := NewBuilder(dimensions, metric, len(rows))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,18 +251,18 @@ func testMatrix(t testing.TB, dimensions int, metric vector.Metric, rows [][]flo
 	return matrix
 }
 
-func encodeTestMatrix(t testing.TB, matrix *Matrix) ([]byte, MatrixFileMetadata) {
+func encodeTestMatrix(t testing.TB, matrix *Matrix) ([]byte, FileMetadata) {
 	t.Helper()
 	var output bytes.Buffer
-	metadata, err := WriteMatrixFile(context.Background(), &output, matrix, testMatrixLimits(matrix))
+	metadata, err := Write(context.Background(), &output, matrix, testMatrixLimits(matrix))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return output.Bytes(), metadata
 }
 
-func testMatrixLimits(matrix *Matrix) MatrixFileLimits {
-	return MatrixFileLimits{
+func testMatrixLimits(matrix *Matrix) FileLimits {
+	return FileLimits{
 		MaxDimensions: matrix.Spec().Dimensions(), MaxVectors: max(1, matrix.Len()),
 		MaxVectorBytes: max(1, uint64(matrix.Len()*matrix.Spec().Dimensions()*float32ByteSize)),
 	}

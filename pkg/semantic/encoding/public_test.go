@@ -306,6 +306,74 @@ func TestEncoderUsesSplitterForQueries(t *testing.T) {
 	}
 }
 
+func TestEncodeQueryDocumentPreservesFieldAndChunkOrder(t *testing.T) {
+	t.Parallel()
+
+	model := embedding.Model{
+		ID: "model", Revision: "v1", Dimensions: 2, ContextTokens: 512,
+		DocumentPrefix: "document: ", QueryPrefix: "query: ",
+	}
+	var received []string
+	var calls int
+	client, err := embedding.NewClient(model, func(_ context.Context, texts []string) ([][]float32, error) {
+		calls++
+		received = slices.Clone(texts)
+		rows := make([][]float32, len(texts))
+		for i := range rows {
+			rows[i] = []float32{float32(i + 1), 0}
+		}
+		return rows, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	splitter, err := chunk.NewSplitter(chunk.Config{TargetBytes: 4, MaxBytes: 6, OverlapBytes: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits := InputLimits{MaxFields: 2, MaxSourceBytes: 32, MaxChunks: 4, MaxEmbeddingBytes: 32}
+	encoder, err := NewEncoder(EncoderConfig{
+		Splitter: splitter, Client: client, DocumentLimits: limits, QueryLimits: limits,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := fts.Document{ID: "query", Fields: map[string]fts.FieldData{
+		"title": {Value: "Title"},
+		"body":  {Text: "abcdefghij"},
+	}}
+	got, err := encoder.EncodeQueryDocument(t.Context(), doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"query: abcd", "query: defg", "query: ghij", "query: Title"}; !slices.Equal(received, want) {
+		t.Fatalf("embedded texts = %q, want %q", received, want)
+	}
+	if want := [][]float32{{1, 0}, {2, 0}, {3, 0}, {4, 0}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("query vectors = %v, want %v", got, want)
+	}
+
+	for _, tc := range []struct {
+		name string
+		text string
+		want error
+	}{
+		{name: "too many chunks", text: "abcdefghijklmnopqrstuvwxyz", want: ErrInputLimitExceeded},
+		{name: "invalid utf-8", text: "\xff", want: ErrInvalidDocument},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			callsBefore := calls
+			doc.Fields["body"] = fts.FieldData{Text: tc.text}
+			if _, err := encoder.EncodeQueryDocument(t.Context(), doc); !errors.Is(err, tc.want) {
+				t.Fatalf("EncodeQueryDocument() error = %v, want %v", err, tc.want)
+			}
+			if calls != callsBefore {
+				t.Fatalf("invalid query called the embedding client %d times", calls-callsBefore)
+			}
+		})
+	}
+}
+
 func TestEncoderUsesSemanticErrorsAndCancellation(t *testing.T) {
 	t.Parallel()
 

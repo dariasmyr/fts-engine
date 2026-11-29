@@ -9,6 +9,7 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/generationstore"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 )
 
 func TestSetCurrentGenerationMakesValidatedGenerationCurrent(t *testing.T) {
@@ -16,16 +17,16 @@ func TestSetCurrentGenerationMakesValidatedGenerationCurrent(t *testing.T) {
 
 	ctx := context.Background()
 	root := t.TempDir()
-	generations := exportTestGenerations(t, ctx, root, newTestIndex(t), 2)
+	generations := saveTestGenerations(t, ctx, root, newTestIndex(t), 2)
 
-	cfg, err := storage.NewSettings(storage.Limits{})
+	cfg, err := storagefiles.NewSettings(storagefiles.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := SetCurrentGeneration(ctx, root, SetCurrentGenerationOptions{Generation: Generation{ID: generations[0].ID}}); err != nil {
 		t.Fatal(err)
 	}
-	head, err := storage.NewCurrentFile(storage.NewLayout(root), cfg).Read(ctx)
+	head, err := storage.NewCurrentFile(storagefiles.NewLayout(root), cfg).Read(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,8 +40,8 @@ func TestSetCurrentGenerationRequiresExclusiveOperationLock(t *testing.T) {
 
 	ctx := context.Background()
 	root := t.TempDir()
-	generation := exportTestGenerations(t, ctx, root, newTestIndex(t), 1)[0]
-	lock, err := storage.AcquireOperationLock(storage.NewLayout(root).Lock)
+	generation := saveTestGenerations(t, ctx, root, newTestIndex(t), 1)[0]
+	lock, err := storage.AcquireOperationLock(storagefiles.NewLayout(root).Lock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,22 +57,22 @@ func TestSetCurrentGenerationRejectsDifferentIndexLineage(t *testing.T) {
 
 	ctx := context.Background()
 	root := t.TempDir()
-	current := exportTestGenerations(t, ctx, root, newTestIndex(t), 1)[0]
+	current := saveTestGenerations(t, ctx, root, newTestIndex(t), 1)[0]
 
 	candidateMetadata, segmentIndexes, err := newTestIndex(t).CommittedData(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := storage.NewSettings(storage.Limits{})
+	cfg, err := storagefiles.NewSettings(storagefiles.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sstaBytes, sstaRef, err := prepareRevision(ctx, candidateMetadata, segmentIndexes, nil, cfg.Limits)
+	sstaBytes, sstaRef, err := validateAndEncodeIndexMetadata(ctx, candidateMetadata, segmentIndexes, nil, cfg.Limits)
 	if err != nil {
 		t.Fatal(err)
 	}
 	const candidateID = 2
-	if _, err := generationstore.New(storage.NewLayout(root), cfg).Write(
+	if _, err := generationstore.New(storagefiles.NewLayout(root), cfg).Write(
 		ctx,
 		candidateID,
 		sstaBytes,
@@ -86,7 +87,7 @@ func TestSetCurrentGenerationRejectsDifferentIndexLineage(t *testing.T) {
 	if !errors.Is(err, ErrIndexIdentityMismatch) {
 		t.Fatalf("SetCurrentGeneration() error = %v, want ErrIndexIdentityMismatch", err)
 	}
-	head, err := storage.NewCurrentFile(storage.NewLayout(root), cfg).Read(ctx)
+	head, err := storage.NewCurrentFile(storagefiles.NewLayout(root), cfg).Read(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,8 +101,8 @@ func TestSetCurrentGenerationRejectsCorruptCurrentWithoutPublishing(t *testing.T
 
 	ctx := context.Background()
 	root := t.TempDir()
-	generations := exportTestGenerations(t, ctx, root, newTestIndex(t), 2)
-	currentPath := storage.NewLayout(root).Current
+	generations := saveTestGenerations(t, ctx, root, newTestIndex(t), 2)
+	currentPath := storagefiles.NewLayout(root).Current
 	corrupt := []byte("corrupt CURRENT")
 	if err := os.WriteFile(currentPath, corrupt, 0o600); err != nil {
 		t.Fatal(err)
@@ -125,8 +126,8 @@ func TestSetCurrentGenerationRejectsMissingCurrentManifestWithoutPublishing(t *t
 
 	ctx := context.Background()
 	root := t.TempDir()
-	generations := exportTestGenerations(t, ctx, root, newTestIndex(t), 2)
-	l := storage.NewLayout(root)
+	generations := saveTestGenerations(t, ctx, root, newTestIndex(t), 2)
+	l := storagefiles.NewLayout(root)
 	currentData, err := os.ReadFile(l.Current)
 	if err != nil {
 		t.Fatal(err)
@@ -148,13 +149,13 @@ func TestSetCurrentGenerationRejectsMissingCurrentManifestWithoutPublishing(t *t
 	}
 }
 
-func TestExportContinuesAfterRecoveringOlderGeneration(t *testing.T) {
+func TestSaveContinuesAfterRecoveringOlderGeneration(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	root := t.TempDir()
 	index := newTestIndex(t)
-	generations := exportTestGenerations(t, ctx, root, index, 2)
+	generations := saveTestGenerations(t, ctx, root, index, 2)
 
 	if err := SetCurrentGeneration(ctx, root, SetCurrentGenerationOptions{Generation: Generation{ID: generations[0].ID}}); err != nil {
 		t.Fatal(err)
@@ -164,7 +165,7 @@ func TestExportContinuesAfterRecoveringOlderGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := ExportTo(ctx, root, loaded, ExportOptions{ExpectedGeneration: &loadedGeneration})
+	next, err := Save(ctx, root, loaded, SaveOptions{ExpectedCurrentGeneration: &loadedGeneration})
 	if err != nil {
 		t.Fatal(err)
 	}

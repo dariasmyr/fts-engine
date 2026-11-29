@@ -134,7 +134,7 @@ func buildCompactedSegment(
 
 func materializeLiveRows(ctx context.Context, view *IndexView) (*matrix.Matrix, []VectorRow, error) {
 	dimensions := view.spec.Dimensions()
-	builder, err := matrix.NewMatrixBuilder(dimensions, view.spec.Metric(), view.liveCount)
+	builder, err := matrix.NewBuilder(dimensions, view.spec.Metric(), view.liveCount)
 	if err != nil {
 		return nil, nil, err
 	}

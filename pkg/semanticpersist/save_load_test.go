@@ -11,7 +11,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
-func TestExportLoadRestoresHNSWSearch(t *testing.T) {
+func TestSaveLoadRestoresHNSWSearch(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -58,8 +58,8 @@ func TestExportLoadRestoresHNSWSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	generation, err := semanticpersist.ExportTo(ctx, root, idx, semanticpersist.ExportOptions{
-		ExpectedGeneration: &semanticpersist.Generation{},
+	generation, err := semanticpersist.Save(ctx, root, idx, semanticpersist.SaveOptions{
+		ExpectedCurrentGeneration: &semanticpersist.Generation{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -80,18 +80,18 @@ func TestExportLoadRestoresHNSWSearch(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("restored search result = %+v, want %+v", got, want)
 	}
-	next, err := semanticpersist.ExportTo(ctx, root, loaded, semanticpersist.ExportOptions{
-		ExpectedGeneration: &loadedGeneration,
+	next, err := semanticpersist.Save(ctx, root, loaded, semanticpersist.SaveOptions{
+		ExpectedCurrentGeneration: &loadedGeneration,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if next.ID != 2 {
-		t.Fatalf("ExportTo() generation = %d, want 2", next.ID)
+		t.Fatalf("Save() generation = %d, want 2", next.ID)
 	}
 }
 
-func TestCompactExportLoadContinuesWriting(t *testing.T) {
+func TestCompactSaveLoadContinuesWriting(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -152,8 +152,8 @@ func TestCompactExportLoadContinuesWriting(t *testing.T) {
 	}
 
 	root := t.TempDir()
-	generation, err := semanticpersist.ExportTo(ctx, root, idx, semanticpersist.ExportOptions{
-		ExpectedGeneration: &semanticpersist.Generation{},
+	generation, err := semanticpersist.Save(ctx, root, idx, semanticpersist.SaveOptions{
+		ExpectedCurrentGeneration: &semanticpersist.Generation{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -163,7 +163,7 @@ func TestCompactExportLoadContinuesWriting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loadedGeneration != generation {
+	if loadedGeneration.ID != generation.ID {
 		t.Fatalf("Load() generation = %v, want %v", loadedGeneration, generation)
 	}
 	if got := loaded.Statistics(); got.Documents != 1 || got.PhysicalVectors != 1 ||
@@ -180,8 +180,8 @@ func TestCompactExportLoadContinuesWriting(t *testing.T) {
 
 	idx = loaded
 	add("continued", []float32{30, 0})
-	nextGeneration, err := semanticpersist.CommitAndExportTo(ctx, root, loaded, semanticpersist.ExportOptions{
-		ExpectedGeneration: &loadedGeneration,
+	nextGeneration, err := semanticpersist.CommitAndSave(ctx, root, loaded, semanticpersist.SaveOptions{
+		ExpectedCurrentGeneration: &loadedGeneration,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -191,7 +191,7 @@ func TestCompactExportLoadContinuesWriting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reopenedGeneration != nextGeneration {
+	if reopenedGeneration.ID != nextGeneration.ID {
 		t.Fatalf("reopened generation = %v, want %v", reopenedGeneration, nextGeneration)
 	}
 	if got := reopened.Statistics(); got.Documents != 2 || got.LiveVectors != 2 || got.MaxAllocatedVectorID != 4 {

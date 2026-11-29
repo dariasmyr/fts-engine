@@ -75,7 +75,7 @@ func TestStandardConstructionRepairsOnlyObservedDisconnection(t *testing.T) {
 	for i := range rows {
 		rows[i] = []float32{1, 1}
 	}
-	matrix, err := matrix.NewMatrix(spec.Dimensions(), spec.Metric(), rows)
+	matrix, err := matrix.New(spec.Dimensions(), spec.Metric(), rows)
 	if err != nil {
 		t.Fatal(err)
 	}

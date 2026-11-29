@@ -16,7 +16,7 @@ func TestReadCurrentMetadataReturnsDetachedRawIndexContract(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	index := newTestIndex(t)
-	generation, err := ExportTo(ctx, root, index, ExportOptions{ExpectedGeneration: &Generation{}})
+	generation, err := Save(ctx, root, index, SaveOptions{ExpectedCurrentGeneration: &Generation{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,11 +25,11 @@ func TestReadCurrentMetadataReturnsDetachedRawIndexContract(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	info, err := ReadCurrentMetadata(ctx, root, LoadOptions{})
+	info, err := ReadCurrentMetadata(ctx, root, Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Generation != generation || info.IndexID != indexMetadata.ID || info.IndexConfig != index.Config() {
+	if info.Generation.ID != generation.ID || info.IndexID != indexMetadata.ID || info.IndexConfig != index.Config() {
 		t.Fatalf("ReadCurrentMetadata() = %+v, want generation=%+v indexID=%x config=%+v", info, generation, indexMetadata.ID, index.Config())
 	}
 	if info.HasPipeline || info.Pipeline != (service.PipelineConfig{}) {
@@ -51,21 +51,21 @@ func TestReadCurrentMetadataReturnsDetachedModelBackedContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	generation, err := ExportTo(ctx, root, semanticService.Index(), ExportOptions{Pipeline: testPipeline(t, semanticService), ExpectedGeneration: &Generation{}})
+	generation, err := SaveService(ctx, root, semanticService, SaveOptions{ExpectedCurrentGeneration: &Generation{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	info, err := ReadCurrentMetadata(ctx, root, LoadOptions{})
+	info, err := ReadCurrentMetadata(ctx, root, Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Generation != generation || info.IndexConfig != config.Index || !info.HasPipeline || info.Pipeline != config.Pipeline {
+	if info.Generation.ID != generation.ID || info.IndexConfig != config.Index || !info.HasPipeline || info.Pipeline != config.Pipeline {
 		t.Fatalf("ReadCurrentMetadata() = %+v, want generation=%+v config=%+v", info, generation, config)
 	}
 
 	info.Pipeline.Model.ID = "mutated"
-	again, err := ReadCurrentMetadata(ctx, root, LoadOptions{})
+	again, err := ReadCurrentMetadata(ctx, root, Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestReadCurrentMetadataDoesNotOpenSegmentObjects(t *testing.T) {
 	root := t.TempDir()
 	index := newTestIndex(t)
 	addTestSegment(t, ctx, index)
-	if _, err := ExportTo(ctx, root, index, ExportOptions{ExpectedGeneration: &Generation{}}); err != nil {
+	if _, err := Save(ctx, root, index, SaveOptions{ExpectedCurrentGeneration: &Generation{}}); err != nil {
 		t.Fatal(err)
 	}
 	vectorsPath := findStoredFile(t, root, vectorsFileName)
@@ -89,7 +89,7 @@ func TestReadCurrentMetadataDoesNotOpenSegmentObjects(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := ReadCurrentMetadata(ctx, root, LoadOptions{}); err != nil {
+	if _, err := ReadCurrentMetadata(ctx, root, Limits{}); err != nil {
 		t.Fatalf("ReadCurrentMetadata() opened segment objects: %v", err)
 	}
 	if _, err := Load(ctx, root, LoadOptions{}); !errors.Is(err, ErrCorrupt) {
@@ -103,16 +103,16 @@ func TestReadCurrentMetadataLimitsOnlyRejectStoredContract(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	index := newTestIndex(t)
-	if _, err := ExportTo(ctx, root, index, ExportOptions{ExpectedGeneration: &Generation{}}); err != nil {
+	if _, err := Save(ctx, root, index, SaveOptions{ExpectedCurrentGeneration: &Generation{}}); err != nil {
 		t.Fatal(err)
 	}
 	limits := DefaultLimits()
 	limits.MaxDimensions = 1
-	if _, err := ReadCurrentMetadata(ctx, root, LoadOptions{Limits: limits}); !errors.Is(err, ErrLimitExceeded) {
+	if _, err := ReadCurrentMetadata(ctx, root, limits); !errors.Is(err, ErrLimitExceeded) {
 		t.Fatalf("ReadCurrentMetadata() error = %v, want ErrLimitExceeded", err)
 	}
 
-	info, err := ReadCurrentMetadata(ctx, root, LoadOptions{})
+	info, err := ReadCurrentMetadata(ctx, root, Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}

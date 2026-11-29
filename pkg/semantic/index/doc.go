@@ -2,7 +2,7 @@
 // chunk embeddings. Mutations are staged until Commit publishes an immutable
 // IndexView; search runs only against committed views. CommittedData returns metadata
 // and matching immutable HNSW indexes. It rejects pending mutations.
-// CommitWithExport lets an external operation accept a prepared version
+// Commit's optional callback lets an external operation accept a prepared version
 // before its view becomes searchable. Physical ANN storage is
 // segmented and may be compacted without changing semantic identities. Index
 // operations are in-memory only; package semanticpersist provides durable
