@@ -101,7 +101,6 @@ func TestSaveFailureBeforeCurrentReplacementKeepsPreviousGeneration(t *testing.T
 		{name: "write graph", checkpoint: storagefiles.CheckpointWriteGraph},
 		{name: "sync segment", checkpoint: storagefiles.CheckpointSyncSegment},
 		{name: "rename segment", checkpoint: storagefiles.CheckpointRenameSegment},
-		{name: "sync reused segments", checkpoint: storagefiles.CheckpointSyncReusedSegments},
 		{name: "write state", checkpoint: storagefiles.CheckpointWriteState},
 		{name: "write manifest", checkpoint: storagefiles.CheckpointWriteManifest},
 		{name: "generation fsync", checkpoint: storagefiles.CheckpointSyncGeneration},

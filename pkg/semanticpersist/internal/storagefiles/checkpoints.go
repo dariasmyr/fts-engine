@@ -5,18 +5,17 @@ import "context"
 type Checkpoint string
 
 const (
-	CheckpointWriteVectors       Checkpoint = "write_vectors"
-	CheckpointWriteGraph         Checkpoint = "write_graph"
-	CheckpointSyncSegment        Checkpoint = "sync_segment"
-	CheckpointRenameSegment      Checkpoint = "rename_segment"
-	CheckpointSyncReusedSegments Checkpoint = "sync_reused_segments"
-	CheckpointWriteState         Checkpoint = "write_state"
-	CheckpointWriteManifest      Checkpoint = "write_manifest"
-	CheckpointSyncGeneration     Checkpoint = "sync_generation"
-	CheckpointRenameGeneration   Checkpoint = "rename_generation"
-	CheckpointWriteCurrent       Checkpoint = "write_current"
-	CheckpointReplaceCurrent     Checkpoint = "replace_current"
-	CheckpointSyncRoot           Checkpoint = "sync_root"
+	CheckpointWriteVectors     Checkpoint = "write_vectors"
+	CheckpointWriteGraph       Checkpoint = "write_graph"
+	CheckpointSyncSegment      Checkpoint = "sync_segment"
+	CheckpointRenameSegment    Checkpoint = "rename_segment"
+	CheckpointWriteState       Checkpoint = "write_state"
+	CheckpointWriteManifest    Checkpoint = "write_manifest"
+	CheckpointSyncGeneration   Checkpoint = "sync_generation"
+	CheckpointRenameGeneration Checkpoint = "rename_generation"
+	CheckpointWriteCurrent     Checkpoint = "write_current"
+	CheckpointReplaceCurrent   Checkpoint = "replace_current"
+	CheckpointSyncRoot         Checkpoint = "sync_root"
 )
 
 type Checkpoints struct{ beforeStep, afterStep func(Checkpoint) error }

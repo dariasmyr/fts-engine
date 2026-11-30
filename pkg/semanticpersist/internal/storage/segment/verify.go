@@ -7,15 +7,8 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/persistfs"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
 )
-
-// MatchesFiles checks in-memory identities only. Verify must still check disk.
-func MatchesFiles(index *hnsw.Index, ref generationformat.SegmentRef) bool {
-	return index.Matrix().MatchesMatrixFile(ref.Vectors.Size, ref.Vectors.SHA256) &&
-		index.MatchesGraphFile(hnsw.GraphBinding(ref.Vectors), hnsw.GraphBinding(ref.Graph))
-}
 
 func (s Store) Verify(ctx context.Context, ref generationformat.SegmentRef) error {
 	path, err := s.existingObjectPath(ref)

@@ -78,7 +78,7 @@ func writeAndPublishGeneration(
 		if err != nil {
 			return Generation{}, err
 		}
-		segmentRefs, err := storeSegments(ctx, segment.New(l, cfg), metadata.Segments, segmentIndexes, current)
+		segmentRefs, err := storeSegments(ctx, segment.New(l, cfg), segmentIndexes)
 		if err != nil {
 			return Generation{}, err
 		}
@@ -138,42 +138,15 @@ func validateAndEncodeIndexMetadata(
 func storeSegments(
 	ctx context.Context,
 	segments segment.Store,
-	metadata []index.SegmentMetadata,
 	segmentIndexes []*hnsw.Index,
-	current generationstore.Descriptor,
 ) ([]generationformat.SegmentRef, error) {
-	// IDs select candidates from CURRENT, never prove that their bytes match.
-	var candidates map[index.SegmentID]int
-	if len(current.Metadata.Segments) != 0 {
-		candidates = make(map[index.SegmentID]int, len(current.Metadata.Segments))
-		for i, saved := range current.Metadata.Segments {
-			candidates[saved.ID] = i
-		}
-	}
-	segmentRefs := make([]generationformat.SegmentRef, len(metadata))
-	reused := false
-	for i, saved := range metadata {
-		if ordinal, ok := candidates[saved.ID]; ok {
-			ref := current.Manifest.Segments[ordinal]
-			if segment.MatchesFiles(segmentIndexes[i], ref) {
-				if err := segments.Verify(ctx, ref); err != nil {
-					return nil, err
-				}
-				segmentRefs[i] = ref
-				reused = true
-				continue
-			}
-		}
-		ref, err := segments.Put(ctx, segmentIndexes[i])
+	segmentRefs := make([]generationformat.SegmentRef, len(segmentIndexes))
+	for i, graph := range segmentIndexes {
+		ref, err := segments.Put(ctx, graph)
 		if err != nil {
 			return nil, err
 		}
 		segmentRefs[i] = ref
-	}
-	if reused {
-		if err := segments.SyncReused(ctx); err != nil {
-			return nil, err
-		}
 	}
 
 	return segmentRefs, nil

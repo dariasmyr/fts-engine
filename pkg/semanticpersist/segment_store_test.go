@@ -174,8 +174,8 @@ func TestLoadReadsLegacyV2VectorFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if nextManifest.Segments[0] != legacyRef {
-		t.Fatalf("legacy segment was rewritten instead of reused: %+v != %+v", nextManifest.Segments[0], legacyRef)
+	if len(nextManifest.Segments) != 1 || nextManifest.Segments[0] != original {
+		t.Fatalf("resaved segment = %+v, want original v3 object %+v", nextManifest.Segments, original)
 	}
 	if _, err := Prune(ctx, root, PruneOptions{RetainGenerations: 1}); err != nil {
 		t.Fatal(err)

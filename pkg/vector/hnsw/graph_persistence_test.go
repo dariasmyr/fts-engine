@@ -170,10 +170,8 @@ func TestGraphFileRoundTrip(t *testing.T) {
 	}
 	wrongBinding := vectorRef
 	wrongBinding.SHA256[0] ^= 1
-	for _, graph := range []*Index{index, restored} {
-		if !graph.MatchesGraphFile(vectorRef, metadata.GraphBinding) || graph.MatchesGraphFile(wrongBinding, metadata.GraphBinding) {
-			t.Fatal("graph file identity must match the encoded vector binding")
-		}
+	if _, _, err := ReadGraph(ctx, encoded.Bytes(), vectors, wrongBinding, limits, config); !errors.Is(err, ErrCorruptGraph) {
+		t.Fatalf("ReadGraph() with wrong vector binding = %v, want ErrCorruptGraph", err)
 	}
 	got, err := restored.Search(ctx, []float32{1.1, 0}, 4, QueryConfig{})
 	if err != nil {

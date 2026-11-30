@@ -100,13 +100,9 @@ func TestDecodeMatrixFileReadsLegacyV2(t *testing.T) {
 	if decoded.Len() != source.Len() || metadata.SHA256 != sha256.Sum256(v2) {
 		t.Fatalf("legacy decode = len %d metadata %+v", decoded.Len(), metadata)
 	}
-	if !decoded.MatchesMatrixFile(metadata.Size, metadata.SHA256) || decoded.MatchesMatrixFile(metadata.Size, sha256.Sum256(v3)) {
-		t.Fatal("decoded identity does not distinguish original v2 from v3")
-	}
-	_, written := encodeTestMatrix(t, decoded)
-	if written.SHA256 != sha256.Sum256(v3) || !decoded.MatchesMatrixFile(written.Size, written.SHA256) ||
-		!decoded.MatchesMatrixFile(metadata.Size, metadata.SHA256) {
-		t.Fatal("encoding v3 did not preserve both known file identities")
+	reencoded, _ := encodeTestMatrix(t, decoded)
+	if !bytes.Equal(reencoded, v3) {
+		t.Fatal("legacy v2 data did not re-encode as the canonical v3 file")
 	}
 	if _, _, err := Decode(t.Context(), withLegacyMaxK(v2, 0), testMatrixLimits(source)); !errors.Is(err, ErrCorruptMatrixFile) {
 		t.Fatalf("zero legacy maxK error = %v, want ErrCorruptMatrixFile", err)

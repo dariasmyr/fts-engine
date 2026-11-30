@@ -46,20 +46,6 @@ type FileMetadata struct {
 	CRC32  uint32
 }
 
-// MatchesMatrixFile reports whether a successful decode or encode has already
-// established this file identity for m. A miss does not imply different vectors.
-func (m *Matrix) MatchesMatrixFile(size uint64, sha [sha256.Size]byte) bool {
-	if m == nil || size == 0 {
-		return false
-	}
-	want := format.FileRef{Size: size, SHA256: sha}
-	if m.decodedFile == want {
-		return true
-	}
-	encoded := m.encodedFile.Load()
-	return encoded != nil && *encoded == want
-}
-
 // FileLimits bounds resources used while encoding or decoding a matrix file.
 type FileLimits struct {
 	MaxVectorBytes uint64

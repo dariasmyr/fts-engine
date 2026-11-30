@@ -37,26 +37,6 @@ type GraphMetadata struct {
 	CRC32 uint32
 }
 
-type graphFileIdentity struct {
-	vectors GraphBinding
-	file    GraphBinding
-}
-
-// MatchesGraphFile reports whether a successful decode or encode established
-// the graph file identity for this exact vector-file binding. The caller must
-// independently check that vectors identifies the matrix being persisted.
-func (i *Index) MatchesGraphFile(vectors, file GraphBinding) bool {
-	if i == nil || file.Size == 0 {
-		return false
-	}
-	want := graphFileIdentity{vectors: vectors, file: file}
-	if i.decodedGraph == want {
-		return true
-	}
-	encoded := i.encodedGraph.Load()
-	return encoded != nil && *encoded == want
-}
-
 // DecodeLimits bounds resources used while decoding a graph.
 type DecodeLimits struct {
 	MaxGraphBytes  uint64
@@ -86,14 +66,7 @@ func (i *Index) WriteGraph(
 		i.graph,
 		format.FileRef(vectors),
 	)
-	file := GraphBinding(metadata.FileRef)
-	if err == nil {
-		ref := graphFileIdentity{vectors: vectors, file: file}
-		if last := i.encodedGraph.Load(); ref != i.decodedGraph && (last == nil || *last != ref) {
-			i.encodedGraph.Store(&ref)
-		}
-	}
-	return GraphMetadata{GraphBinding: file, CRC32: metadata.CRC32}, err
+	return GraphMetadata{GraphBinding: GraphBinding(metadata.FileRef), CRC32: metadata.CRC32}, err
 }
 
 // ReadGraph decodes and validates a persisted graph and returns its index.
@@ -169,9 +142,7 @@ func ReadGraph(
 	if err != nil || index.graph.MaxLevel() != record.MaxLevel {
 		return nil, GraphMetadata{}, ErrCorruptGraph
 	}
-	file := GraphBinding(metadata.FileRef)
-	index.decodedGraph = graphFileIdentity{vectors: binding, file: file}
-	return index, GraphMetadata{GraphBinding: file, CRC32: metadata.CRC32}, nil
+	return index, GraphMetadata{GraphBinding: GraphBinding(metadata.FileRef), CRC32: metadata.CRC32}, nil
 }
 
 // GraphFileSize returns the encoded graph file size for graph stats.

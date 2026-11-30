@@ -121,7 +121,6 @@ func Decode(ctx context.Context, data []byte, limits FileLimits) (*Matrix, FileM
 	if err := ctx.Err(); err != nil {
 		return nil, FileMetadata{}, err
 	}
-	store.decodedFile = format.FileRef{Size: metadata.Size, SHA256: metadata.SHA256}
 	return store, metadata, nil
 }
 

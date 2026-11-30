@@ -66,29 +66,42 @@ func TestSegmentReuseAcrossDivergedStorageCopies(t *testing.T) {
 	}
 }
 
-func TestSaveOfLoadedSegmentsSkipsSerialization(t *testing.T) {
+func TestSaveRejectsCorruptExistingSegmentObject(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
-	root := t.TempDir()
-	if err := os.CopyFS(root, os.DirFS("testdata/round4-mixed")); err != nil {
-		t.Fatal(err)
-	}
-	loaded, err := Load(ctx, root, LoadOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := storagefiles.NewSettings(storagefiles.Limits{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.Checkpoints = testCheckpoints(saveFaultInjector{beforeStep: func(step storagefiles.Checkpoint) error {
-		if step == storagefiles.CheckpointWriteVectors || step == storagefiles.CheckpointWriteGraph {
-			return errors.New("unchanged segment reached serialization")
-		}
-		return nil
-	}})
-	if _, err := saveCommitted(ctx, root, loaded.Index.CommittedData, nil, Generation{ID: loaded.Generation.ID}, cfg); err != nil {
-		t.Fatal(err)
+	for _, fileName := range []string{vectorsFileName, graphFileName} {
+		t.Run(fileName, func(t *testing.T) {
+			t.Parallel()
+			ctx, root := t.Context(), t.TempDir()
+			idx := newTestIndex(t)
+			addTestSegment(t, ctx, idx)
+			first := saveTestGenerations(t, ctx, root, idx, 1)[0]
+			layout := storagefiles.NewLayout(root)
+			before, err := os.ReadFile(layout.Current)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			path := findStoredFile(t, root, fileName)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data[len(data)-1] ^= 1 // Keep the size valid so only hashing can detect the change.
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := Save(ctx, root, idx, SaveOptions{ExpectedCurrentGeneration: &first}); !errors.Is(err, ErrCorrupt) {
+				t.Fatalf("Save() error = %v, want ErrCorrupt", err)
+			}
+			after, err := os.ReadFile(layout.Current)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(before, after) {
+				t.Fatal("CURRENT changed after rejecting a corrupt segment")
+			}
+		})
 	}
 }
 

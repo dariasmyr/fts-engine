@@ -55,9 +55,11 @@
 //   - graph.bin contains the HNSW graph.
 //
 // Segment objects are content-addressed and may be reused by multiple
-// generations. The save operation skips encoding when the matrix and graph have
-// known file identities that match the current manifest. It still verifies
-// the referenced files on disk. A logical segment ID alone is not enough.
+// generations. A save encodes each segment into a temporary directory to
+// determine its content address. If an object already exists at that address,
+// the save verifies its files and discards the temporary copy. Otherwise it
+// installs the new object. Legacy SVEC v2 files remain readable; a subsequent
+// save encodes their matrices as SVEC v3 without changing older generations.
 //
 // A generation represents one complete committed snapshot. Its manifest
 // references the segment objects and the index metadata file.

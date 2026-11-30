@@ -105,12 +105,5 @@ func Write(
 	}
 	metadata := FileMetadata{Size: totalSize, CRC32: checksum}
 	copy(metadata.SHA256[:], identity.Sum(nil))
-	// Writes always use v3. Retain a decoded v2 identity separately.
-	if source.encodedFile.Load() == nil {
-		ref := &format.FileRef{Size: metadata.Size, SHA256: metadata.SHA256}
-		if source.decodedFile != *ref {
-			source.encodedFile.CompareAndSwap(nil, ref)
-		}
-	}
 	return metadata, nil
 }

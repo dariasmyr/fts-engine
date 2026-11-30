@@ -69,8 +69,21 @@ func TestLoadBaselineMixedVectorVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := readManifest(next.ID)
-	if len(after.Segments) != 2 || after.Segments[0] != before.Segments[0] || after.Segments[1] != before.Segments[1] {
-		t.Fatalf("unchanged segments were rewritten: got %+v, want %+v", after.Segments, before.Segments)
+	if len(after.Segments) != 2 {
+		t.Fatalf("resaved segment count = %d, want 2", len(after.Segments))
+	}
+	if after.Segments[1] != before.Segments[1] {
+		t.Fatalf("canonical segment reference changed: got %+v, want %+v", after.Segments[1], before.Segments[1])
+	}
+	if after.Segments[0] == before.Segments[0] {
+		t.Fatal("resaved legacy segment still references the v2 object")
+	}
+	data, err := os.ReadFile(filepath.Join(layout.Segment(after.Segments[0].ObjectID), vectorsFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) < 6 || binary.LittleEndian.Uint16(data[4:6]) != 3 {
+		t.Fatal("resaved legacy segment does not have a v3 header")
 	}
 	if after.MetadataRef != before.MetadataRef {
 		t.Fatalf("unchanged metadata ref changed: got %+v, want %+v", after.MetadataRef, before.MetadataRef)

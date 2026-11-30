@@ -3,21 +3,17 @@ package matrix
 import (
 	"context"
 	"fmt"
-	"sync/atomic"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/format"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/dense"
 )
 
 // Matrix is an immutable contiguous in-memory matrix of canonical vector values.
 // Rows are addressed by Ordinal. Matrix owns its storage and is safe for
-// concurrent reads. A Matrix must not be copied after first use.
+// concurrent reads.
 type Matrix struct {
-	spec        vector.Spec
-	values      []float32
-	decodedFile format.FileRef
-	encodedFile atomic.Pointer[format.FileRef]
+	spec   vector.Spec
+	values []float32
 }
 
 // New validates, prepares, and copies vectors into contiguous memory.

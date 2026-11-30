@@ -2,7 +2,6 @@ package hnsw
 
 import (
 	"context"
-	"sync/atomic"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/hnswgraph"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
@@ -10,14 +9,11 @@ import (
 )
 
 // Index is an immutable HNSW graph paired with its authoritative vector matrix.
-// An Index must not be copied after first use.
 type Index struct {
 	graph          *hnswgraph.Graph
 	matrix         *matrix.Matrix
 	searchDefaults SearchConfig
 	workspacePool  *searchWorkspacePool
-	decodedGraph   graphFileIdentity
-	encodedGraph   atomic.Pointer[graphFileIdentity]
 }
 
 func newIndex(graph *hnswgraph.Graph, matrix *matrix.Matrix, config Config) (*Index, error) {

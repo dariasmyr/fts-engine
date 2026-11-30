@@ -144,17 +144,3 @@ func writeSegmentFile(
 	}
 	return ref, nil
 }
-
-func (s Store) SyncReused(ctx context.Context) error {
-	checkpoints := s.Settings.Checkpoints
-	if err := checkpoints.Before(ctx, storagefiles.CheckpointSyncReusedSegments); err != nil {
-		return err
-	}
-	if err := persistfs.SyncDirectory(s.Layout.Segments); err != nil {
-		return err
-	}
-	if err := checkpoints.After(storagefiles.CheckpointSyncReusedSegments); err != nil {
-		return err
-	}
-	return nil
-}
