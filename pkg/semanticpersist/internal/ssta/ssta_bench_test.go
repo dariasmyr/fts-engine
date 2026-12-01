@@ -2,6 +2,7 @@ package ssta
 
 import (
 	"fmt"
+	"io"
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
@@ -33,6 +34,18 @@ func BenchmarkSSTA(b *testing.B) {
 		b.SetBytes(int64(len(encoded)))
 		for b.Loop() {
 			if _, _, err := EncodeState(state, limits); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("StreamEncode", func(b *testing.B) {
+		b.SetBytes(int64(len(encoded)))
+		for b.Loop() {
+			prepared, err := PrepareState(state, limits)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if _, err := prepared.Write(b.Context(), io.Discard); err != nil {
 				b.Fatal(err)
 			}
 		}

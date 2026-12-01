@@ -1,10 +1,8 @@
 package graph
 
 import (
-	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
-	"hash/crc32"
 	"io"
 	"math"
 
@@ -70,9 +68,8 @@ func Write(writer io.Writer, graph *hnswgraph.Graph, vectors format.FileRef) (Me
 	binary.LittleEndian.PutUint64(header[112:120], graphSectionBytes)
 	binary.LittleEndian.PutUint64(header[120:128], fileSize)
 
-	crc, identity := crc32.NewIEEE(), sha256.New()
-	body := io.MultiWriter(writer, crc, identity)
-	if err := format.WriteAll(body, header); err != nil {
+	body := format.NewCRCWriter(writer)
+	if _, err := body.Write(header); err != nil {
 		return Metadata{}, fmt.Errorf("vector/hnsw: write graph header: %w", err)
 	}
 	buffer := make([]byte, 64<<10)
@@ -98,15 +95,11 @@ func Write(writer io.Writer, graph *hnswgraph.Graph, vectors format.FileRef) (Me
 		}
 	}
 
-	checksum := crc.Sum32()
-	var footer [graphFooterSize]byte
-	binary.LittleEndian.PutUint32(footer[:], checksum)
-	if err := format.WriteAll(io.MultiWriter(writer, identity), footer[:]); err != nil {
+	ref, checksum, err := body.Finish()
+	if err != nil {
 		return Metadata{}, fmt.Errorf("vector/hnsw: write graph checksum: %w", err)
 	}
-	var digest [sha256.Size]byte
-	copy(digest[:], identity.Sum(nil))
-	return Metadata{FileRef: format.FileRef{Size: fileSize, SHA256: digest}, CRC32: checksum}, nil
+	return Metadata{FileRef: ref, CRC32: checksum}, nil
 }
 
 func writeUint8s(writer io.Writer, values hnswgraph.Uint8View, buffer []byte) error {

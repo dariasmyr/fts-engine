@@ -30,7 +30,22 @@ func WriteTempFile(dir, pattern string, options TempFileOptions, write func(io.W
 			_ = os.Remove(path)
 		}
 	}()
+	if step, err := writeAndClose(file, options, write); err != nil {
+		return "", fmt.Errorf("persistfs: %s temp file: %w", step, err)
+	}
+	owned = false
+	return path, nil
+}
 
+// writeAndClose shares the descriptor lifecycle; each caller retains its own
+// path ownership and error context.
+func writeAndClose(file *os.File, options TempFileOptions, write func(io.Writer) error) (step string, err error) {
+	defer func() {
+		closeErr := file.Close()
+		if err == nil && closeErr != nil {
+			step, err = "close", closeErr
+		}
+	}()
 	var writer io.Writer = file
 	var buffered *thresholdBufferedWriter
 	if options.BufferSize > 0 {
@@ -38,26 +53,19 @@ func WriteTempFile(dir, pattern string, options TempFileOptions, write func(io.W
 		writer = buffered
 	}
 	if err := write(writer); err != nil {
-		_ = file.Close()
-		return "", fmt.Errorf("persistfs: write temp file: %w", err)
+		return "write", err
 	}
 	if buffered != nil {
 		if err := buffered.Flush(); err != nil {
-			_ = file.Close()
-			return "", fmt.Errorf("persistfs: flush temp file: %w", err)
+			return "flush", err
 		}
 	}
 	if options.Sync {
 		if err := SyncFile(file); err != nil {
-			_ = file.Close()
-			return "", fmt.Errorf("persistfs: sync temp file: %w", err)
+			return "sync", err
 		}
 	}
-	if err := file.Close(); err != nil {
-		return "", fmt.Errorf("persistfs: close temp file: %w", err)
-	}
-	owned = false
-	return path, nil
+	return "", nil
 }
 
 func Replace(source, destination string) error {

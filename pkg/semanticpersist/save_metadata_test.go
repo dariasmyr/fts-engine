@@ -115,14 +115,30 @@ func TestValidatePersistedConfigRejectsRuntimeContractMismatch(t *testing.T) {
 	}
 
 	metadata.Pipeline.EncodingBehaviorVersion++
-	if _, _, err := validateAndEncodeIndexMetadata(t.Context(), metadata.IndexMetadata, nil, metadata.Pipeline, storage.DefaultLimits()); !errors.Is(err, ErrUnsupportedVersion) {
+	if _, err := prepareIndexMetadata(t.Context(), metadata.IndexMetadata, nil, metadata.Pipeline, storage.DefaultLimits()); !errors.Is(err, ErrUnsupportedVersion) {
 		t.Fatalf("validatePersistedConfig() error = %v, want ErrUnsupportedVersion", err)
 	}
 
 	metadata.Pipeline.EncodingBehaviorVersion = service.CurrentEncodingBehaviorVersion
 	metadata.Config.Metric = 255
-	if _, _, err := validateAndEncodeIndexMetadata(t.Context(), metadata.IndexMetadata, nil, metadata.Pipeline, storage.DefaultLimits()); !errors.Is(err, ErrCorrupt) {
+	if _, err := prepareIndexMetadata(t.Context(), metadata.IndexMetadata, nil, metadata.Pipeline, storage.DefaultLimits()); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("validatePersistedConfig() error = %v, want ErrCorrupt", err)
+	}
+}
+
+func TestSaveChecksStateSizeBeforeStaleGeneration(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(t.TempDir(), "store")
+	idx := newTestIndex(t)
+	_, err := Save(t.Context(), root, idx, SaveOptions{
+		ExpectedCurrentGeneration: &Generation{ID: 1},
+		Limits:                    Limits{MaxFileBytes: 64}, // Too small for even empty SSTA, but valid settings.
+	})
+	if !errors.Is(err, ErrLimitExceeded) {
+		t.Fatalf("Save() error = %v, want ErrLimitExceeded before ErrStaleGeneration", err)
+	}
+	if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("storage root error = %v, want os.ErrNotExist", err)
 	}
 }
 

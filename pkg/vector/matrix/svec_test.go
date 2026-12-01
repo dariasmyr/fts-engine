@@ -235,6 +235,50 @@ func TestWriteMatrixFileRejectsInvalidInputAndShortWrites(t *testing.T) {
 	}
 }
 
+func TestWriteMatrixFileBlocksPreserveBitsAndCancel(t *testing.T) {
+	t.Parallel()
+	const dimensions, rows = 768, 257 // Blocks cut through rows; the last block is partial.
+	spec, err := vector.NewSpec(dimensions, vector.MetricL2Squared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := make([]float32, dimensions*rows)
+	for i := range values {
+		values[i] = math.Float32frombits(uint32(i) | 0x80000000) // includes -0 and subnormals
+	}
+	source := newMatrix(spec, values)
+	data, ref := encodeTestMatrix(t, source)
+	body := data[:len(data)-vectorFooterSize]
+	for i, value := range values {
+		if got := binary.LittleEndian.Uint32(body[vectorHeaderSize+4*i:]); got != math.Float32bits(value) {
+			t.Fatalf("component %d: bits = %08x, want %08x", i, got, math.Float32bits(value))
+		}
+	}
+	if ref.Size != uint64(len(data)) || ref.SHA256 != sha256.Sum256(data) || ref.CRC32 != crc32.ChecksumIEEE(body) {
+		t.Fatalf("incorrect file identity: %+v", ref)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var written int
+	writer := matrixWriterFunc(func(p []byte) (int, error) {
+		written += len(p)
+		if written > vectorHeaderSize {
+			cancel()
+		}
+		return len(p), nil
+	})
+	if ref, err := Write(ctx, writer, source, testMatrixLimits(source)); !errors.Is(err, context.Canceled) || ref != (FileMetadata{}) {
+		t.Fatalf("canceled Write = %+v, %v", ref, err)
+	}
+	if written <= vectorHeaderSize || written >= len(body) {
+		t.Fatalf("cancellation did not stop the partial body: %d / %d", written, len(body))
+	}
+}
+
+type matrixWriterFunc func([]byte) (int, error)
+
+func (write matrixWriterFunc) Write(p []byte) (int, error) { return write(p) }
+
 func TestMatrixFileSize(t *testing.T) {
 	t.Parallel()
 

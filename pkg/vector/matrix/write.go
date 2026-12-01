@@ -2,11 +2,8 @@ package matrix
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/binary"
-	"errors"
 	"fmt"
-	"hash/crc32"
 	"io"
 	"math"
 
@@ -64,38 +61,33 @@ func Write(
 	binary.LittleEndian.PutUint32(header[vectorHeaderCountOffset:vectorHeaderReservedPolicyOffset], uint32(source.Len()))
 	binary.LittleEndian.PutUint64(header[vectorHeaderVectorBytesOffset:vectorHeaderTailOffset], vectorBytes)
 
-	crc := crc32.NewIEEE()
-	identity := sha256.New()
-	body := io.MultiWriter(writer, crc, identity)
-	if err := format.WriteAll(body, header); err != nil {
+	body := format.NewCRCWriter(writer)
+	if _, err := body.Write(header); err != nil {
 		return FileMetadata{}, fmt.Errorf("vector: write matrix header: %w", err)
 	}
 
-	scratch := make([]float32, dimensions)
-	rowBytes := dimensions * float32ByteSize
-	encoded := make([]byte, rowBytes)
-	for row := range source.Len() {
+	// Components need not be split at row boundaries: SVEC stores the same
+	// contiguous row-major order as Matrix. Only encoded bytes leave Matrix.
+	const blockComponents = (64 << 10) / float32ByteSize
+	values := source.values[:int(components)]
+	encoded := make([]byte, 0, min(len(values), blockComponents)*float32ByteSize)
+	for len(values) != 0 {
 		if err := ctx.Err(); err != nil {
 			return FileMetadata{}, err
 		}
-		if err := source.ReadInto(ctx, vector.Ordinal(row), scratch); err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return FileMetadata{}, err
-			}
-			return FileMetadata{}, matrixFileErrorf(ErrCorruptMatrixFile, "matrix row %d cannot be read: %v", row, err)
+		n := min(len(values), blockComponents)
+		encoded = encoded[:0]
+		for _, value := range values[:n] {
+			encoded = binary.LittleEndian.AppendUint32(encoded, math.Float32bits(value))
 		}
-		for i, value := range scratch {
-			binary.LittleEndian.PutUint32(encoded[i*float32ByteSize:(i+1)*float32ByteSize], math.Float32bits(value))
-		}
-		if err := format.WriteAll(body, encoded); err != nil {
+		if _, err := body.Write(encoded); err != nil {
 			return FileMetadata{}, fmt.Errorf("vector: write matrix values: %w", err)
 		}
+		values = values[n:]
 	}
 
-	checksum := crc.Sum32()
-	var footer [vectorFooterSize]byte
-	binary.LittleEndian.PutUint32(footer[:], checksum)
-	if err := format.WriteAll(io.MultiWriter(writer, identity), footer[:]); err != nil {
+	ref, checksum, err := body.Finish()
+	if err != nil {
 		return FileMetadata{}, fmt.Errorf("vector: write matrix checksum: %w", err)
 	}
 
@@ -103,7 +95,5 @@ func Write(
 	if !ok {
 		return FileMetadata{}, ErrMatrixFileLimitExceeded
 	}
-	metadata := FileMetadata{Size: totalSize, CRC32: checksum}
-	copy(metadata.SHA256[:], identity.Sum(nil))
-	return metadata, nil
+	return FileMetadata{Size: totalSize, SHA256: ref.SHA256, CRC32: checksum}, nil
 }

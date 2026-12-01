@@ -6,7 +6,6 @@ import (
 	"os"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
-	"github.com/dariasmyr/fts-engine/v2/internal/format"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
@@ -35,9 +34,8 @@ func writeAndPublishGeneration(
 		return Generation{}, ErrCorrupt
 	}
 
-	// Validate and encode the detached domain state before acquiring filesystem
-	// resources.
-	sstaBytes, sstaRef, err := validateAndEncodeIndexMetadata(ctx, metadata, segmentIndexes, pipeline, cfg.Limits)
+	// Validate the detached domain state before acquiring filesystem resources.
+	state, err := prepareIndexMetadata(ctx, metadata, segmentIndexes, pipeline, cfg.Limits)
 	if err != nil {
 		return Generation{}, err
 	}
@@ -85,9 +83,7 @@ func writeAndPublishGeneration(
 			}
 			segmentRefs[i] = ref
 		}
-		manifestRef, err := operation.InstallGeneration(
-			ctx, nextID, sstaBytes, sstaRef, metadata, segmentRefs,
-		)
+		manifestRef, err := operation.InstallGeneration(ctx, nextID, state, segmentRefs)
 		if err != nil {
 			return Generation{}, err
 		}
@@ -101,38 +97,38 @@ func writeAndPublishGeneration(
 	})
 }
 
-// validateAndEncodeIndexMetadata checks the metadata and corresponding segments
-// before encoding index-metadata.bin. It does not write any files.
-func validateAndEncodeIndexMetadata(
+// prepareIndexMetadata checks the metadata and corresponding segments and
+// computes the SSTA record size without encoding the record or writing files.
+func prepareIndexMetadata(
 	ctx context.Context,
 	metadata index.IndexMetadata,
 	segmentIndexes []*hnsw.Index,
 	pipeline *service.PipelineConfig,
 	limits storage.Limits,
-) ([]byte, format.FileRef, error) {
+) (ssta.PreparedState, error) {
 	record := ssta.IndexMetadata{IndexMetadata: metadata, Pipeline: pipeline}
 	// Check the domain even for a candidate supplied directly to the private
 	// write helper. The SSTA codec enforces separate external budgets.
 	if err := index.ValidateMetadata(ctx, metadata); err != nil {
-		return nil, format.FileRef{}, storage.MapDomainError(err)
+		return ssta.PreparedState{}, storage.MapDomainError(err)
 	}
 	if err := storage.ValidateStoredPipeline(metadata.Config, pipeline); err != nil {
-		return nil, format.FileRef{}, err
+		return ssta.PreparedState{}, err
 	}
 	if len(segmentIndexes) != len(metadata.Segments) {
-		return nil, format.FileRef{}, storage.MapDomainError(index.ErrInvalidSegment)
+		return ssta.PreparedState{}, storage.MapDomainError(index.ErrInvalidSegment)
 	}
 	for i, graph := range segmentIndexes {
 		if err := contextcheck.PeriodicError(ctx, i); err != nil {
-			return nil, format.FileRef{}, err
+			return ssta.PreparedState{}, err
 		}
 		if err := index.ValidateSegmentCompatibility(graph, metadata.Config, len(metadata.Segments[i].Rows)); err != nil {
-			return nil, format.FileRef{}, storage.MapDomainError(err)
+			return ssta.PreparedState{}, storage.MapDomainError(err)
 		}
 		if err := storage.ValidateSegmentLimits(graph, limits); err != nil {
-			return nil, format.FileRef{}, err
+			return ssta.PreparedState{}, err
 		}
 	}
-	data, ref, err := ssta.EncodeState(record, limits.StateConfig())
-	return data, ref, storage.MapFormatError(err)
+	state, err := ssta.PrepareState(record, limits.StateConfig())
+	return state, storage.MapFormatError(err)
 }

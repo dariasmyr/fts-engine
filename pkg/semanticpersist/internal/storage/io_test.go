@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/format"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/recordcodec"
 )
 
 func TestReferencedFileOperations(t *testing.T) {
@@ -109,5 +110,55 @@ func TestReadFileExposesTailAndClosesDescriptorOnDecodeError(t *testing.T) {
 	}
 	if _, err := owned.Stat(); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("descriptor was not closed: %v", err)
+	}
+}
+
+func TestWriteFileReturnsReferenceOnlyOnSuccess(t *testing.T) {
+	t.Parallel()
+
+	data := []byte("encoded payload")
+	ref := format.FileRef{Size: uint64(len(data)), SHA256: sha256.Sum256(data)}
+	tests := []struct {
+		name       string
+		encodeErr  error
+		closeEarly bool
+		wantErr    error
+		wantRef    format.FileRef
+	}{
+		{name: "success", wantRef: ref},
+		{name: "encode failure", encodeErr: recordcodec.ErrLimitExceeded, wantErr: ErrLimitExceeded},
+		{name: "sync failure", closeEarly: true, wantErr: os.ErrClosed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "data")
+			got, err := writeFile(path, func(writer io.Writer) (format.FileRef, error) {
+				if err := format.WriteAll(writer, data); err != nil {
+					t.Fatal(err)
+				}
+				if tt.closeEarly {
+					// Encoding succeeds, but syncing the closed file must fail.
+					if err := writer.(*os.File).Close(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return ref, tt.encodeErr
+			})
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("writeFile() error = %v, want %v", err, tt.wantErr)
+			}
+			if got != tt.wantRef {
+				t.Errorf("writeFile() ref = %+v, want %+v", got, tt.wantRef)
+			}
+			// The surrounding temporary directory, including failed files, is caller-owned.
+			written, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(written) != string(data) {
+				t.Errorf("file contents = %q, want %q", written, data)
+			}
+		})
 	}
 }

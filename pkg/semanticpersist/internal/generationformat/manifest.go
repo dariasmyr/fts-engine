@@ -1,6 +1,7 @@
 package generationformat
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"math"
 	"unicode/utf8"
@@ -58,7 +59,11 @@ func EncodeManifest(value Manifest, limits Config) ([]byte, FileRef, error) {
 		}
 	}
 
-	e := recordcodec.NewEncoder("SMAN", manifestVersion, expectedSize, limits.Limits)
+	var data bytes.Buffer
+	if expectedSize <= min(limits.MaxFileBytes, uint64(math.MaxInt)) {
+		data.Grow(int(expectedSize))
+	}
+	e := recordcodec.NewEncoder(&data, "SMAN", manifestVersion, expectedSize, limits.Limits)
 	e.WriteUint64(value.GenerationID)
 	e.WriteUint32(uint32(len(value.Segments)))
 	for _, segment := range value.Segments {
@@ -67,7 +72,11 @@ func EncodeManifest(value Manifest, limits Config) ([]byte, FileRef, error) {
 		encodeFileRef(e, segment.Graph)
 	}
 	encodeFileRef(e, value.MetadataRef)
-	return e.Finish()
+	ref, err := e.Finish()
+	if err != nil {
+		return nil, FileRef{}, err
+	}
+	return data.Bytes(), ref, nil
 }
 
 func DecodeManifest(data []byte, limits Config) (Manifest, error) {

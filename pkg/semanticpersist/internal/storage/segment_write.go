@@ -100,7 +100,7 @@ func (o *Operation) PutSegment(ctx context.Context, index *hnsw.Index) (generati
 
 func (o *Operation) writeVectors(ctx context.Context, path string, source *matrix.Matrix) (generationformat.FileRef, error) {
 	limits := o.settings.Limits
-	ref, err := writeSegmentFile(path, func(writer io.Writer) (generationformat.FileRef, error) {
+	ref, err := writeFile(path, func(writer io.Writer) (generationformat.FileRef, error) {
 		metadata, err := matrix.Write(ctx, writer, source, limits.MatrixFormatConfig())
 		return generationformat.FileRef{Size: metadata.Size, SHA256: metadata.SHA256}, err
 	})
@@ -114,7 +114,7 @@ func (o *Operation) writeVectors(ctx context.Context, path string, source *matri
 }
 
 func (o *Operation) writeGraph(ctx context.Context, path string, index *hnsw.Index, vectors generationformat.FileRef) (generationformat.FileRef, error) {
-	ref, err := writeSegmentFile(path, func(writer io.Writer) (generationformat.FileRef, error) {
+	ref, err := writeFile(path, func(writer io.Writer) (generationformat.FileRef, error) {
 		metadata, err := index.WriteGraph(ctx, writer, hnsw.GraphBinding(vectors))
 		return generationformat.FileRef(metadata.GraphBinding), err
 	})
@@ -124,22 +124,6 @@ func (o *Operation) writeGraph(ctx context.Context, path string, index *hnsw.Ind
 	limits := o.settings.Limits
 	if ref.Size > min(limits.MaxFileBytes, limits.MaxGraphBytes) {
 		return generationformat.FileRef{}, ErrLimitExceeded
-	}
-	return ref, nil
-}
-
-func writeSegmentFile(
-	path string,
-	write func(io.Writer) (generationformat.FileRef, error),
-) (generationformat.FileRef, error) {
-	var ref generationformat.FileRef
-	err := persistfs.WriteExclusiveFile(path, 0o600, func(writer io.Writer) error {
-		var err error
-		ref, err = write(writer)
-		return err
-	})
-	if err != nil {
-		return generationformat.FileRef{}, MapFormatError(err)
 	}
 	return ref, nil
 }

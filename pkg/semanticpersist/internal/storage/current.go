@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 
+	"github.com/dariasmyr/fts-engine/v2/internal/format"
 	"github.com/dariasmyr/fts-engine/v2/internal/persistfs"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
 )
@@ -57,7 +59,9 @@ func (o *Operation) publishCurrent(ctx context.Context, head generationformat.He
 	if err != nil {
 		return MapFormatError(err)
 	}
-	name, err := writeTemporaryData(layout.Root, tempPrefix, data)
+	name, err := persistfs.WriteTempFile(layout.Root, tempPrefix, persistfs.TempFileOptions{Sync: true}, func(writer io.Writer) error {
+		return format.WriteAll(writer, data)
+	})
 	if err != nil {
 		return err
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"hash/crc32"
+	"io"
 	"reflect"
 	"slices"
 	"strings"
@@ -22,6 +23,46 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
+
+func TestWriteStateFailsAfterWritingFirstBlock(t *testing.T) {
+	t.Parallel()
+	value, limits := testIndexState(t), testStateLimits()
+	value.Segments[0].Rows[0].Chunk.Field = strings.Repeat("é", 42<<10)
+	limits.MaxStringBytes = 96 << 10
+	state, err := PrepareState(value, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := errors.New("write failed")
+	for _, tt := range []struct {
+		name  string
+		write func([]byte) (int, error)
+		err   error
+	}{
+		{"write error", func(p []byte) (int, error) { return len(p) / 2, want }, want},
+		{"short write", func(p []byte) (int, error) { return len(p) / 2, nil }, io.ErrShortWrite},
+		{"no progress", func([]byte) (int, error) { return 0, nil }, io.ErrShortWrite},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls int
+			writer := stateWriterFunc(func(p []byte) (int, error) {
+				calls++
+				if calls == 1 {
+					return len(p), nil
+				}
+				return tt.write(p)
+			})
+			ref, err := state.Write(t.Context(), writer)
+			if !errors.Is(err, tt.err) || ref != (format.FileRef{}) || calls != 2 {
+				t.Fatalf("Write = %+v, %v, %d calls; want zero ref, %v, 2 calls", ref, err, calls, tt.err)
+			}
+		})
+	}
+}
+
+type stateWriterFunc func([]byte) (int, error)
+
+func (write stateWriterFunc) Write(p []byte) (int, error) { return write(p) }
 
 func TestReadStateShortReadsAndIntegrityPriority(t *testing.T) {
 	t.Parallel()

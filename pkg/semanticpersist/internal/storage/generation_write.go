@@ -2,28 +2,27 @@ package storage
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
 
+	"github.com/dariasmyr/fts-engine/v2/internal/format"
 	"github.com/dariasmyr/fts-engine/v2/internal/persistfs"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/ssta"
 )
 
 func (o *Operation) InstallGeneration(
 	ctx context.Context,
 	id uint64,
-	sstaBytes []byte,
-	sstaRef generationformat.FileRef,
-	metadata index.IndexMetadata,
+	state ssta.PreparedState,
 	segments []generationformat.SegmentRef,
 ) (generationformat.FileRef, error) {
-	if id == 0 || metadata.Config.Dimensions <= 0 ||
-		sstaRef.Size != uint64(len(sstaBytes)) || sstaRef.SHA256 != sha256.Sum256(sstaBytes) {
+	metadata := state.Metadata()
+	if id == 0 || metadata.Config.Dimensions <= 0 {
 		return generationformat.FileRef{}, ErrCorrupt
 	}
 	if err := validateMatrixReferences(ctx, metadata, segments); err != nil {
@@ -48,7 +47,10 @@ func (o *Operation) InstallGeneration(
 	if err := checkpoints.Before(ctx, CheckpointWriteState); err != nil {
 		return generationformat.FileRef{}, err
 	}
-	if err := writeDataFile(filepath.Join(generationTemp, MetadataFileName), sstaBytes); err != nil {
+	sstaRef, err := writeFile(filepath.Join(generationTemp, MetadataFileName), func(writer io.Writer) (format.FileRef, error) {
+		return state.Write(ctx, writer)
+	})
+	if err != nil {
 		return generationformat.FileRef{}, err
 	}
 	if err := checkpoints.After(CheckpointWriteState); err != nil {
@@ -66,7 +68,9 @@ func (o *Operation) InstallGeneration(
 	if err := validateOpenReferences(uint64(len(manifestData)), manifest, metadata.Config.Dimensions, limits); err != nil {
 		return generationformat.FileRef{}, err
 	}
-	if err := writeDataFile(filepath.Join(generationTemp, ManifestFileName), manifestData); err != nil {
+	if err := persistfs.WriteExclusiveFile(filepath.Join(generationTemp, ManifestFileName), 0o600, func(writer io.Writer) error {
+		return format.WriteAll(writer, manifestData)
+	}); err != nil {
 		return generationformat.FileRef{}, err
 	}
 	if err := checkpoints.After(CheckpointWriteManifest); err != nil {

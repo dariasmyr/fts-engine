@@ -14,6 +14,9 @@ func indexStateSize(value IndexMetadata, limits Config) (uint64, error) {
 	if len(value.Segments) > limits.MaxSegments {
 		return 0, recordcodec.CodecErrorf(recordcodec.ErrLimitExceeded, "state segment count %d exceeds limit %d", len(value.Segments), limits.MaxSegments)
 	}
+	if uint64(len(value.Segments)) > math.MaxUint32 {
+		return 0, recordcodec.ErrLimitExceeded
+	}
 	c := value.Config
 	encodedSize := uint64(stateFixedEncodedSize)
 	if err := validateConfigWireAndSize(c, value.Pipeline, limits, &encodedSize); err != nil {

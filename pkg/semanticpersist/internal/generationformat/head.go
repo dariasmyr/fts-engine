@@ -1,6 +1,7 @@
 package generationformat
 
 import (
+	"bytes"
 	"crypto/sha256"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/recordcodec"
@@ -24,11 +25,14 @@ func EncodeHead(value Head, limits recordcodec.Limits) ([]byte, error) {
 		return nil, recordcodec.ErrCorrupt
 	}
 
-	e := recordcodec.NewEncoder("SCUR", headVersion, headEncodedSize, limits)
+	var data bytes.Buffer
+	e := recordcodec.NewEncoder(&data, "SCUR", headVersion, headEncodedSize, limits)
 	e.WriteUint64(value.GenerationID)
 	e.WriteBytes(value.ManifestHash[:])
-	data, _, err := e.Finish()
-	return data, err
+	if _, err := e.Finish(); err != nil {
+		return nil, err
+	}
+	return data.Bytes(), nil
 }
 
 func DecodeHead(data []byte, limits recordcodec.Limits) (Head, error) {

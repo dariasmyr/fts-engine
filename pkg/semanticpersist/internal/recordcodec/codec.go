@@ -3,8 +3,7 @@
 package recordcodec
 
 import (
-	"bytes"
-	"crypto/sha256"
+	"bufio"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -39,17 +38,24 @@ func AccumulateEncodedSize(totalBytes *uint64, additionalBytes uint64) bool {
 }
 
 func AccumulateEncodedStringSize(totalBytes *uint64, value string) bool {
-	return AccumulateEncodedSize(totalBytes, StringLengthPrefixSize+uint64(len(value)))
+	return uint64(len(value)) <= math.MaxUint32 &&
+		AccumulateEncodedSize(totalBytes, StringLengthPrefixSize+uint64(len(value)))
 }
 
 type Encoder struct {
-	buffer bytes.Buffer
-	limit  uint64
-	err    error
+	frame        *format.CRCWriter
+	buffer       *bufio.Writer
+	expectedSize uint64
+	limit        uint64
+	size         uint64
+	scalar       [Uint64Size]byte
+	err          error
 }
 
-func NewEncoder(magic string, version uint16, expectedSize uint64, limits Limits) *Encoder {
-	e := &Encoder{limit: limits.MaxFileBytes}
+// NewEncoder buffers fields in bounded blocks before writing and hashing them.
+// expectedSize includes the checksum footer.
+func NewEncoder(writer io.Writer, magic string, version uint16, expectedSize uint64, limits Limits) *Encoder {
+	e := &Encoder{expectedSize: expectedSize, limit: limits.MaxFileBytes}
 	if err := limits.ValidateFile(); err != nil {
 		e.err = err
 		return e
@@ -58,9 +64,12 @@ func NewEncoder(magic string, version uint16, expectedSize uint64, limits Limits
 		e.err = ErrLimitExceeded
 		return e
 	}
-	if expectedSize <= uint64(math.MaxInt) {
-		e.buffer.Grow(int(expectedSize))
+	if writer == nil || len(magic) != wireMagicSize || expectedSize < HeaderSize+ChecksumSize {
+		e.err = ErrCorrupt
+		return e
 	}
+	e.frame = format.NewCRCWriter(writer)
+	e.buffer = bufio.NewWriterSize(e.frame, int(min(expectedSize-ChecksumSize, 32<<10)))
 	e.WriteBytes([]byte(magic))
 	e.WriteUint16(version)
 	e.WriteUint16(0)
@@ -68,57 +77,72 @@ func NewEncoder(magic string, version uint16, expectedSize uint64, limits Limits
 }
 
 func (e *Encoder) WriteBytes(value []byte) {
-	if e.err != nil {
-		return
+	if e.reserve(uint64(len(value))) {
+		_, e.err = e.buffer.Write(value)
 	}
-	currentSize := uint64(e.buffer.Len())
-	if currentSize > e.limit || uint64(len(value)) > e.limit-currentSize {
-		e.err = ErrLimitExceeded
-		return
-	}
-	_, e.err = e.buffer.Write(value)
 }
 
-func (e *Encoder) WriteUint8(value uint8) { e.WriteBytes([]byte{value}) }
+func (e *Encoder) reserve(n uint64) bool {
+	if e.err != nil {
+		return false
+	}
+	if n > e.limit-ChecksumSize-e.size {
+		e.err = ErrLimitExceeded
+		return false
+	}
+	e.size += n
+	return true
+}
+
+func (e *Encoder) WriteUint8(value uint8) {
+	if e.reserve(Uint8Size) {
+		e.err = e.buffer.WriteByte(value)
+	}
+}
 
 func (e *Encoder) WriteUint16(value uint16) {
-	var data [Uint16Size]byte
-	binary.LittleEndian.PutUint16(data[:], value)
-	e.WriteBytes(data[:])
+	e.WriteBytes(binary.LittleEndian.AppendUint16(e.scalar[:0], value))
 }
 
 func (e *Encoder) WriteUint32(value uint32) {
-	var data [Uint32Size]byte
-	binary.LittleEndian.PutUint32(data[:], value)
-	e.WriteBytes(data[:])
+	e.WriteBytes(binary.LittleEndian.AppendUint32(e.scalar[:0], value))
 }
 
 func (e *Encoder) WriteUint64(value uint64) {
-	var data [Uint64Size]byte
-	binary.LittleEndian.PutUint64(data[:], value)
-	e.WriteBytes(data[:])
+	e.WriteBytes(binary.LittleEndian.AppendUint64(e.scalar[:0], value))
 }
 
 func (e *Encoder) WriteString(value string, maxBytes int) {
+	if e.err != nil {
+		return
+	}
 	if !utf8.ValidString(value) || len(value) > maxBytes || uint64(len(value)) > math.MaxUint32 {
 		e.err = ErrLimitExceeded
 		return
 	}
 	e.WriteUint32(uint32(len(value)))
-	e.WriteBytes([]byte(value))
+	if e.reserve(uint64(len(value))) {
+		_, e.err = e.buffer.WriteString(value)
+	}
 }
 
-func (e *Encoder) Finish() ([]byte, format.FileRef, error) {
+func (e *Encoder) Err() error { return e.err }
+
+// Finish checks the predicted size, flushes the body and writes the checksum.
+func (e *Encoder) Finish() (format.FileRef, error) {
 	if e.err != nil {
-		return nil, format.FileRef{}, e.err
+		return format.FileRef{}, e.err
 	}
-	checksum := format.CRC32(e.buffer.Bytes())
-	e.WriteUint32(checksum)
-	if e.err != nil {
-		return nil, format.FileRef{}, e.err
+	if e.size+ChecksumSize != e.expectedSize {
+		e.err = ErrCorrupt
+		return format.FileRef{}, e.err
 	}
-	data := e.buffer.Bytes()
-	return data, format.FileRef{Size: uint64(len(data)), SHA256: sha256.Sum256(data)}, nil
+	if e.err = e.buffer.Flush(); e.err != nil {
+		return format.FileRef{}, e.err
+	}
+	ref, _, err := e.frame.Finish()
+	e.err = err
+	return ref, err
 }
 
 type Decoder struct {

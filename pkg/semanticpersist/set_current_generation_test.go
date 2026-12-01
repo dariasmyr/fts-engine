@@ -77,13 +77,13 @@ func TestSetCurrentGenerationRejectsDifferentIndexLineage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sstaBytes, sstaRef, err := validateAndEncodeIndexMetadata(ctx, candidateMetadata, segmentIndexes, nil, cfg.Limits)
+	state, err := prepareIndexMetadata(ctx, candidateMetadata, segmentIndexes, nil, cfg.Limits)
 	if err != nil {
 		t.Fatal(err)
 	}
 	const candidateID = 2
 	if err := storage.WithOperation(root, storage.Existing, cfg, func(op *storage.Operation) error {
-		_, err := op.InstallGeneration(ctx, candidateID, sstaBytes, sstaRef, candidateMetadata, nil)
+		_, err := op.InstallGeneration(ctx, candidateID, state, nil)
 		return err
 	}); err != nil {
 		t.Fatal(err)

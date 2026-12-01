@@ -164,13 +164,6 @@ func WriteExclusiveFile(path string, mode os.FileMode, write func(io.Writer) err
 	if err != nil {
 		return err
 	}
-	writeErr := write(file)
-	if writeErr == nil {
-		writeErr = SyncFile(file)
-	}
-	closeErr := file.Close()
-	if writeErr != nil {
-		return writeErr
-	}
-	return closeErr
+	_, err = writeAndClose(file, TempFileOptions{Sync: true}, write)
+	return err
 }

@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
@@ -155,6 +156,78 @@ func TestSaveFailureBeforeCurrentReplacementKeepsPreviousGeneration(t *testing.T
 			}
 		})
 	}
+}
+
+func TestSaveCancellationDuringStateWriteKeepsPreviousGeneration(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	idx := newTestIndex(t)
+	addTestSegment(t, ctx, idx)
+	previous := saveTestGenerations(t, ctx, root, idx, 1)[0]
+	addTestDocumentSegment(t, ctx, idx, fts.DocID(strings.Repeat("d", 80<<10)), []float32{3, 4})
+
+	layout := storage.NewLayout(root)
+	before, err := os.ReadFile(layout.Current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saveCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var statePath string
+	var bytesWritten int64
+	var started bool
+	wrapped := stateWriteContext{Context: saveCtx, check: func() {
+		if !started || bytesWritten != 0 {
+			return
+		}
+		info, err := os.Stat(statePath)
+		if errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytesWritten = info.Size(); bytesWritten != 0 {
+			cancel()
+		}
+	}}
+	cfg, err := storage.NewSettings(storage.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Checkpoints = storage.NewCheckpoints(func(step storage.Checkpoint) error {
+		if step == storage.CheckpointWriteState {
+			dirs, err := filepath.Glob(filepath.Join(layout.Generations, ".tmp-gen-*"))
+			if err != nil || len(dirs) != 1 {
+				t.Fatalf("generation temporary directories = %v, %v", dirs, err)
+			}
+			statePath = filepath.Join(dirs[0], storage.MetadataFileName)
+			started = true
+		}
+		return nil
+	}, nil)
+	if generation, err := saveCommitted(wrapped, root, idx.CommittedData, nil, previous, cfg); !errors.Is(err, context.Canceled) || generation != (Generation{}) || bytesWritten == 0 {
+		t.Fatalf("Save = %+v, %v after %d bytes; want cancellation during state write", generation, err, bytesWritten)
+	}
+	after, err := os.ReadFile(layout.Current)
+	if err != nil || string(after) != string(before) {
+		t.Fatalf("CURRENT changed: %x -> %x, %v", before, after, err)
+	}
+	entries, err := os.ReadDir(layout.Generations)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("generation directory not cleaned up: %v, %v", entries, err)
+	}
+}
+
+type stateWriteContext struct {
+	context.Context
+	check func()
+}
+
+func (c stateWriteContext) Err() error {
+	c.check()
+	return c.Context.Err()
 }
 
 func TestSaveRetrySkipsInstalledOrphanGeneration(t *testing.T) {

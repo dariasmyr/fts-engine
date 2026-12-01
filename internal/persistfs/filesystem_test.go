@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -36,12 +35,23 @@ func TestWriteExclusiveFileReturnsWriteError(t *testing.T) {
 
 	want := errors.New("write failed")
 	path := filepath.Join(t.TempDir(), "data")
-	err := WriteExclusiveFile(path, 0o600, func(io.Writer) error { return want })
+	var file *os.File
+	err := WriteExclusiveFile(path, 0o600, func(writer io.Writer) error {
+		file = writer.(*os.File)
+		if _, err := io.WriteString(writer, "partial"); err != nil {
+			return err
+		}
+		return want
+	})
 	if !errors.Is(err, want) {
 		t.Fatalf("WriteExclusiveFile() error = %v, want %v", err, want)
 	}
+	if err := file.Close(); !errors.Is(err, os.ErrClosed) {
+		t.Errorf("closing the file again returned %v, want os.ErrClosed", err)
+	}
+	// An exclusive path is left for its caller to clean up.
 	if err := os.Remove(path); err != nil {
-		t.Fatalf("remove closed failed file: %v", err)
+		t.Fatalf("caller could not remove failed exclusive file: %v", err)
 	}
 }
 
@@ -68,7 +78,8 @@ func TestWriteExclusiveFilePrioritizesSyncFailure(t *testing.T) {
 		}
 		return file.Close()
 	})
-	if err == nil || !strings.Contains(err.Error(), "sync") {
+	var pathErr *os.PathError
+	if !errors.Is(err, os.ErrClosed) || !errors.As(err, &pathErr) || pathErr.Op != "sync" {
 		t.Fatalf("WriteExclusiveFile() error = %v, want sync failure before close failure", err)
 	}
 }

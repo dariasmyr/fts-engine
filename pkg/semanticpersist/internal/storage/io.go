@@ -88,17 +88,17 @@ func equalSHA256(sum []byte, expected [sha256.Size]byte) bool {
 	return actual == expected
 }
 
-func writeDataFile(path string, data []byte) error {
-	return persistfs.WriteExclusiveFile(path, 0o600, func(writer io.Writer) error {
-		return format.WriteAll(writer, data)
+// writeFile exposes the codec's identity only after sync and close succeed.
+// The caller owns cleanup of the surrounding temporary directory.
+func writeFile(path string, encode func(io.Writer) (format.FileRef, error)) (format.FileRef, error) {
+	var ref format.FileRef
+	err := persistfs.WriteExclusiveFile(path, 0o600, func(writer io.Writer) error {
+		var err error
+		ref, err = encode(writer)
+		return err
 	})
-}
-
-func writeTemporaryData(dir, pattern string, data []byte) (string, error) {
-	return persistfs.WriteTempFile(
-		dir,
-		pattern,
-		persistfs.TempFileOptions{Sync: true},
-		func(writer io.Writer) error { return format.WriteAll(writer, data) },
-	)
+	if err != nil {
+		return format.FileRef{}, MapFormatError(err)
+	}
+	return ref, nil
 }
