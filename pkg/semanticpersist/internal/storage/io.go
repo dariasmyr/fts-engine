@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
-	"math"
 	"os"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/format"
@@ -17,58 +16,26 @@ func readRegularFile(path string, limit uint64) ([]byte, error) {
 	return data, mapPersistFSError(err)
 }
 
-func readReferencedFile(path string, ref format.FileRef, limit uint64) ([]byte, error) {
-	return readReferencedFileData(path, ref, limit, true)
-}
-
-func readReferencedFileWithoutHash(path string, ref format.FileRef, limit uint64) ([]byte, error) {
-	return readReferencedFileData(path, ref, limit, false)
-}
-
-func readReferencedFileData(path string, ref format.FileRef, limit uint64, verifyHash bool) ([]byte, error) {
+// readFile owns the exact file; decode owns EOF and integrity checks. The extra
+// byte remains visible to distinguish exact length from a trailing byte.
+func readFile[T any](path string, ref format.FileRef, limit uint64, decode func(io.Reader) (T, error)) (T, error) {
 	file, err := openReferencedFile(path, ref, limit)
 	if err != nil {
-		return nil, err
+		var zero T
+		return zero, err
 	}
+	// Retain the read-only close policy: a close error does not replace the
+	// result of reading. verifyReferencedFile reports close/sync errors.
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, int64(ref.Size)+1))
-	if err != nil {
-		return nil, err
-	}
-	if uint64(len(data)) != ref.Size || (verifyHash && sha256.Sum256(data) != ref.SHA256) {
-		return nil, ErrCorrupt
-	}
-	return data, nil
+	return decode(io.LimitReader(file, int64(ref.Size)+1))
 }
 
 func openReferencedFile(path string, ref format.FileRef, limit uint64) (*os.File, error) {
-	if ref.Size == 0 || ref.Size > limit || ref.Size >= math.MaxInt64 {
+	if ref.Size == 0 {
 		return nil, ErrLimitExceeded
 	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, CorruptMissingReference(err)
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return nil, ErrSymlink
-	}
-	if !info.Mode().IsRegular() || info.Size() < 0 || uint64(info.Size()) != ref.Size {
-		return nil, ErrCorrupt
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, CorruptMissingReference(err)
-	}
-	openedInfo, err := file.Stat()
-	if err != nil {
-		_ = file.Close()
-		return nil, err
-	}
-	if !openedInfo.Mode().IsRegular() || openedInfo.Size() < 0 || uint64(openedInfo.Size()) != ref.Size {
-		_ = file.Close()
-		return nil, ErrCorrupt
-	}
-	return file, nil
+	file, err := persistfs.OpenRegularFile(path, limit, ref.Size)
+	return file, CorruptMissingReference(mapPersistFSError(err))
 }
 
 func verifyReferencedFile(ctx context.Context, path string, ref format.FileRef, limit uint64) error {

@@ -88,7 +88,7 @@ func mapPersistFSError(err error) error {
 		return ErrSymlink
 	case errors.Is(err, persistfs.ErrLimitExceeded):
 		return ErrLimitExceeded
-	case errors.Is(err, persistfs.ErrNotDirectory), errors.Is(err, persistfs.ErrNotRegular):
+	case errors.Is(err, persistfs.ErrNotDirectory), errors.Is(err, persistfs.ErrNotRegular), errors.Is(err, persistfs.ErrSizeMismatch):
 		return ErrCorrupt
 	default:
 		return err

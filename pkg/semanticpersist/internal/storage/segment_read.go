@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"io"
 	"path/filepath"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/format"
@@ -20,51 +21,51 @@ func (o *Operation) ReadSegment(
 		return nil, err
 	}
 	limits := o.settings.Limits
-	vectorsData, err := readReferencedFileWithoutHash(
+	var binding hnsw.GraphBinding
+	vectors, err := readFile(
 		filepath.Join(path, VectorsFileName),
 		ref.Vectors,
 		min(limits.MaxFileBytes, limits.MaxVectorBytes+matrix.FileOverhead),
+		func(reader io.Reader) (*matrix.Matrix, error) {
+			vectors, metadata, err := matrix.Read(ctx, reader, ref.Vectors.Size, limits.MatrixFormatConfig())
+			if err != nil {
+				return nil, err
+			}
+			binding = hnsw.GraphBinding{Size: metadata.Size, SHA256: metadata.SHA256}
+			if binding != hnsw.GraphBinding(ref.Vectors) {
+				return nil, ErrCorrupt
+			}
+			return vectors, nil
+		},
 	)
 	if err != nil {
-		return nil, err
-	}
-	vectors, metadata, err := matrix.Decode(ctx, vectorsData, limits.MatrixFormatConfig())
-	if err != nil {
 		return nil, MapFormatError(err)
-	}
-	if metadata.Size != ref.Vectors.Size || metadata.SHA256 != ref.Vectors.SHA256 {
-		return nil, ErrCorrupt
 	}
 	if vectors == nil {
 		return nil, ErrCorrupt
 	}
-	graphFileData, err := readReferencedFileWithoutHash(
+	graphLimit := min(limits.MaxFileBytes, limits.MaxGraphBytes)
+	graphLimits := hnsw.DecodeLimits{
+		MaxGraphBytes: graphLimit, MaxVectorBytes: limits.MaxVectorBytes, MaxLinks: limits.MaxGraphLinks,
+		MaxDimensions: limits.MaxDimensions, MaxVectors: limits.MaxVectors,
+	}
+	index, err := readFile(
 		filepath.Join(path, GraphFileName),
 		ref.Graph,
-		min(limits.MaxFileBytes, limits.MaxGraphBytes),
-	)
-	if err != nil {
-		return nil, err
-	}
-	index, graphMetadata, err := hnsw.ReadGraph(
-		ctx,
-		graphFileData,
-		vectors,
-		hnsw.GraphBinding(ref.Vectors),
-		hnsw.DecodeLimits{
-			MaxGraphBytes:  min(limits.MaxFileBytes, limits.MaxGraphBytes),
-			MaxVectorBytes: limits.MaxVectorBytes,
-			MaxLinks:       limits.MaxGraphLinks,
-			MaxDimensions:  limits.MaxDimensions,
-			MaxVectors:     limits.MaxVectors,
+		graphLimit,
+		func(reader io.Reader) (*hnsw.Index, error) {
+			index, metadata, err := hnsw.ReadGraphFrom(ctx, reader, ref.Graph.Size, vectors, binding, graphLimits, config)
+			if err != nil {
+				return nil, err
+			}
+			if metadata.GraphBinding != hnsw.GraphBinding(ref.Graph) {
+				return nil, ErrCorrupt
+			}
+			return index, nil
 		},
-		config,
 	)
 	if err != nil {
 		return nil, MapFormatError(err)
-	}
-	if graphMetadata.Size != ref.Graph.Size || graphMetadata.SHA256 != ref.Graph.SHA256 {
-		return nil, ErrCorrupt
 	}
 	if err := ValidateSegmentLimits(index, limits); err != nil {
 		return nil, err

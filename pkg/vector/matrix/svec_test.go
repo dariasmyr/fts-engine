@@ -12,6 +12,7 @@ import (
 	"math"
 	"slices"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
@@ -157,7 +158,51 @@ func TestDecodeMatrixFileRejectsMalformedData(t *testing.T) {
 			if _, _, err := Decode(t.Context(), test.data(), limits); !errors.Is(err, test.wantErr) {
 				t.Fatalf("Decode() error = %v, want %v", err, test.wantErr)
 			}
+			data := test.data()
+			if _, _, err := Read(t.Context(), iotest.OneByteReader(bytes.NewReader(data)), uint64(len(data)), limits); !errors.Is(err, test.wantErr) {
+				t.Fatalf("Read() error = %v, want %v", err, test.wantErr)
+			}
 		})
+	}
+}
+
+func TestReadMatrixFileExactLengthAndIntegrityPriority(t *testing.T) {
+	t.Parallel()
+	source := testMatrix(t, 2, vector.MetricL2Squared, [][]float32{{1, 2}})
+	valid, meta := encodeTestMatrix(t, source)
+	limits := testMatrixLimits(source)
+	read := func(data []byte, limits FileLimits) (*Matrix, FileMetadata, error) {
+		return Read(t.Context(), iotest.OneByteReader(bytes.NewReader(data)), meta.Size, limits)
+	}
+	if got, info, err := read(valid, limits); err != nil || info != meta || !slices.Equal(got.values, source.values) {
+		t.Fatalf("Read() = %v, %+v, %v", got, info, err)
+	}
+	for _, n := range []int{1, vectorHeaderSize, len(valid) - 1} {
+		if _, _, err := read(valid[:n], limits); !errors.Is(err, ErrCorruptMatrixFile) {
+			t.Fatalf("truncated at %d: unexpected error %v", n, err)
+		}
+	}
+	if _, _, err := read(append(slices.Clone(valid), 0), limits); !errors.Is(err, ErrCorruptMatrixFile) {
+		t.Fatalf("tail: unexpected error %v", err)
+	}
+	limits.MaxVectorBytes--
+	badCRC := slices.Clone(valid)
+	badCRC[len(badCRC)-1] ^= 1
+	if _, _, err := read(badCRC, limits); err != ErrCorruptMatrixFile {
+		t.Fatalf("CRC should take priority over limits: %v", err)
+	}
+}
+
+func TestReadMatrixFileWideRow(t *testing.T) {
+	t.Parallel()
+	dim := (768<<10)/float32ByteSize + 1
+	row := make([]float32, dim)
+	row[dim-1] = 7
+	source := testMatrix(t, dim, vector.MetricL2Squared, [][]float32{row})
+	data, metadata := encodeTestMatrix(t, source)
+	got, gotMeta, err := Read(t.Context(), bytes.NewReader(data), metadata.Size, testMatrixLimits(source))
+	if err != nil || gotMeta != metadata || !slices.Equal(got.values, row) {
+		t.Fatalf("wide row did not round trip: %+v, %v", gotMeta, err)
 	}
 }
 

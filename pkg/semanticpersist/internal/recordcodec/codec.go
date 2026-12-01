@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"math"
 	"unicode/utf8"
 
@@ -121,8 +122,10 @@ func (e *Encoder) Finish() ([]byte, format.FileRef, error) {
 }
 
 type Decoder struct {
-	data           []byte
-	offset         int
+	data           []byte // unread bytes, aliasing either the input slice or scratch
+	reader         io.Reader
+	scratch        []byte
+	unread         int // body bytes not yet fetched from reader
 	maxStringBytes int
 	decodeErr      error
 }
@@ -139,14 +142,8 @@ func NewDecoder(data []byte, magic string, version uint16, limits Limits) (*Deco
 	}
 
 	body := data[:len(data)-ChecksumSize]
-	if string(body[:wireMagicSize]) != magic {
-		return nil, ErrCorrupt
-	}
-	if binary.LittleEndian.Uint16(body[wireMagicSize:wireMagicSize+Uint16Size]) != version {
-		return nil, ErrUnsupportedVersion
-	}
-	if binary.LittleEndian.Uint16(body[wireMagicSize+Uint16Size:HeaderSize]) != 0 {
-		return nil, ErrCorrupt
+	if err := checkHeader(body[:HeaderSize], magic, version); err != nil {
+		return nil, err
 	}
 
 	checksum, ok := format.ReadCRC32(data[len(data)-ChecksumSize:])
@@ -155,27 +152,90 @@ func NewDecoder(data []byte, magic string, version uint16, limits Limits) (*Deco
 	}
 
 	return &Decoder{
-		data:           body,
-		offset:         HeaderSize,
+		data:           body[HeaderSize:],
 		maxStringBytes: limits.MaxStringBytes,
 	}, nil
 }
 
-func (d *Decoder) ReadBytes(size int) []byte {
+// NewStreamDecoder decodes fields from a known-size record body (the footer is
+// not part of reader). The caller handles integrity before returning its result.
+func NewStreamDecoder(reader io.Reader, bodySize int, magic string, version uint16, limits Limits) (*Decoder, error) {
+	if err := limits.ValidateFile(); err != nil {
+		return nil, err
+	}
+	if bodySize < HeaderSize {
+		return nil, ErrCorrupt
+	}
+	if uint64(bodySize)+ChecksumSize > limits.MaxFileBytes {
+		return nil, ErrLimitExceeded
+	}
+	d := &Decoder{
+		reader: reader, scratch: make([]byte, min(bodySize, 64<<10)), unread: bodySize,
+		maxStringBytes: limits.MaxStringBytes,
+	}
+	header := d.take(HeaderSize)
+	if d.Err() != nil {
+		return nil, d.Err()
+	}
+	if err := checkHeader(header, magic, version); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+func checkHeader(header []byte, magic string, version uint16) error {
+	if string(header[:wireMagicSize]) != magic {
+		return ErrCorrupt
+	}
+	if binary.LittleEndian.Uint16(header[wireMagicSize:]) != version {
+		return ErrUnsupportedVersion
+	}
+	if binary.LittleEndian.Uint16(header[wireMagicSize+Uint16Size:]) != 0 {
+		return ErrCorrupt
+	}
+	return nil
+}
+
+// take may alias the input buffer until the next decode operation. Callers
+// must copy into the destination or convert to a string before then.
+func (d *Decoder) take(size int) []byte {
 	if d.decodeErr != nil {
 		return nil
 	}
-	if size < 0 || size > len(d.data)-d.offset {
+	if size > len(d.data) {
+		return d.refill(size)
+	}
+	data := d.data[:size]
+	d.data = d.data[size:]
+	return data
+}
+
+func (d *Decoder) refill(size int) []byte {
+	remaining := len(d.data) + d.unread
+	if size > remaining {
 		d.decodeErr = ErrCorrupt
 		return nil
 	}
-	value := d.data[d.offset : d.offset+size]
-	d.offset += size
-	return value
+	buf := d.scratch[:min(remaining, len(d.scratch))]
+	if size > len(buf) {
+		// A string may exceed the block size. Its size was bounded before
+		// allocation; keep the reusable block small for subsequent fields.
+		buf = make([]byte, size)
+	}
+	copied := copy(buf, d.data)
+	_, d.decodeErr = io.ReadFull(d.reader, buf[copied:])
+	if d.decodeErr != nil {
+		return nil
+	}
+	d.data = buf[size:]
+	d.unread -= len(buf) - copied
+	return buf[:size]
 }
 
+func (d *Decoder) ReadInto(dst []byte) { copy(dst, d.take(len(dst))) }
+
 func (d *Decoder) ReadUint8() uint8 {
-	data := d.ReadBytes(Uint8Size)
+	data := d.take(Uint8Size)
 	if data == nil {
 		return 0
 	}
@@ -183,7 +243,7 @@ func (d *Decoder) ReadUint8() uint8 {
 }
 
 func (d *Decoder) ReadUint16() uint16 {
-	data := d.ReadBytes(Uint16Size)
+	data := d.take(Uint16Size)
 	if data == nil {
 		return 0
 	}
@@ -191,7 +251,7 @@ func (d *Decoder) ReadUint16() uint16 {
 }
 
 func (d *Decoder) ReadUint32() uint32 {
-	data := d.ReadBytes(Uint32Size)
+	data := d.take(Uint32Size)
 	if data == nil {
 		return 0
 	}
@@ -199,7 +259,7 @@ func (d *Decoder) ReadUint32() uint32 {
 }
 
 func (d *Decoder) ReadUint64() uint64 {
-	data := d.ReadBytes(Uint64Size)
+	data := d.take(Uint64Size)
 	if data == nil {
 		return 0
 	}
@@ -215,11 +275,11 @@ func (d *Decoder) ReadString() string {
 		d.decodeErr = ErrLimitExceeded
 		return ""
 	}
-	if size > uint64(len(d.data)-d.offset) {
+	if size > uint64(len(d.data)+d.unread) {
 		d.decodeErr = ErrCorrupt
 		return ""
 	}
-	value := string(d.ReadBytes(int(size)))
+	value := string(d.take(int(size)))
 	if !utf8.ValidString(value) {
 		d.decodeErr = ErrCorrupt
 		return ""
@@ -231,7 +291,7 @@ func (d *Decoder) Done() error {
 	if d.decodeErr != nil {
 		return d.decodeErr
 	}
-	if d.offset != len(d.data) {
+	if len(d.data)+d.unread != 0 {
 		return ErrCorrupt
 	}
 	return nil
@@ -241,7 +301,7 @@ func (d *Decoder) Remaining() int {
 	if d.decodeErr != nil {
 		return 0
 	}
-	return len(d.data) - d.offset
+	return len(d.data) + d.unread
 }
 
 func (d *Decoder) Err() error { return d.decodeErr }

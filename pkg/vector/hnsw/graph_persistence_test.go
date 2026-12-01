@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
+	"testing/iotest"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/format"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
@@ -78,6 +82,51 @@ func TestGraphFileV2Compatibility(t *testing.T) {
 	}
 }
 
+func TestReadGraphFromExactSizeAndIntegrity(t *testing.T) {
+	t.Parallel()
+	vectors, binding, config, limits := graphV2GoldenDependencies(t)
+	data, err := os.ReadFile(filepath.Join("testdata", graphV2GoldenFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := uint64(len(data))
+	read := func(data []byte, limits DecodeLimits) (GraphMetadata, error) {
+		_, metadata, err := ReadGraphFrom(t.Context(), iotest.OneByteReader(bytes.NewReader(data)), size, vectors, binding, limits, config)
+		return metadata, err
+	}
+	if metadata, err := read(data, limits); err != nil || metadata.SHA256 != sha256.Sum256(data) {
+		t.Fatalf("ReadGraphFrom() = %+v, %v", metadata, err)
+	}
+	for _, bad := range [][]byte{data[:len(data)-1], append(slices.Clone(data), 0)} {
+		if _, err := read(bad, limits); !errors.Is(err, ErrCorruptGraph) {
+			t.Fatalf("wrong stream length: %v", err)
+		}
+	}
+	tight := limits
+	tight.MaxVectors = 1
+	if _, err := read(data, tight); !errors.Is(err, ErrGraphLimitExceeded) {
+		t.Fatalf("tight vector limit: %v", err)
+	}
+	broken := slices.Clone(data)
+	broken[len(broken)-1] ^= 1
+	if _, err := read(broken, tight); !errors.Is(err, ErrCorruptGraph) {
+		t.Fatalf("CRC should take priority over vector count limit: %v", err)
+	}
+	binary.LittleEndian.PutUint16(broken[4:6], 0xffff)
+	if _, err := read(broken, tight); !errors.Is(err, ErrUnsupportedGraphVersion) {
+		t.Fatalf("version should take priority over CRC: %v", err)
+	}
+	broken = slices.Clone(data)
+	// The first level-zero offset follows the header and padded levels.
+	start := 128 + ((vectors.Len() + 3) &^ 3)
+	binary.LittleEndian.PutUint32(broken[start:], 1)
+	footer := len(broken) - 4
+	binary.LittleEndian.PutUint32(broken[footer:], format.CRC32(broken[:footer]))
+	if _, err := read(broken, limits); !errors.Is(err, ErrCorruptGraph) {
+		t.Fatalf("valid CRC with invalid topology: %v", err)
+	}
+}
+
 func TestReadGraphPreservesContextErrorDuringRestore(t *testing.T) {
 	vectors, binding, config, limits := graphV2GoldenDependencies(t)
 	data, err := os.ReadFile(filepath.Join("testdata", graphV2GoldenFile))
@@ -92,11 +141,9 @@ func TestReadGraphPreservesContextErrorDuringRestore(t *testing.T) {
 		{name: "deadline exceeded", err: context.DeadlineExceeded},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// The first three checks are at ReadGraph entry, decode entry, and
-			// checksum verification for this single-buffer fixture.
-			ctx := &graphRestoreContext{Context: t.Context(), remaining: 3, err: tc.err}
-			if _, _, err := ReadGraph(ctx, data, vectors, binding, limits, config); !errors.Is(err, tc.err) || errors.Is(err, ErrCorruptGraph) {
-				t.Fatalf("ReadGraph() error = %v, want %v without corruption", err, tc.err)
+			ctx := &graphRestoreContext{Context: t.Context(), reader: bytes.NewReader(data), remaining: 2, err: tc.err}
+			if _, _, err := ReadGraphFrom(ctx, ctx, uint64(len(data)), vectors, binding, limits, config); !errors.Is(err, tc.err) || errors.Is(err, ErrCorruptGraph) {
+				t.Fatalf("ReadGraphFrom() error = %v, want %v without corruption", err, tc.err)
 			}
 		})
 	}
@@ -104,16 +151,29 @@ func TestReadGraphPreservesContextErrorDuringRestore(t *testing.T) {
 
 type graphRestoreContext struct {
 	context.Context
+	reader    *bytes.Reader
+	eof       bool
 	remaining int
 	err       error
 }
 
 func (ctx *graphRestoreContext) Err() error {
+	if !ctx.eof {
+		return ctx.Context.Err()
+	}
+	// Allow the EOF read and frame completion to check context successfully.
+	// The next check is in restore, after the wire frame has been verified.
 	if ctx.remaining == 0 {
 		return ctx.err
 	}
 	ctx.remaining--
 	return ctx.Context.Err()
+}
+
+func (ctx *graphRestoreContext) Read(p []byte) (int, error) {
+	n, err := ctx.reader.Read(p)
+	ctx.eof = err == io.EOF
+	return n, err
 }
 
 func TestGraphFileRoundTrip(t *testing.T) {

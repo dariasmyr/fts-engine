@@ -110,7 +110,7 @@ func validateAndEncodeIndexMetadata(
 	pipeline *service.PipelineConfig,
 	limits storage.Limits,
 ) ([]byte, format.FileRef, error) {
-	record := ssta.IndexState{IndexMetadata: metadata, Pipeline: pipeline}
+	record := ssta.IndexMetadata{IndexMetadata: metadata, Pipeline: pipeline}
 	// Check the domain even for a candidate supplied directly to the private
 	// write helper. The SSTA codec enforces separate external budgets.
 	if err := index.ValidateMetadata(ctx, metadata); err != nil {

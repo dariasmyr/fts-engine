@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"crypto/sha256"
+	"io"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
@@ -15,7 +16,7 @@ type Descriptor struct {
 	ID          uint64
 	Manifest    generationformat.Manifest
 	ManifestRef generationformat.FileRef
-	Metadata    ssta.IndexState
+	Metadata    ssta.IndexMetadata
 }
 
 // ReadGeneration checks wire files, budgets, and the metadata header. It does
@@ -56,11 +57,9 @@ func (o *Operation) ReadGeneration(ctx context.Context, id uint64, expectedHash 
 	if err := validateOpenReferences(uint64(len(manifestData)), manifest, 0, limits); err != nil {
 		return Descriptor{}, err
 	}
-	sstaBytes, err := readReferencedFile(layout.Metadata(id), manifest.MetadataRef, limits.MaxFileBytes)
-	if err != nil {
-		return Descriptor{}, err
-	}
-	metadata, err := ssta.DecodeState(sstaBytes, limits.StateConfig())
+	metadata, err := readFile(layout.Metadata(id), manifest.MetadataRef, limits.MaxFileBytes, func(reader io.Reader) (ssta.IndexMetadata, error) {
+		return ssta.ReadState(ctx, reader, manifest.MetadataRef, limits.StateConfig())
+	})
 	if err != nil {
 		return Descriptor{}, MapFormatError(err)
 	}

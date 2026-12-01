@@ -10,7 +10,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/recordcodec"
 )
 
-func indexStateSize(value IndexState, limits Config) (uint64, error) {
+func indexStateSize(value IndexMetadata, limits Config) (uint64, error) {
 	if len(value.Segments) > limits.MaxSegments {
 		return 0, recordcodec.CodecErrorf(recordcodec.ErrLimitExceeded, "state segment count %d exceeds limit %d", len(value.Segments), limits.MaxSegments)
 	}

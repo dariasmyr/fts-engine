@@ -14,5 +14,6 @@ var (
 	ErrLimitExceeded = errors.New("persistfs: file size limit exceeded")
 	ErrNotDirectory  = errors.New("persistfs: path is not a directory")
 	ErrNotRegular    = errors.New("persistfs: path is not a regular file")
+	ErrSizeMismatch  = errors.New("persistfs: file size does not match reference")
 	ErrSymlink       = errors.New("persistfs: symlink is not allowed")
 )

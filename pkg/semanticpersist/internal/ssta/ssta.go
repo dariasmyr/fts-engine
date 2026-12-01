@@ -1,6 +1,10 @@
 package ssta
 
 import (
+	"context"
+	"io"
+	"math"
+
 	"github.com/dariasmyr/fts-engine/v2/internal/format"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
@@ -28,13 +32,14 @@ const (
 	stateRowFixedSize     = recordcodec.Uint64Size + recordcodec.Uint32Size + 2*recordcodec.Uint64Size
 )
 
-// IndexState is the SSTA envelope: index metadata with an optional pipeline.
-type IndexState struct {
+// IndexMetadata is the persisted SSTA record. It includes the domain metadata
+// and the optional model pipeline needed to restore a service.
+type IndexMetadata struct {
 	index.IndexMetadata
 	Pipeline *service.PipelineConfig
 }
 
-func EncodeState(value IndexState, limits Config) ([]byte, format.FileRef, error) {
+func EncodeState(value IndexMetadata, limits Config) ([]byte, format.FileRef, error) {
 	if err := validateLimits(limits); err != nil {
 		return nil, format.FileRef{}, err
 	}
@@ -65,16 +70,63 @@ func EncodeState(value IndexState, limits Config) ([]byte, format.FileRef, error
 	return e.Finish()
 }
 
-func DecodeState(data []byte, limits Config) (IndexState, error) {
+func DecodeState(data []byte, limits Config) (IndexMetadata, error) {
 	if err := validateLimits(limits); err != nil {
-		return IndexState{}, err
+		return IndexMetadata{}, err
 	}
 	d, err := recordcodec.NewDecoder(data, "SSTA", stateVersion, limits.Limits)
 	if err != nil {
-		return IndexState{}, err
+		return IndexMetadata{}, err
 	}
-	value := IndexState{}
-	copy(value.ID[:], d.ReadBytes(stateIndexIDSize))
+	return decodeState(d, limits)
+}
+
+// ReadState decodes and verifies an entire referenced SSTA record. The SHA
+// check takes precedence over all codec errors, as it does for a slice read
+// and verified before decoding.
+func ReadState(ctx context.Context, reader io.Reader, expected format.FileRef, limits Config) (IndexMetadata, error) {
+	if expected.Size < recordcodec.ChecksumSize {
+		return IndexMetadata{}, recordcodec.ErrCorrupt
+	}
+	if expected.Size > limits.MaxFileBytes || expected.Size > uint64(math.MaxInt) {
+		return IndexMetadata{}, recordcodec.ErrLimitExceeded
+	}
+	frame := format.NewReadFrame(ctx, reader, expected.Size)
+	var d *recordcodec.Decoder
+	headerErr := validateLimits(limits)
+	if headerErr == nil {
+		d, headerErr = recordcodec.NewStreamDecoder(frame, int(expected.Size)-recordcodec.ChecksumSize, "SSTA", stateVersion, limits.Limits)
+	}
+	var value IndexMetadata
+	var decodeErr error
+	if headerErr == nil {
+		value, decodeErr = decodeState(d, limits)
+	}
+	ref, _, err := frame.Finish()
+	if err == format.ErrReadSize {
+		return IndexMetadata{}, recordcodec.ErrCorrupt
+	}
+	if err != nil && err != format.ErrChecksum {
+		return IndexMetadata{}, err
+	}
+	if ref != expected {
+		return IndexMetadata{}, recordcodec.ErrCorrupt
+	}
+	if headerErr != nil {
+		return IndexMetadata{}, headerErr
+	}
+	if err == format.ErrChecksum {
+		return IndexMetadata{}, recordcodec.ErrCorrupt
+	}
+	if decodeErr != nil {
+		return IndexMetadata{}, decodeErr
+	}
+	return value, nil
+}
+
+func decodeState(d *recordcodec.Decoder, limits Config) (IndexMetadata, error) {
+	value := IndexMetadata{}
+	d.ReadInto(value.ID[:])
 	value.Config = decodeIndexConfig(d)
 	value.Pipeline = decodePipelineConfig(d)
 	value.IndexVersion = index.IndexVersion(d.ReadUint64())
@@ -82,13 +134,13 @@ func DecodeState(data []byte, limits Config) (IndexState, error) {
 	value.NextSegmentID = index.SegmentID(d.ReadUint64())
 	countValue := uint64(d.ReadUint32())
 	if err := d.Err(); err != nil {
-		return IndexState{}, err
+		return IndexMetadata{}, err
 	}
 	if countValue > uint64(limits.MaxSegments) {
-		return IndexState{}, recordcodec.ErrLimitExceeded
+		return IndexMetadata{}, recordcodec.ErrLimitExceeded
 	}
 	if countValue > uint64(d.Remaining()/stateSegmentFixedSize) {
-		return IndexState{}, recordcodec.ErrCorrupt
+		return IndexMetadata{}, recordcodec.ErrCorrupt
 	}
 	value.Segments = make([]index.SegmentMetadata, int(countValue))
 	totalRows := 0
@@ -96,18 +148,18 @@ func DecodeState(data []byte, limits Config) (IndexState, error) {
 		segment := index.SegmentMetadata{ID: index.SegmentID(d.ReadUint64())}
 		rowCountValue, wordCountValue := uint64(d.ReadUint32()), uint64(d.ReadUint32())
 		if err := d.Err(); err != nil {
-			return IndexState{}, err
+			return IndexMetadata{}, err
 		}
 		if rowCountValue > uint64(limits.MaxVectors-totalRows) {
-			return IndexState{}, recordcodec.ErrLimitExceeded
+			return IndexMetadata{}, recordcodec.ErrLimitExceeded
 		}
 		if wordCountValue != (rowCountValue+63)/64 || wordCountValue > uint64(d.Remaining()/recordcodec.Uint64Size) {
-			return IndexState{}, recordcodec.ErrCorrupt
+			return IndexMetadata{}, recordcodec.ErrCorrupt
 		}
 		// Check the minimum payload for rows as well as words before allocating.
 		remainingRowBytes := uint64(d.Remaining()) - wordCountValue*recordcodec.Uint64Size
 		if rowCountValue > remainingRowBytes/minimumRowBytes {
-			return IndexState{}, recordcodec.ErrCorrupt
+			return IndexMetadata{}, recordcodec.ErrCorrupt
 		}
 		rowCount, wordCount := int(rowCountValue), int(wordCountValue)
 		segment.LivenessWords = make([]uint64, wordCount)
@@ -118,17 +170,17 @@ func DecodeState(data []byte, limits Config) (IndexState, error) {
 		for j := range segment.Rows {
 			segment.Rows[j] = index.VectorRow{VectorID: index.VectorID(d.ReadUint64()), Chunk: decodeRef(d)}
 			if err := d.Err(); err != nil {
-				return IndexState{}, err
+				return IndexMetadata{}, err
 			}
 		}
 		totalRows += rowCount
 		value.Segments[i] = segment
 	}
 	if err := d.Done(); err != nil {
-		return IndexState{}, err
+		return IndexMetadata{}, err
 	}
 	if _, err := indexStateSize(value, limits); err != nil {
-		return IndexState{}, err
+		return IndexMetadata{}, err
 	}
 	return value, nil
 }

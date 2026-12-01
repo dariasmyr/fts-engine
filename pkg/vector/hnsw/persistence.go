@@ -1,6 +1,7 @@
 package hnsw
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -78,6 +79,20 @@ func ReadGraph(
 	limits DecodeLimits,
 	config Config,
 ) (*Index, GraphMetadata, error) {
+	return ReadGraphFrom(ctx, bytes.NewReader(data), uint64(len(data)), vectors, binding, limits, config)
+}
+
+// ReadGraphFrom decodes and validates a complete persisted graph. Size includes
+// its CRC footer. The reader must reach EOF at that length and is not closed.
+func ReadGraphFrom(
+	ctx context.Context,
+	reader io.Reader,
+	size uint64,
+	vectors *matrix.Matrix,
+	binding GraphBinding,
+	limits DecodeLimits,
+	config Config,
+) (*Index, GraphMetadata, error) {
 	if ctx == nil {
 		return nil, GraphMetadata{}, vector.ErrNilContext
 	}
@@ -92,7 +107,7 @@ func ReadGraph(
 		return nil, GraphMetadata{}, ErrGraphLimitExceeded
 	}
 
-	record, metadata, err := graph.Read(ctx, data, graph.Limits{
+	record, metadata, err := graph.ReadFrom(ctx, reader, size, graph.Limits{
 		MaxGraphBytes: limits.MaxGraphBytes,
 		MaxVectors:    uint64(limits.MaxVectors),
 		MaxLinks:      limits.MaxLinks,

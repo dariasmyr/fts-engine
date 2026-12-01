@@ -35,7 +35,7 @@ func TestPersistedConfigRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	pipeline := config.Pipeline
-	value := ssta.IndexState{
+	value := ssta.IndexMetadata{
 		Pipeline: &pipeline,
 		IndexMetadata: index.IndexMetadata{
 			ID:            index.IndexID{1},
@@ -74,7 +74,7 @@ func TestPersistedSegmentMetadataRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := newTestIndex(t).Config()
-	value := ssta.IndexState{
+	value := ssta.IndexMetadata{
 		IndexMetadata: index.IndexMetadata{
 			ID:                   index.IndexID{1},
 			Config:               config,
@@ -105,7 +105,7 @@ func TestValidatePersistedConfigRejectsRuntimeContractMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	pipeline := config.Pipeline
-	metadata := ssta.IndexState{
+	metadata := ssta.IndexMetadata{
 		Pipeline: &pipeline,
 		IndexMetadata: index.IndexMetadata{
 			ID:            index.IndexID{1},

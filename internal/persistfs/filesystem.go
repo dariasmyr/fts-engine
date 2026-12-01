@@ -49,23 +49,7 @@ func ReadFileLimited(path string, limit int64) ([]byte, error) {
 }
 
 func ReadRegularFile(path string, limit uint64) ([]byte, error) {
-	if limit >= math.MaxInt64 {
-		return nil, ErrLimitExceeded
-	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return nil, ErrSymlink
-	}
-	if !info.Mode().IsRegular() {
-		return nil, ErrNotRegular
-	}
-	if info.Size() < 0 || uint64(info.Size()) > limit {
-		return nil, ErrLimitExceeded
-	}
-	file, err := os.Open(path)
+	file, err := OpenRegularFile(path, limit, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -78,6 +62,52 @@ func ReadRegularFile(path string, limit uint64) ([]byte, error) {
 		return nil, ErrLimitExceeded
 	}
 	return data, nil
+}
+
+// OpenRegularFile rejects symlinks and checks type and size before and after
+// opening. exact == 0 selects only an upper bound; otherwise exact is the
+// required size at open. The caller owns the file and must check physical EOF
+// when reading to detect changes after Stat.
+func OpenRegularFile(path string, limit, exact uint64) (*os.File, error) {
+	if exact > limit || exact >= math.MaxInt64 || (exact == 0 && limit >= math.MaxInt64) {
+		return nil, ErrLimitExceeded
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, ErrSymlink
+	}
+	if err := checkRegularSize(info, limit, exact); err != nil {
+		return nil, err
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	info, err = file.Stat()
+	if err == nil {
+		err = checkRegularSize(info, limit, exact)
+	}
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	return file, nil
+}
+
+func checkRegularSize(info os.FileInfo, limit, exact uint64) error {
+	if !info.Mode().IsRegular() {
+		return ErrNotRegular
+	}
+	if exact != 0 && (info.Size() < 0 || uint64(info.Size()) != exact) {
+		return ErrSizeMismatch
+	}
+	if info.Size() < 0 || uint64(info.Size()) > limit {
+		return ErrLimitExceeded
+	}
+	return nil
 }
 
 func SyncDirectory(path string) error {

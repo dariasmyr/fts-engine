@@ -7,7 +7,7 @@ import (
 )
 
 func checkSameIndex(
-	current ssta.IndexState,
+	current ssta.IndexMetadata,
 	candidateID index.IndexID,
 	candidateConfig index.Config,
 	candidatePipeline *service.PipelineConfig,

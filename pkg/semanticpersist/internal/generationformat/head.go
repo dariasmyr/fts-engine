@@ -42,7 +42,7 @@ func DecodeHead(data []byte, limits recordcodec.Limits) (Head, error) {
 	}
 
 	value := Head{GenerationID: d.ReadUint64()}
-	copy(value.ManifestHash[:], d.ReadBytes(sha256.Size))
+	d.ReadInto(value.ManifestHash[:])
 	if err := d.Done(); err != nil {
 		return Head{}, err
 	}

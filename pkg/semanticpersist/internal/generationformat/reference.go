@@ -1,8 +1,6 @@
 package generationformat
 
 import (
-	"crypto/sha256"
-
 	"github.com/dariasmyr/fts-engine/v2/internal/format"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/recordcodec"
 )
@@ -17,6 +15,6 @@ func encodeFileRef(e *recordcodec.Encoder, value FileRef) {
 
 func decodeFileRef(d *recordcodec.Decoder) FileRef {
 	value := FileRef{Size: d.ReadUint64()}
-	copy(value.SHA256[:], d.ReadBytes(sha256.Size))
+	d.ReadInto(value.SHA256[:])
 	return value
 }

@@ -112,6 +112,8 @@
 //
 // Normal Load follows CURRENT exactly. It does not scan for newer generations
 // or automatically promote orphan generations.
+// Vector, graph and metadata payloads are decoded in bounded blocks; the
+// restored index, including its vector matrices and graphs, still resides in RAM.
 //
 // Recovery of an explicitly selected generation is performed separately by
 // SetCurrentGeneration.

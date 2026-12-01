@@ -1,14 +1,18 @@
 package ssta
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"hash/crc32"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
+	"testing/iotest"
 
+	"github.com/dariasmyr/fts-engine/v2/internal/format"
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
@@ -18,6 +22,56 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
+
+func TestReadStateShortReadsAndIntegrityPriority(t *testing.T) {
+	t.Parallel()
+	limits := testStateLimits()
+	state := testIndexState(t)
+	valid, ref, err := EncodeState(state, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(data []byte, ref format.FileRef) (IndexMetadata, error) {
+		return ReadState(t.Context(), iotest.OneByteReader(bytes.NewReader(data)), ref, limits)
+	}
+	if got, err := read(valid, ref); err != nil || !reflect.DeepEqual(got, state) {
+		t.Fatalf("short reads failed: %+v, %v", got, err)
+	}
+	broken := slices.Clone(valid)
+	broken[len(broken)-1] ^= 1
+	if _, err := read(broken, ref); !errors.Is(err, recordcodec.ErrCorrupt) {
+		t.Fatalf("bad CRC and SHA: %v", err)
+	}
+	binary.LittleEndian.PutUint16(broken[4:6], 0xffff)
+	if _, err := read(broken, ref); !errors.Is(err, recordcodec.ErrCorrupt) {
+		t.Fatalf("SHA should take priority over version and CRC: %v", err)
+	}
+	matching := format.FileRef{Size: ref.Size, SHA256: sha256.Sum256(broken)}
+	if _, err := read(broken, matching); !errors.Is(err, recordcodec.ErrUnsupportedVersion) {
+		t.Fatalf("version should take priority over CRC: %v", err)
+	}
+	for _, bad := range [][]byte{valid[:len(valid)-1], append(slices.Clone(valid), 0)} {
+		if _, err := read(bad, ref); !errors.Is(err, recordcodec.ErrCorrupt) {
+			t.Fatalf("wrong stream length: %v", err)
+		}
+	}
+}
+
+func TestReadStateStringSpansBlocks(t *testing.T) {
+	t.Parallel()
+	limits := testStateLimits()
+	limits.MaxStringBytes = 128 << 10
+	state := testIndexState(t)
+	state.Segments[0].Rows[0].Chunk.ID = index.ChunkID(strings.Repeat("é", 42<<10))
+	data, ref, err := EncodeState(state, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadState(t.Context(), bytes.NewReader(data), ref, limits)
+	if err != nil || !reflect.DeepEqual(got, state) {
+		t.Fatalf("long string did not round trip: %v", err)
+	}
+}
 
 func TestDecodeStateClassifiesCounts(t *testing.T) {
 	value := testIndexState(t)
@@ -86,21 +140,21 @@ func TestStateVersionAndLifecycleLimitsRoundTrip(t *testing.T) {
 func TestStateChecksWireShapeAndPhysicalBudgets(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		mutate func(*IndexState, *Config)
+		mutate func(*IndexMetadata, *Config)
 		want   error
 	}{
-		{name: "trailing liveness bits", mutate: func(state *IndexState, _ *Config) {
+		{name: "trailing liveness bits", mutate: func(state *IndexMetadata, _ *Config) {
 			state.Segments[0].LivenessWords[0] |= 4
 		}, want: recordcodec.ErrCorrupt},
-		{name: "invalid UTF-8", mutate: func(state *IndexState, _ *Config) {
+		{name: "invalid UTF-8", mutate: func(state *IndexMetadata, _ *Config) {
 			state.Segments[0].Rows[0].Chunk.Field = "\xff"
 		}, want: recordcodec.ErrLimitExceeded},
-		{name: "stale chunks count toward the physical budget", mutate: func(state *IndexState, limits *Config) {
+		{name: "stale chunks count toward the physical budget", mutate: func(state *IndexMetadata, limits *Config) {
 			state.Config.Operational.Ingestion.MaxChunksPerDocument = 1
 			state.Segments[0].LivenessWords[0] = 1
 			limits.MaxChunksPerDocument = 1
 		}, want: recordcodec.ErrLimitExceeded},
-		{name: "stale documents count toward the physical budget", mutate: func(state *IndexState, limits *Config) {
+		{name: "stale documents count toward the physical budget", mutate: func(state *IndexMetadata, limits *Config) {
 			state.Segments[0].Rows[1].Chunk.DocID = "stale-doc"
 			state.Segments[0].LivenessWords[0] = 1
 			limits.MaxDocuments = 1
@@ -173,48 +227,48 @@ func TestStatePreservesEncodingBehaviorVersion(t *testing.T) {
 func TestStateGenerationConfigLimitsValidation(t *testing.T) {
 	tests := []struct {
 		name   string
-		mutate func(*IndexState)
+		mutate func(*IndexMetadata)
 	}{
 		{
 			name: "physical vectors",
-			mutate: func(value *IndexState) {
+			mutate: func(value *IndexMetadata) {
 				value.Config.Operational.Capacity.MaxLiveVectors = 100
 				value.Config.Operational.Capacity.MaxStaleVectors = 100
 			},
 		},
 		{
 			name: "segments",
-			mutate: func(value *IndexState) {
+			mutate: func(value *IndexMetadata) {
 				value.Config.Operational.Capacity.MaxSegments = 17
 			},
 		},
 		{
 			name: "dimensions",
-			mutate: func(value *IndexState) {
+			mutate: func(value *IndexMetadata) {
 				value.Config.Dimensions = 129
 			},
 		},
 		{
 			name: "query chunks",
-			mutate: func(value *IndexState) {
+			mutate: func(value *IndexMetadata) {
 				value.Config.Operational.Search.MaxQueryChunks = 17
 			},
 		},
 		{
 			name: "search results",
-			mutate: func(value *IndexState) {
+			mutate: func(value *IndexMetadata) {
 				value.Config.Operational.Search.MaxResults = 129
 			},
 		},
 		{
 			name: "ef search",
-			mutate: func(value *IndexState) {
+			mutate: func(value *IndexMetadata) {
 				value.Config.Operational.Search.MaxEfSearch = 129
 			},
 		},
 		{
 			name: "visit limit",
-			mutate: func(value *IndexState) {
+			mutate: func(value *IndexMetadata) {
 				value.Config.Operational.Search.MaxVisitLimit = 129
 			},
 		},
@@ -246,9 +300,9 @@ func TestDecodeStateRejectsSegmentLimit(t *testing.T) {
 	}
 }
 
-func testIndexState(tb testing.TB) IndexState {
+func testIndexState(tb testing.TB) IndexMetadata {
 	tb.Helper()
-	return IndexState{
+	return IndexMetadata{
 		Pipeline: &service.PipelineConfig{
 			Model: embedding.Model{
 				ID: "model", Revision: "v1", Dimensions: 2, ContextTokens: 16,

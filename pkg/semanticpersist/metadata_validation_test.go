@@ -34,7 +34,7 @@ func TestMetadataOnlyOperationsRejectSemanticallyCorruptCurrent(t *testing.T) {
 	idx := newTestIndex(t)
 	addTestSegment(t, ctx, idx)
 	generations := saveTestGenerations(t, ctx, root, idx, 2)
-	rewriteGenerationState(t, root, generations[1], true, func(metadata *ssta.IndexState) {
+	rewriteGenerationState(t, root, generations[1], true, func(metadata *ssta.IndexMetadata) {
 		metadata.Segments[0].Rows[0].VectorID = 0
 	})
 
@@ -67,7 +67,7 @@ func TestMetadataOnlyOperationsRejectMatrixSizeMismatch(t *testing.T) {
 	l := storage.NewLayout(root)
 	// Preserve the actual object and its manifest refs; only the independently
 	// valid SSTA row count changes. The fixture recomputes SSTA, manifest and head integrity.
-	rewriteGenerationState(t, root, generations[1], true, func(metadata *ssta.IndexState) {
+	rewriteGenerationState(t, root, generations[1], true, func(metadata *ssta.IndexMetadata) {
 		segment := &metadata.Segments[0]
 		metadata.MaxAllocatedVectorID++
 		segment.Rows = append(segment.Rows, metadataTestRow(metadata.MaxAllocatedVectorID, "other", "other"))
@@ -109,7 +109,7 @@ func TestPruneDistinguishesHistoricalCorruptionFromBudget(t *testing.T) {
 				t.Fatal(err)
 			}
 			gens := saveTestGenerations(t, ctx, root, idx, 3)
-			rewriteGenerationState(t, root, gens[1], false, func(metadata *ssta.IndexState) {
+			rewriteGenerationState(t, root, gens[1], false, func(metadata *ssta.IndexMetadata) {
 				if tc.want == nil {
 					metadata.Config.Operational.Ingestion.MaxChunksPerDocument = 1
 					metadata.Config.Operational.Search.MaxChunksPerResult = 1
@@ -160,7 +160,7 @@ func TestLoadChecksModelBeforeDomainRowValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rewriteGenerationState(t, root, generation, true, func(metadata *ssta.IndexState) {
+	rewriteGenerationState(t, root, generation, true, func(metadata *ssta.IndexMetadata) {
 		metadata.Segments[0].Rows[0].VectorID = 0
 	})
 
@@ -177,7 +177,7 @@ func TestLoadChecksModelBeforeDomainRowValidation(t *testing.T) {
 		t.Fatalf("Load with mismatched model = %v, want model error before row validation", err)
 	}
 
-	rewriteGenerationState(t, root, generation, true, func(metadata *ssta.IndexState) {
+	rewriteGenerationState(t, root, generation, true, func(metadata *ssta.IndexMetadata) {
 		row := &metadata.Segments[0].Rows[0]
 		row.VectorID = 1
 		row.Chunk.Field = "" // Encodable on the wire, invalid in the domain.
@@ -192,7 +192,7 @@ func TestLoadChecksModelBeforeDomainRowValidation(t *testing.T) {
 		t.Fatalf("ReadCurrentMetadata with invalid reference = %v, want domain corruption", err)
 	}
 
-	rewriteGenerationState(t, root, generation, true, func(metadata *ssta.IndexState) {
+	rewriteGenerationState(t, root, generation, true, func(metadata *ssta.IndexMetadata) {
 		metadata.ID = index.IndexID{}
 	})
 	if _, err := Load(ctx, root, LoadOptions{Client: mismatch}); !errors.Is(err, ErrCorrupt) || !errors.Is(err, index.ErrInternalState) {
@@ -208,7 +208,7 @@ func TestPruneDoesNotRetainSemanticallyCorruptHistory(t *testing.T) {
 	idx := newTestIndex(t)
 	addTestSegment(t, ctx, idx)
 	generations := saveTestGenerations(t, ctx, root, idx, 3)
-	rewriteGenerationState(t, root, generations[1], false, func(metadata *ssta.IndexState) {
+	rewriteGenerationState(t, root, generations[1], false, func(metadata *ssta.IndexMetadata) {
 		metadata.NextSegmentID = metadata.Segments[0].ID
 	})
 
@@ -237,7 +237,7 @@ func TestRecoverRejectsSemanticallyCorruptCandidateWithoutChangingCurrent(t *tes
 	idx := newTestIndex(t)
 	addTestSegment(t, ctx, idx)
 	generations := saveTestGenerations(t, ctx, root, idx, 2)
-	rewriteGenerationState(t, root, generations[0], false, func(metadata *ssta.IndexState) {
+	rewriteGenerationState(t, root, generations[0], false, func(metadata *ssta.IndexMetadata) {
 		metadata.MaxAllocatedVectorID = 0
 	})
 
@@ -258,7 +258,7 @@ func rewriteGenerationState(
 	root string,
 	version Generation,
 	updateCurrent bool,
-	mutate func(*ssta.IndexState),
+	mutate func(*ssta.IndexMetadata),
 ) {
 	t.Helper()
 
