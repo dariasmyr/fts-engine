@@ -14,8 +14,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/segment"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
@@ -94,11 +92,11 @@ func TestLoadReadsLegacyV2VectorFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	settings, err := storagefiles.NewSettings(storagefiles.Limits{})
+	settings, err := storage.NewSettings(storage.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := storagefiles.NewLayout(root)
+	l := storage.NewLayout(root)
 	manifestData, err := os.ReadFile(l.Manifest(generation.ID))
 	if err != nil {
 		t.Fatal(err)
@@ -127,7 +125,7 @@ func TestLoadReadsLegacyV2VectorFile(t *testing.T) {
 	}
 	graphRef := generationformat.FileRef{Size: graphMetadata.Size, SHA256: graphMetadata.SHA256}
 	legacyRef := generationformat.SegmentRef{
-		ObjectID: segment.ObjectID(vectorsRef, graphRef), Vectors: vectorsRef, Graph: graphRef,
+		ObjectID: storage.ObjectID(vectorsRef, graphRef), Vectors: vectorsRef, Graph: graphRef,
 	}
 	legacyPath := l.Segment(legacyRef.ObjectID)
 	if err := os.Mkdir(legacyPath, 0o700); err != nil {
@@ -148,7 +146,7 @@ func TestLoadReadsLegacyV2VectorFile(t *testing.T) {
 	if err := os.WriteFile(l.Manifest(generation.ID), manifestData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := storage.NewCurrentFile(l, settings).Replace(ctx, generationformat.Head{
+	if err := replaceTestCurrent(ctx, root, settings, generationformat.Head{
 		GenerationID: generation.ID, ManifestHash: manifestRef.SHA256,
 	}); err != nil {
 		t.Fatal(err)
@@ -219,7 +217,7 @@ func TestPersistedVectorIdentityDoesNotDependOnSearchPolicy(t *testing.T) {
 func corruptFirstSegmentFile(t *testing.T, root, fileName string) {
 	t.Helper()
 
-	l := storagefiles.NewLayout(root)
+	l := storage.NewLayout(root)
 	entries, err := os.ReadDir(l.Segments)
 	if err != nil {
 		t.Fatal(err)

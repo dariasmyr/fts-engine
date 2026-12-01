@@ -5,19 +5,26 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
 )
 
 func TestWithStorageOperationPreparesValidatesAndReleases(t *testing.T) {
 	t.Parallel()
 
 	root := filepath.Join(t.TempDir(), "store")
-	result, err := WithOperationResult(root, Prepare, func(operation *Operation) (int, error) {
+	settings, err := NewSettings(Limits{MaxVectors: 123})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := WithOperationResult(root, Prepare, settings, func(operation *Operation) (int, error) {
 		if !operation.rootCreated {
 			t.Fatal("rootCreated = false on first prepare")
 		}
-		if err := operation.Layout.Validate(); err != nil {
+		if err := operation.layout.Validate(); err != nil {
 			t.Fatalf("prepared layout validation: %v", err)
+		}
+		if got := operation.settings.Limits; got != settings.Limits {
+			t.Fatalf("operation limits = %+v, want %+v", got, settings.Limits)
 		}
 		return 42, nil
 	})
@@ -29,7 +36,7 @@ func TestWithStorageOperationPreparesValidatesAndReleases(t *testing.T) {
 	}
 
 	callbackErr := errors.New("callback failed")
-	err = WithOperation(root, Existing, func(operation *Operation) error {
+	err = WithOperation(root, Existing, settings, func(operation *Operation) error {
 		if operation.rootCreated {
 			t.Fatal("rootCreated = true for existing layout")
 		}
@@ -39,7 +46,7 @@ func TestWithStorageOperationPreparesValidatesAndReleases(t *testing.T) {
 		t.Fatalf("operation error = %v, want callback error", err)
 	}
 
-	if err := WithOperation(root, Existing, func(*Operation) error { return nil }); err != nil {
+	if err := WithOperation(root, Existing, settings, func(*Operation) error { return nil }); err != nil {
 		t.Fatalf("operation after callback error: %v", err)
 	}
 }
@@ -48,16 +55,20 @@ func TestWithStorageOperationRejectsLockedStore(t *testing.T) {
 	t.Parallel()
 
 	root := filepath.Join(t.TempDir(), "store")
-	if err := WithOperation(root, Prepare, func(*Operation) error { return nil }); err != nil {
+	settings, err := NewSettings(Limits{})
+	if err != nil {
 		t.Fatal(err)
 	}
-	lock, err := AcquireOperationLock(storagefiles.NewLayout(root).Lock)
+	if err := WithOperation(root, Prepare, settings, func(*Operation) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := AcquireOperationLock(NewLayout(root).Lock)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer lock.Close()
 
-	err = WithOperation(root, Existing, func(*Operation) error {
+	err = WithOperation(root, Existing, settings, func(*Operation) error {
 		t.Fatal("callback ran while store was locked")
 		return nil
 	})
@@ -82,8 +93,8 @@ func TestWithStorageOperationRejectsInvalidSetup(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if err := WithOperation(tt.root, tt.mode, tt.run); !errors.Is(err, storagefiles.ErrCorrupt) {
-				t.Fatalf("operation error = %v, want storagefiles.ErrCorrupt", err)
+			if err := WithOperation(tt.root, tt.mode, Settings{}, tt.run); !errors.Is(err, ErrCorrupt) {
+				t.Fatalf("operation error = %v, want ErrCorrupt", err)
 			}
 		})
 	}
@@ -94,11 +105,49 @@ func TestStorageOperationMapsCloseErrorAfterStoragePublish(t *testing.T) {
 
 	closeErr := errors.New("close failed")
 	operation := &Operation{}
-	if err := operation.mapCloseError(closeErr); !errors.Is(err, closeErr) {
+	if err := operation.mapCloseError(nil, closeErr); !errors.Is(err, closeErr) {
 		t.Fatalf("close error before publish = %v, want original error", err)
 	}
-	operation.MarkPublished()
-	if err := operation.mapCloseError(closeErr); !errors.Is(err, ErrIndeterminate) {
+	operation.publishedToStorage = true
+	if err := operation.mapCloseError(nil, closeErr); !errors.Is(err, ErrIndeterminate) {
 		t.Fatalf("close error after publish = %v, want ErrIndeterminate", err)
+	}
+	if err := operation.mapCloseError(nil, nil); err != nil {
+		t.Fatalf("successful close after publish = %v, want nil", err)
+	}
+	if err := operation.mapCloseError(indeterminateError(errors.New("sync failed")), closeErr); err != closeErr {
+		t.Fatalf("close error when publish is already indeterminate = %v, want original error", err)
+	}
+}
+
+func TestReplaceCurrentDoesNotRunSaveCheckpoints(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	settings, err := NewSettings(Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fail := func(step Checkpoint) error {
+		t.Fatalf("recovery ran save checkpoint %q", step)
+		return nil
+	}
+	settings.Checkpoints = NewCheckpoints(fail, fail)
+	head := generationformat.Head{GenerationID: 1, ManifestHash: [32]byte{1}}
+	err = WithOperation(filepath.Join(t.TempDir(), "store"), Prepare, settings, func(op *Operation) error {
+		if err := op.ReplaceCurrent(ctx, head); err != nil {
+			return err
+		}
+		if !op.publishedToStorage {
+			t.Fatal("successful replace did not mark the operation as published")
+		}
+		got, err := op.ReadCurrentHead(ctx)
+		if err == nil && got != head {
+			t.Fatalf("CURRENT head = %+v, want %+v", got, head)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

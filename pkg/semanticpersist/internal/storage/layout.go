@@ -1,4 +1,4 @@
-package storagefiles
+package storage
 
 import (
 	"errors"
@@ -44,7 +44,7 @@ func (l Layout) Metadata(id uint64) string      { return filepath.Join(l.Generat
 func (l Layout) Prepare() (bool, error) {
 	rootCreated := false
 	if info, err := os.Lstat(l.Root); errors.Is(err, os.ErrNotExist) {
-		if err := ValidateDirectory(filepath.Dir(l.Root)); err != nil {
+		if err := validateDirectory(filepath.Dir(l.Root)); err != nil {
 			return false, err
 		}
 		if err := os.Mkdir(l.Root, 0o700); err != nil {
@@ -68,7 +68,7 @@ func (l Layout) Prepare() (bool, error) {
 
 func (l Layout) Validate() error {
 	for _, path := range []string{l.Root, l.Objects, l.Segments, l.Generations} {
-		if err := ValidateDirectory(path); err != nil {
+		if err := validateDirectory(path); err != nil {
 			return err
 		}
 	}
@@ -88,16 +88,16 @@ func ensureDirectory(path string) error {
 	if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
-	return ValidateDirectory(path)
+	return validateDirectory(path)
 }
 
-func ValidateDirectory(path string) error {
-	return MapPersistFSError(persistfs.ValidateDirectory(path), ErrCorrupt)
+func validateDirectory(path string) error {
+	return mapPersistFSError(persistfs.ValidateDirectory(path))
 }
 
 func generationName(id uint64) string { return fmt.Sprintf("%020d", id) }
 
-func ParseGenerationName(name string) (uint64, bool) {
+func parseGenerationName(name string) (uint64, bool) {
 	if len(name) != len(generationName(1)) {
 		return 0, false
 	}

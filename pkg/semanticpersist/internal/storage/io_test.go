@@ -1,4 +1,4 @@
-package storagefiles
+package storage
 
 import (
 	"context"
@@ -22,14 +22,14 @@ func TestReferencedFileOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := ReadReferencedFile(path, ref, ref.Size)
+	got, err := readReferencedFile(path, ref, ref.Size)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(got) != string(data) {
 		t.Fatalf("data = %q, want %q", got, data)
 	}
-	if err := VerifyReferencedFile(context.Background(), path, ref, ref.Size); err != nil {
+	if err := verifyReferencedFile(context.Background(), path, ref, ref.Size); err != nil {
 		t.Fatal(err)
 	}
 
@@ -48,8 +48,8 @@ func TestReferencedFileOperations(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if err := VerifyReferencedFile(context.Background(), tt.path, tt.ref, tt.limit); !errors.Is(err, tt.want) {
-				t.Fatalf("VerifyReferencedFile() error = %v, want %v", err, tt.want)
+			if err := verifyReferencedFile(context.Background(), tt.path, tt.ref, tt.limit); !errors.Is(err, tt.want) {
+				t.Fatalf("verifyReferencedFile() error = %v, want %v", err, tt.want)
 			}
 		})
 	}
@@ -69,13 +69,13 @@ func TestReferencedFileRejectsSymlinkAndCancellation(t *testing.T) {
 	if err := os.Symlink(path, symlink); err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyReferencedFile(context.Background(), symlink, ref, ref.Size); !errors.Is(err, ErrSymlink) {
+	if err := verifyReferencedFile(context.Background(), symlink, ref, ref.Size); !errors.Is(err, ErrSymlink) {
 		t.Fatalf("symlink error = %v, want ErrSymlink", err)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := VerifyReferencedFile(ctx, path, ref, ref.Size); !errors.Is(err, context.Canceled) {
+	if err := verifyReferencedFile(ctx, path, ref, ref.Size); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled error = %v, want context.Canceled", err)
 	}
 }

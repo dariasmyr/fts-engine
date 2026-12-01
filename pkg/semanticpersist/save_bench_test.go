@@ -13,7 +13,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -28,6 +28,7 @@ func BenchmarkSave(b *testing.B) {
 	parent := b.TempDir()
 
 	b.ReportAllocs()
+	b.ResetTimer()
 	for n := range b.N {
 		b.StopTimer()
 		root := filepath.Join(parent, fmt.Sprintf("save-%06d", n))
@@ -143,7 +144,7 @@ func BenchmarkIncrementalSaveReusedSegments(b *testing.B) {
 				b.Fatal(err)
 			}
 			before := benchmarkDirectoryBytes(b, root)
-			verifiedBytes := benchmarkDirectoryBytes(b, storagefiles.NewLayout(root).Segments)
+			verifiedBytes := benchmarkDirectoryBytes(b, storage.NewLayout(root).Segments)
 			operations := 0
 			b.ReportAllocs()
 			for b.Loop() {

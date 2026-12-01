@@ -1,4 +1,4 @@
-package generationstore
+package storage
 
 import (
 	"context"
@@ -12,10 +12,9 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/persistfs"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 )
 
-func (s Files) Write(
+func (o *Operation) InstallGeneration(
 	ctx context.Context,
 	id uint64,
 	sstaBytes []byte,
@@ -25,7 +24,7 @@ func (s Files) Write(
 ) (generationformat.FileRef, error) {
 	if id == 0 || metadata.Config.Dimensions <= 0 ||
 		sstaRef.Size != uint64(len(sstaBytes)) || sstaRef.SHA256 != sha256.Sum256(sstaBytes) {
-		return generationformat.FileRef{}, storagefiles.ErrCorrupt
+		return generationformat.FileRef{}, ErrCorrupt
 	}
 	if err := validateMatrixReferences(ctx, metadata, segments); err != nil {
 		return generationformat.FileRef{}, err
@@ -34,7 +33,7 @@ func (s Files) Write(
 	if err := validateManifestObjectRefs(manifestPreview); err != nil {
 		return generationformat.FileRef{}, err
 	}
-	layout, limits, checkpoints := s.Layout, s.Settings.Limits, s.Settings.Checkpoints
+	layout, limits, checkpoints := o.layout, o.settings.Limits, o.settings.Checkpoints
 	generationTemp, err := os.MkdirTemp(layout.Generations, ".tmp-gen-")
 	if err != nil {
 		return generationformat.FileRef{}, fmt.Errorf("semanticpersist: create generation temp: %w", err)
@@ -46,50 +45,50 @@ func (s Files) Write(
 		}
 	}()
 
-	if err := checkpoints.Before(ctx, storagefiles.CheckpointWriteState); err != nil {
+	if err := checkpoints.Before(ctx, CheckpointWriteState); err != nil {
 		return generationformat.FileRef{}, err
 	}
-	if err := storagefiles.WriteDataFile(filepath.Join(generationTemp, storagefiles.MetadataFileName), sstaBytes); err != nil {
+	if err := writeDataFile(filepath.Join(generationTemp, MetadataFileName), sstaBytes); err != nil {
 		return generationformat.FileRef{}, err
 	}
-	if err := checkpoints.After(storagefiles.CheckpointWriteState); err != nil {
+	if err := checkpoints.After(CheckpointWriteState); err != nil {
 		return generationformat.FileRef{}, err
 	}
 
 	manifest := generationformat.Manifest{GenerationID: id, MetadataRef: sstaRef, Segments: segments}
-	if err := checkpoints.Before(ctx, storagefiles.CheckpointWriteManifest); err != nil {
+	if err := checkpoints.Before(ctx, CheckpointWriteManifest); err != nil {
 		return generationformat.FileRef{}, err
 	}
 	manifestData, manifestRef, err := generationformat.EncodeManifest(manifest, limits.ManifestConfig())
 	if err != nil {
-		return generationformat.FileRef{}, storagefiles.MapFormatError(err)
+		return generationformat.FileRef{}, MapFormatError(err)
 	}
 	if err := validateOpenReferences(uint64(len(manifestData)), manifest, metadata.Config.Dimensions, limits); err != nil {
 		return generationformat.FileRef{}, err
 	}
-	if err := storagefiles.WriteDataFile(filepath.Join(generationTemp, storagefiles.ManifestFileName), manifestData); err != nil {
+	if err := writeDataFile(filepath.Join(generationTemp, ManifestFileName), manifestData); err != nil {
 		return generationformat.FileRef{}, err
 	}
-	if err := checkpoints.After(storagefiles.CheckpointWriteManifest); err != nil {
+	if err := checkpoints.After(CheckpointWriteManifest); err != nil {
 		return generationformat.FileRef{}, err
 	}
 
-	if err := checkpoints.Before(ctx, storagefiles.CheckpointSyncGeneration); err != nil {
+	if err := checkpoints.Before(ctx, CheckpointSyncGeneration); err != nil {
 		return generationformat.FileRef{}, err
 	}
 	if err := persistfs.SyncDirectory(generationTemp); err != nil {
 		return generationformat.FileRef{}, err
 	}
-	if err := checkpoints.After(storagefiles.CheckpointSyncGeneration); err != nil {
+	if err := checkpoints.After(CheckpointSyncGeneration); err != nil {
 		return generationformat.FileRef{}, err
 	}
 	finalPath := layout.Generation(id)
 	if _, err := os.Lstat(finalPath); err == nil {
-		return generationformat.FileRef{}, storagefiles.ErrGenerationExists
+		return generationformat.FileRef{}, ErrGenerationExists
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return generationformat.FileRef{}, err
 	}
-	if err := checkpoints.Before(ctx, storagefiles.CheckpointRenameGeneration); err != nil {
+	if err := checkpoints.Before(ctx, CheckpointRenameGeneration); err != nil {
 		return generationformat.FileRef{}, err
 	}
 	if err := os.Rename(generationTemp, finalPath); err != nil {
@@ -99,14 +98,14 @@ func (s Files) Write(
 	if err := persistfs.SyncDirectory(layout.Generations); err != nil {
 		return generationformat.FileRef{}, err
 	}
-	if err := checkpoints.After(storagefiles.CheckpointRenameGeneration); err != nil {
+	if err := checkpoints.After(CheckpointRenameGeneration); err != nil {
 		return generationformat.FileRef{}, err
 	}
 	return manifestRef, nil
 }
 
-func NextID(l storagefiles.Layout) (uint64, error) {
-	ids, err := IDs(l)
+func (o *Operation) NextGenerationID() (uint64, error) {
+	ids, err := o.GenerationIDs()
 	if err != nil {
 		return 0, err
 	}
@@ -115,21 +114,22 @@ func NextID(l storagefiles.Layout) (uint64, error) {
 		latest = max(latest, id)
 	}
 	if latest == math.MaxUint64 {
-		return 0, storagefiles.ErrGenerationExhausted
+		return 0, ErrGenerationExhausted
 	}
 	return latest + 1, nil
 }
 
-func SyncSaved(l storagefiles.Layout, manifest generationformat.Manifest) error {
+func (o *Operation) SyncGeneration(manifest generationformat.Manifest) error {
+	l := o.layout
 	paths := []string{l.Metadata(manifest.GenerationID), l.Manifest(manifest.GenerationID)}
 	directories := []string{l.Generation(manifest.GenerationID)}
 	for _, segment := range manifest.Segments {
 		path := l.Segment(segment.ObjectID)
-		paths = append(paths, filepath.Join(path, storagefiles.VectorsFileName), filepath.Join(path, storagefiles.GraphFileName))
+		paths = append(paths, filepath.Join(path, VectorsFileName), filepath.Join(path, GraphFileName))
 		directories = append(directories, path)
 	}
 	for _, file := range paths {
-		if err := storagefiles.MapPersistFSError(persistfs.SyncRegularFile(file), storagefiles.ErrCorrupt); err != nil {
+		if err := mapPersistFSError(persistfs.SyncRegularFile(file)); err != nil {
 			return err
 		}
 	}
@@ -141,14 +141,14 @@ func SyncSaved(l storagefiles.Layout, manifest generationformat.Manifest) error 
 	return nil
 }
 
-func IDs(l storagefiles.Layout) ([]uint64, error) {
-	entries, err := os.ReadDir(l.Generations)
+func (o *Operation) GenerationIDs() ([]uint64, error) {
+	entries, err := os.ReadDir(o.layout.Generations)
 	if err != nil {
 		return nil, err
 	}
 	ids := make([]uint64, 0, len(entries))
 	for _, entry := range entries {
-		if id, ok := storagefiles.ParseGenerationName(entry.Name()); ok {
+		if id, ok := parseGenerationName(entry.Name()); ok {
 			ids = append(ids, id)
 		}
 	}

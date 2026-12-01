@@ -1,4 +1,4 @@
-package segment
+package storage
 
 import (
 	"context"
@@ -10,13 +10,12 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/internal/persistfs"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
 )
 
-func (s Store) Put(ctx context.Context, index *hnsw.Index) (generationformat.SegmentRef, error) {
-	layout, checkpoints := s.Layout, s.Settings.Checkpoints
+func (o *Operation) PutSegment(ctx context.Context, index *hnsw.Index) (generationformat.SegmentRef, error) {
+	layout, checkpoints := o.layout, o.settings.Checkpoints
 	segmentTemp, err := os.MkdirTemp(layout.Segments, ".tmp-seg-")
 	if err != nil {
 		return generationformat.SegmentRef{}, fmt.Errorf("semanticpersist: create segment temp: %w", err)
@@ -28,38 +27,38 @@ func (s Store) Put(ctx context.Context, index *hnsw.Index) (generationformat.Seg
 		}
 	}()
 
-	if err := checkpoints.Before(ctx, storagefiles.CheckpointWriteVectors); err != nil {
+	if err := checkpoints.Before(ctx, CheckpointWriteVectors); err != nil {
 		return generationformat.SegmentRef{}, err
 	}
 	if index == nil || index.Matrix() == nil {
-		return generationformat.SegmentRef{}, storagefiles.ErrCorrupt
+		return generationformat.SegmentRef{}, ErrCorrupt
 	}
-	vectorsRef, err := s.writeVectors(ctx, filepath.Join(segmentTemp, storagefiles.VectorsFileName), index.Matrix())
+	vectorsRef, err := o.writeVectors(ctx, filepath.Join(segmentTemp, VectorsFileName), index.Matrix())
 	if err != nil {
 		return generationformat.SegmentRef{}, err
 	}
-	if err := checkpoints.After(storagefiles.CheckpointWriteVectors); err != nil {
+	if err := checkpoints.After(CheckpointWriteVectors); err != nil {
 		return generationformat.SegmentRef{}, err
 	}
 
-	if err := checkpoints.Before(ctx, storagefiles.CheckpointWriteGraph); err != nil {
+	if err := checkpoints.Before(ctx, CheckpointWriteGraph); err != nil {
 		return generationformat.SegmentRef{}, err
 	}
-	graphRef, err := s.writeGraph(ctx, filepath.Join(segmentTemp, storagefiles.GraphFileName), index, vectorsRef)
+	graphRef, err := o.writeGraph(ctx, filepath.Join(segmentTemp, GraphFileName), index, vectorsRef)
 	if err != nil {
 		return generationformat.SegmentRef{}, err
 	}
-	if err := checkpoints.After(storagefiles.CheckpointWriteGraph); err != nil {
+	if err := checkpoints.After(CheckpointWriteGraph); err != nil {
 		return generationformat.SegmentRef{}, err
 	}
 
-	if err := checkpoints.Before(ctx, storagefiles.CheckpointSyncSegment); err != nil {
+	if err := checkpoints.Before(ctx, CheckpointSyncSegment); err != nil {
 		return generationformat.SegmentRef{}, err
 	}
 	if err := persistfs.SyncDirectory(segmentTemp); err != nil {
 		return generationformat.SegmentRef{}, err
 	}
-	if err := checkpoints.After(storagefiles.CheckpointSyncSegment); err != nil {
+	if err := checkpoints.After(CheckpointSyncSegment); err != nil {
 		return generationformat.SegmentRef{}, err
 	}
 
@@ -68,11 +67,11 @@ func (s Store) Put(ctx context.Context, index *hnsw.Index) (generationformat.Seg
 	if err := layout.EnsureContained(storedPath); err != nil {
 		return generationformat.SegmentRef{}, err
 	}
-	if err := checkpoints.Before(ctx, storagefiles.CheckpointRenameSegment); err != nil {
+	if err := checkpoints.Before(ctx, CheckpointRenameSegment); err != nil {
 		return generationformat.SegmentRef{}, err
 	}
 	if _, err := os.Lstat(storedPath); err == nil {
-		if err := s.Verify(ctx, ref); err != nil {
+		if err := o.VerifyAndSyncSegmentFiles(ctx, ref); err != nil {
 			return generationformat.SegmentRef{}, err
 		}
 		if err := persistfs.SyncDirectory(layout.Segments); err != nil {
@@ -93,14 +92,14 @@ func (s Store) Put(ctx context.Context, index *hnsw.Index) (generationformat.Seg
 			return generationformat.SegmentRef{}, err
 		}
 	}
-	if err := checkpoints.After(storagefiles.CheckpointRenameSegment); err != nil {
+	if err := checkpoints.After(CheckpointRenameSegment); err != nil {
 		return generationformat.SegmentRef{}, err
 	}
 	return ref, nil
 }
 
-func (s Store) writeVectors(ctx context.Context, path string, source *matrix.Matrix) (generationformat.FileRef, error) {
-	limits := s.Settings.Limits
+func (o *Operation) writeVectors(ctx context.Context, path string, source *matrix.Matrix) (generationformat.FileRef, error) {
+	limits := o.settings.Limits
 	ref, err := writeSegmentFile(path, func(writer io.Writer) (generationformat.FileRef, error) {
 		metadata, err := matrix.Write(ctx, writer, source, limits.MatrixFormatConfig())
 		return generationformat.FileRef{Size: metadata.Size, SHA256: metadata.SHA256}, err
@@ -109,12 +108,12 @@ func (s Store) writeVectors(ctx context.Context, path string, source *matrix.Mat
 		return generationformat.FileRef{}, err
 	}
 	if ref.Size > limits.MaxFileBytes || ref.Size > limits.MaxVectorBytes+matrix.FileOverhead {
-		return generationformat.FileRef{}, storagefiles.ErrLimitExceeded
+		return generationformat.FileRef{}, ErrLimitExceeded
 	}
 	return ref, nil
 }
 
-func (s Store) writeGraph(ctx context.Context, path string, index *hnsw.Index, vectors generationformat.FileRef) (generationformat.FileRef, error) {
+func (o *Operation) writeGraph(ctx context.Context, path string, index *hnsw.Index, vectors generationformat.FileRef) (generationformat.FileRef, error) {
 	ref, err := writeSegmentFile(path, func(writer io.Writer) (generationformat.FileRef, error) {
 		metadata, err := index.WriteGraph(ctx, writer, hnsw.GraphBinding(vectors))
 		return generationformat.FileRef(metadata.GraphBinding), err
@@ -122,9 +121,9 @@ func (s Store) writeGraph(ctx context.Context, path string, index *hnsw.Index, v
 	if err != nil {
 		return generationformat.FileRef{}, err
 	}
-	limits := s.Settings.Limits
+	limits := o.settings.Limits
 	if ref.Size > min(limits.MaxFileBytes, limits.MaxGraphBytes) {
-		return generationformat.FileRef{}, storagefiles.ErrLimitExceeded
+		return generationformat.FileRef{}, ErrLimitExceeded
 	}
 	return ref, nil
 }
@@ -140,7 +139,7 @@ func writeSegmentFile(
 		return err
 	})
 	if err != nil {
-		return generationformat.FileRef{}, storagefiles.MapFormatError(err)
+		return generationformat.FileRef{}, MapFormatError(err)
 	}
 	return ref, nil
 }

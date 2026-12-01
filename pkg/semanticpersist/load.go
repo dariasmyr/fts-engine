@@ -7,8 +7,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/segment"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -40,8 +38,8 @@ func Load(ctx context.Context, root string, options LoadOptions) (Loaded, error)
 		}
 	}
 
-	loaded, err := storage.WithOperationResult(root, storage.Existing, func(operation *storage.Operation) (Loaded, error) {
-		persisted, err := storage.ReadCurrentGeneration(ctx, operation.Layout, cfg)
+	loaded, err := storage.WithOperationResult(root, storage.Existing, cfg, func(operation *storage.Operation) (Loaded, error) {
+		persisted, err := operation.ReadCurrentGeneration(ctx)
 		if err != nil {
 			return Loaded{}, err
 		}
@@ -49,9 +47,9 @@ func Load(ctx context.Context, root string, options LoadOptions) (Loaded, error)
 		if client != nil && (pipeline == nil || pipeline.Model != model) {
 			return Loaded{}, service.ErrModelServiceUnavailable
 		}
-		index, err := restoreIndex(ctx, persisted, segment.New(operation.Layout, cfg))
+		index, err := restoreIndex(ctx, operation, persisted)
 		if err != nil {
-			return Loaded{}, storagefiles.CorruptMissingReference(err)
+			return Loaded{}, storage.CorruptMissingReference(err)
 		}
 		generation := Generation{ID: persisted.ID}
 		if client == nil {
@@ -71,15 +69,15 @@ func Load(ctx context.Context, root string, options LoadOptions) (Loaded, error)
 	return loaded, nil
 }
 
-func loadSettings(ctx context.Context, root string, limits Limits) (storagefiles.Settings, error) {
+func loadSettings(ctx context.Context, root string, limits Limits) (storage.Settings, error) {
 	if ctx == nil {
-		return storagefiles.Settings{}, vector.ErrNilContext
+		return storage.Settings{}, vector.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
-		return storagefiles.Settings{}, err
+		return storage.Settings{}, err
 	}
 	if root == "" {
-		return storagefiles.Settings{}, ErrCorrupt
+		return storage.Settings{}, ErrCorrupt
 	}
-	return storagefiles.NewSettings(storagefiles.Limits(limits))
+	return storage.NewSettings(storage.Limits(limits))
 }

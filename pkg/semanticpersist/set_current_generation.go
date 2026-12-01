@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/generationstore"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/segment"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -31,24 +29,21 @@ func SetCurrentGeneration(
 	if root == "" || options.Generation.ID == 0 {
 		return ErrCorrupt
 	}
-	cfg, err := storagefiles.NewSettings(storagefiles.Limits(options.Limits))
+	cfg, err := storage.NewSettings(storage.Limits(options.Limits))
 	if err != nil {
 		return err
 	}
-	return storage.WithOperation(root, storage.Existing, func(operation *storage.Operation) error {
-		l := operation.Layout
-		generations := generationstore.New(l, cfg)
-		candidate, err := generations.Read(
-			ctx,
-			options.Generation.ID,
-			nil,
-		)
+	return storage.WithOperation(root, storage.Existing, cfg, func(operation *storage.Operation) error {
+		candidate, err := operation.ReadGeneration(ctx, options.Generation.ID, nil)
 		if err != nil {
 			return err
 		}
 
-		current, err := storage.OpenCurrentGeneration(ctx, l, cfg)
+		current, err := operation.ReadCurrentGeneration(ctx)
 		if err == nil {
+			if err := index.ValidateMetadata(ctx, current.Metadata.IndexMetadata); err != nil {
+				return storage.MapDomainError(err)
+			}
 			if err := checkSameIndex(current.Metadata, candidate.Metadata.ID, candidate.Metadata.Config, candidate.Metadata.Pipeline); err != nil {
 				return err
 			}
@@ -56,22 +51,15 @@ func SetCurrentGeneration(
 			return err
 		}
 
-		if _, err := restoreIndex(ctx, candidate, segment.New(l, cfg)); err != nil {
+		if _, err := restoreIndex(ctx, operation, candidate); err != nil {
 			return err
 		}
-		if err := generationstore.SyncSaved(l, candidate.Manifest); err != nil {
+		if err := operation.SyncGeneration(candidate.Manifest); err != nil {
 			return err
 		}
-		if err := storage.NewCurrentFile(l, cfg).Replace(
-			ctx,
-			generationformat.Head{
-				GenerationID: options.Generation.ID,
-				ManifestHash: candidate.ManifestRef.SHA256,
-			},
-		); err != nil {
-			return err
-		}
-		operation.MarkPublished()
-		return nil
+		return operation.ReplaceCurrent(ctx, generationformat.Head{
+			GenerationID: options.Generation.ID,
+			ManifestHash: candidate.ManifestRef.SHA256,
+		})
 	})
 }

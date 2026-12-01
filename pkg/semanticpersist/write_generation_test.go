@@ -11,7 +11,7 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
@@ -75,7 +75,7 @@ func TestSaveRejectsCorruptExistingSegmentObject(t *testing.T) {
 			idx := newTestIndex(t)
 			addTestSegment(t, ctx, idx)
 			first := saveTestGenerations(t, ctx, root, idx, 1)[0]
-			layout := storagefiles.NewLayout(root)
+			layout := storage.NewLayout(root)
 			before, err := os.ReadFile(layout.Current)
 			if err != nil {
 				t.Fatal(err)

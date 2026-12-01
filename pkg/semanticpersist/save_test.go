@@ -15,7 +15,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
 )
 
 func TestSaveRejectsPendingMutations(t *testing.T) {
@@ -137,12 +137,12 @@ func TestCommitAndSaveFailureBeforeCurrentKeepsMutationPending(t *testing.T) {
 	}
 
 	failed := errors.New("injected save failure")
-	cfg, err := storagefiles.NewSettings(storagefiles.Limits{})
+	cfg, err := storage.NewSettings(storage.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Checkpoints = testCheckpoints(saveFaultInjector{beforeStep: func(checkpoint storagefiles.Checkpoint) error {
-		if checkpoint == storagefiles.CheckpointWriteCurrent {
+	cfg.Checkpoints = testCheckpoints(saveFaultInjector{beforeStep: func(checkpoint storage.Checkpoint) error {
+		if checkpoint == storage.CheckpointWriteCurrent {
 			return failed
 		}
 		return nil
@@ -192,12 +192,12 @@ func TestCommitAndSaveIndeterminatePublishesCandidate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg, err := storagefiles.NewSettings(storagefiles.Limits{})
+	cfg, err := storage.NewSettings(storage.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Checkpoints = testCheckpoints(saveFaultInjector{afterStep: func(checkpoint storagefiles.Checkpoint) error {
-		if checkpoint == storagefiles.CheckpointReplaceCurrent {
+	cfg.Checkpoints = testCheckpoints(saveFaultInjector{afterStep: func(checkpoint storage.Checkpoint) error {
+		if checkpoint == storage.CheckpointReplaceCurrent {
 			return errors.New("after CURRENT replacement")
 		}
 		return nil
@@ -384,7 +384,7 @@ func TestSaveSameCommittedRevisionReusesSegmentObject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	objectsBefore, err := os.ReadDir(storagefiles.NewLayout(root).Segments)
+	objectsBefore, err := os.ReadDir(storage.NewLayout(root).Segments)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,7 +396,7 @@ func TestSaveSameCommittedRevisionReusesSegmentObject(t *testing.T) {
 	if second.ID != first.ID+1 {
 		t.Fatalf("second generation = %d, want %d", second.ID, first.ID+1)
 	}
-	objectsAfter, err := os.ReadDir(storagefiles.NewLayout(root).Segments)
+	objectsAfter, err := os.ReadDir(storage.NewLayout(root).Segments)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -433,13 +433,13 @@ func TestCommitAndSaveBlocksMutationUntilPersistenceCompletes(t *testing.T) {
 	release := func() { releaseOnce.Do(func() { close(releaseWrite) }) }
 	defer release()
 
-	cfg, err := storagefiles.NewSettings(storagefiles.Limits{})
+	cfg, err := storage.NewSettings(storage.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg.Checkpoints = testCheckpoints(saveFaultInjector{
-		beforeStep: func(checkpoint storagefiles.Checkpoint) error {
-			if checkpoint == storagefiles.CheckpointWriteVectors {
+		beforeStep: func(checkpoint storage.Checkpoint) error {
+			if checkpoint == storage.CheckpointWriteVectors {
 				startOnce.Do(func() { close(writeStarted) })
 				<-releaseWrite
 			}

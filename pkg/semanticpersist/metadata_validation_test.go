@@ -14,7 +14,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/ssta"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
 )
 
 func metadataTestRow(vectorID index.VectorID, documentID fts.DocID, chunkID index.ChunkID) index.VectorRow {
@@ -50,10 +50,10 @@ func TestMetadataOnlyOperationsRejectSemanticallyCorruptCurrent(t *testing.T) {
 	if _, err := Save(ctx, root, idx, SaveOptions{ExpectedCurrentGeneration: &generations[1]}); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("Save() error = %v, want ErrCorrupt", err)
 	}
-	if err := persistfs.ValidateDirectory(storagefiles.NewLayout(root).Generation(generations[0].ID)); err != nil {
+	if err := persistfs.ValidateDirectory(storage.NewLayout(root).Generation(generations[0].ID)); err != nil {
 		t.Fatalf("predecessor changed after rejected operations: %v", err)
 	}
-	if _, err := os.Lstat(storagefiles.NewLayout(root).Generation(generations[1].ID + 1)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(storage.NewLayout(root).Generation(generations[1].ID + 1)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("unexpected successor generation error = %v, want os.ErrNotExist", err)
 	}
 }
@@ -64,7 +64,7 @@ func TestMetadataOnlyOperationsRejectMatrixSizeMismatch(t *testing.T) {
 	idx := newTestIndex(t)
 	addTestSegment(t, ctx, idx)
 	generations := saveTestGenerations(t, ctx, root, idx, 2)
-	l := storagefiles.NewLayout(root)
+	l := storage.NewLayout(root)
 	// Preserve the actual object and its manifest refs; only the independently
 	// valid SSTA row count changes. The fixture recomputes SSTA, manifest and head integrity.
 	rewriteGenerationState(t, root, generations[1], true, func(metadata *ssta.IndexState) {
@@ -124,11 +124,11 @@ func TestPruneDistinguishesHistoricalCorruptionFromBudget(t *testing.T) {
 				t.Errorf("Prune() = %v, want %v", err, tc.want)
 			}
 			for _, n := range []int{0, 2} {
-				if err := persistfs.ValidateDirectory(storagefiles.NewLayout(root).Generation(gens[n].ID)); err != nil {
+				if err := persistfs.ValidateDirectory(storage.NewLayout(root).Generation(gens[n].ID)); err != nil {
 					t.Fatal(err)
 				}
 			}
-			_, err := os.Lstat(storagefiles.NewLayout(root).Generation(gens[1].ID))
+			_, err := os.Lstat(storage.NewLayout(root).Generation(gens[1].ID))
 			if tc.want == nil && !errors.Is(err, os.ErrNotExist) || tc.want != nil && err != nil {
 				t.Fatalf("historical generation: %v", err)
 			}
@@ -219,11 +219,11 @@ func TestPruneDoesNotRetainSemanticallyCorruptHistory(t *testing.T) {
 	if result.RemovedGenerations != 1 {
 		t.Fatalf("removed generations = %d, want 1", result.RemovedGenerations)
 	}
-	if _, err := os.Lstat(storagefiles.NewLayout(root).Generation(generations[1].ID)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(storage.NewLayout(root).Generation(generations[1].ID)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("invalid historical generation error = %v, want os.ErrNotExist", err)
 	}
 	for _, generation := range []Generation{generations[0], generations[2]} {
-		if err := persistfs.ValidateDirectory(storagefiles.NewLayout(root).Generation(generation.ID)); err != nil {
+		if err := persistfs.ValidateDirectory(storage.NewLayout(root).Generation(generation.ID)); err != nil {
 			t.Fatalf("retained generation %d: %v", generation.ID, err)
 		}
 	}
@@ -262,12 +262,12 @@ func rewriteGenerationState(
 ) {
 	t.Helper()
 
-	settings, err := storagefiles.NewSettings(storagefiles.Limits{})
+	settings, err := storage.NewSettings(storage.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	config := settings.Limits.ManifestConfig()
-	l := storagefiles.NewLayout(root)
+	l := storage.NewLayout(root)
 	sstaBytes, err := os.ReadFile(l.Metadata(version.ID))
 	if err != nil {
 		t.Fatal(err)

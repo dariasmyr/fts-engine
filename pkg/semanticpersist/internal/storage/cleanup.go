@@ -9,8 +9,6 @@ import (
 	"strings"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/persistfs"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/segment"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 )
 
 type RemovalCounts struct {
@@ -19,7 +17,8 @@ type RemovalCounts struct {
 	RemovedTemporaryEntries int
 }
 
-func RemoveUnretained(ctx context.Context, l storagefiles.Layout, retained map[uint64]struct{}, reachable map[string]struct{}) (result RemovalCounts, err error) {
+func (o *Operation) RemoveUnretained(ctx context.Context, retained map[uint64]struct{}, reachable map[string]struct{}) (result RemovalCounts, err error) {
+	l := o.layout
 	dirtyDirectories := make(map[string]struct{})
 	defer func() {
 		paths := make([]string, 0, len(dirtyDirectories))
@@ -38,7 +37,7 @@ func RemoveUnretained(ctx context.Context, l storagefiles.Layout, retained map[u
 	generationTargets := make([]string, 0)
 	for _, entry := range entries {
 		name := entry.Name()
-		if id, ok := storagefiles.ParseGenerationName(name); ok {
+		if id, ok := parseGenerationName(name); ok {
 			if _, keep := retained[id]; !keep {
 				generationTargets = append(generationTargets, filepath.Join(l.Generations, name))
 			}
@@ -56,7 +55,7 @@ func RemoveUnretained(ctx context.Context, l storagefiles.Layout, retained map[u
 	segmentTargets := make([]string, 0)
 	for _, entry := range segmentEntries {
 		name := entry.Name()
-		if segment.ValidObjectID(name) {
+		if ValidObjectID(name) {
 			if _, keep := reachable[name]; !keep {
 				segmentTargets = append(segmentTargets, filepath.Join(l.Segments, name))
 			}
@@ -82,7 +81,7 @@ func RemoveUnretained(ctx context.Context, l storagefiles.Layout, retained map[u
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		removed, err := removeKnownContainer(path, map[string]struct{}{storagefiles.ManifestFileName: {}, storagefiles.MetadataFileName: {}})
+		removed, err := removeKnownContainer(path, map[string]struct{}{ManifestFileName: {}, MetadataFileName: {}})
 		if err != nil {
 			return result, err
 		}
@@ -99,7 +98,7 @@ func RemoveUnretained(ctx context.Context, l storagefiles.Layout, retained map[u
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		removed, err := removeKnownContainer(path, map[string]struct{}{storagefiles.VectorsFileName: {}, storagefiles.GraphFileName: {}})
+		removed, err := removeKnownContainer(path, map[string]struct{}{VectorsFileName: {}, GraphFileName: {}})
 		if err != nil {
 			return result, err
 		}

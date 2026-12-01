@@ -14,7 +14,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/ssta"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
@@ -30,7 +30,7 @@ func TestPersistedConfigRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	settings, err := storagefiles.NewSettings(storagefiles.Limits{})
+	settings, err := storage.NewSettings(storage.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestPersistedSegmentMetadataRoundTrip(t *testing.T) {
 		}},
 		LivenessWords: []uint64{1},
 	}
-	settings, err := storagefiles.NewSettings(storagefiles.Limits{})
+	settings, err := storage.NewSettings(storage.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,13 +115,13 @@ func TestValidatePersistedConfigRejectsRuntimeContractMismatch(t *testing.T) {
 	}
 
 	metadata.Pipeline.EncodingBehaviorVersion++
-	if _, _, err := validateAndEncodeIndexMetadata(t.Context(), metadata.IndexMetadata, nil, metadata.Pipeline, storagefiles.DefaultLimits()); !errors.Is(err, ErrUnsupportedVersion) {
+	if _, _, err := validateAndEncodeIndexMetadata(t.Context(), metadata.IndexMetadata, nil, metadata.Pipeline, storage.DefaultLimits()); !errors.Is(err, ErrUnsupportedVersion) {
 		t.Fatalf("validatePersistedConfig() error = %v, want ErrUnsupportedVersion", err)
 	}
 
 	metadata.Pipeline.EncodingBehaviorVersion = service.CurrentEncodingBehaviorVersion
 	metadata.Config.Metric = 255
-	if _, _, err := validateAndEncodeIndexMetadata(t.Context(), metadata.IndexMetadata, nil, metadata.Pipeline, storagefiles.DefaultLimits()); !errors.Is(err, ErrCorrupt) {
+	if _, _, err := validateAndEncodeIndexMetadata(t.Context(), metadata.IndexMetadata, nil, metadata.Pipeline, storage.DefaultLimits()); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("validatePersistedConfig() error = %v, want ErrCorrupt", err)
 	}
 }
@@ -134,7 +134,7 @@ func TestSaveValidatesRevisionBeforeCreatingStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := storagefiles.NewSettings(storagefiles.Limits{})
+	cfg, err := storage.NewSettings(storage.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}

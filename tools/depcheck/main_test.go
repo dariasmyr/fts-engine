@@ -99,34 +99,14 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 		{
 			ImportPath: rootModule + "/pkg/semanticpersist/internal/storage",
 			Imports: []string{
+				rootModule + "/internal/contextcheck",
+				rootModule + "/internal/format",
 				rootModule + "/internal/persistfs",
-				rootModule + "/pkg/semanticpersist/internal/generationformat",
-				rootModule + "/pkg/semanticpersist/internal/storage/generationstore",
-				rootModule + "/pkg/semanticpersist/internal/storage/segment",
-			},
-		},
-		{
-			ImportPath: rootModule + "/pkg/semanticpersist/internal/storage/generationstore",
-			Imports: []string{
-				rootModule + "/pkg/semantic/index",
-				rootModule + "/pkg/semanticpersist/internal/generationformat",
-				rootModule + "/pkg/semanticpersist/internal/ssta",
-				rootModule + "/pkg/semanticpersist/internal/storagefiles",
-			},
-		},
-		{
-			ImportPath: rootModule + "/pkg/semanticpersist/internal/storagefiles",
-			Imports: []string{
 				rootModule + "/pkg/semantic/index",
 				rootModule + "/pkg/semantic/service",
-				rootModule + "/pkg/semanticpersist/internal/ssta",
-			},
-		},
-		{
-			ImportPath: rootModule + "/pkg/semanticpersist/internal/storage/segment",
-			Imports: []string{
 				rootModule + "/pkg/semanticpersist/internal/generationformat",
-				rootModule + "/pkg/semanticpersist/internal/storagefiles",
+				rootModule + "/pkg/semanticpersist/internal/recordcodec",
+				rootModule + "/pkg/semanticpersist/internal/ssta",
 				rootModule + "/pkg/vector/hnsw",
 				rootModule + "/pkg/vector/matrix",
 			},
@@ -256,16 +236,16 @@ func TestArchitectureRulesRejectForbiddenEdges(t *testing.T) {
 			rule: "exact search is independent of HNSW",
 		},
 		{
-			name: "generation storage to parent storage",
-			from: rootModule + "/pkg/semanticpersist/internal/storage/generationstore",
+			name: "generation format to storage",
+			from: rootModule + "/pkg/semanticpersist/internal/generationformat",
 			to:   rootModule + "/pkg/semanticpersist/internal/storage",
-			rule: "pkg/semanticpersist/internal/storage/generationstore",
+			rule: "generationformat",
 		},
 		{
-			name: "segment storage to generation storage",
-			from: rootModule + "/pkg/semanticpersist/internal/storage/segment",
-			to:   rootModule + "/pkg/semanticpersist/internal/storage/generationstore",
-			rule: "pkg/semanticpersist/internal/storage/segment",
+			name: "semantic storage to fts persistence",
+			from: rootModule + "/pkg/semanticpersist/internal/storage",
+			to:   rootModule + "/pkg/ftspersist",
+			rule: "pkg/semanticpersist/internal/storage",
 		},
 		{
 			name: "generation format to ssta",

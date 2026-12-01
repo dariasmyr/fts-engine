@@ -6,7 +6,6 @@ import (
 	"errors"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/persistfs"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 )
 
 type OperationLock = persistfs.FileLock
@@ -16,7 +15,7 @@ func AcquireOperationLock(path string) (*OperationLock, error) {
 		NonBlocking: true, Create: true, RejectSymlink: true,
 	})
 	if errors.Is(err, persistfs.ErrSymlink) {
-		return nil, storagefiles.ErrSymlink
+		return nil, ErrSymlink
 	}
 	if err != nil {
 		return nil, err

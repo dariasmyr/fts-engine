@@ -11,7 +11,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/ssta"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -239,13 +239,13 @@ func TestSaveRejectsImmutableIndexConfigChangeBeforeWriting(t *testing.T) {
 	}
 	addTestDocumentSegment(t, ctx, changed, "new", []float32{2, 1})
 
-	beforeGenerations := directoryEntryNames(t, storagefiles.NewLayout(root).Generations)
-	beforeSegments := directoryEntryNames(t, storagefiles.NewLayout(root).Segments)
+	beforeGenerations := directoryEntryNames(t, storage.NewLayout(root).Generations)
+	beforeSegments := directoryEntryNames(t, storage.NewLayout(root).Segments)
 	if _, err := Save(ctx, root, changed, SaveOptions{ExpectedCurrentGeneration: &first}); !errors.Is(err, ErrImmutableConfigMismatch) {
 		t.Fatalf("Save() error = %v, want ErrImmutableConfigMismatch", err)
 	}
-	afterGenerations := directoryEntryNames(t, storagefiles.NewLayout(root).Generations)
-	afterSegments := directoryEntryNames(t, storagefiles.NewLayout(root).Segments)
+	afterGenerations := directoryEntryNames(t, storage.NewLayout(root).Generations)
+	afterSegments := directoryEntryNames(t, storage.NewLayout(root).Segments)
 	if len(afterGenerations) != len(beforeGenerations) {
 		t.Fatalf("generation count after rejected save = %d, want %d", len(afterGenerations), len(beforeGenerations))
 	}

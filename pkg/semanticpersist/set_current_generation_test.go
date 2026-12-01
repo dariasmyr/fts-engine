@@ -8,8 +8,6 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/generationstore"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 )
 
 func TestSetCurrentGenerationMakesValidatedGenerationCurrent(t *testing.T) {
@@ -19,14 +17,14 @@ func TestSetCurrentGenerationMakesValidatedGenerationCurrent(t *testing.T) {
 	root := t.TempDir()
 	generations := saveTestGenerations(t, ctx, root, newTestIndex(t), 2)
 
-	cfg, err := storagefiles.NewSettings(storagefiles.Limits{})
+	cfg, err := storage.NewSettings(storage.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := SetCurrentGeneration(ctx, root, SetCurrentGenerationOptions{Generation: Generation{ID: generations[0].ID}}); err != nil {
 		t.Fatal(err)
 	}
-	head, err := storage.NewCurrentFile(storagefiles.NewLayout(root), cfg).Read(ctx)
+	head, err := readTestCurrentHead(ctx, root, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +39,7 @@ func TestSetCurrentGenerationRequiresExclusiveOperationLock(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	generation := saveTestGenerations(t, ctx, root, newTestIndex(t), 1)[0]
-	lock, err := storage.AcquireOperationLock(storagefiles.NewLayout(root).Lock)
+	lock, err := storage.AcquireOperationLock(storage.NewLayout(root).Lock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,6 +47,18 @@ func TestSetCurrentGenerationRequiresExclusiveOperationLock(t *testing.T) {
 
 	if err := SetCurrentGeneration(ctx, root, SetCurrentGenerationOptions{Generation: Generation{ID: generation.ID}}); !errors.Is(err, ErrLocked) {
 		t.Fatalf("SetCurrentGeneration() error = %v, want ErrLocked", err)
+	}
+}
+
+func TestSetCurrentGenerationReturnsNotExistForMissingCandidate(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	root := t.TempDir()
+	current := saveTestGenerations(t, ctx, root, newTestIndex(t), 1)[0]
+	err := SetCurrentGeneration(ctx, root, SetCurrentGenerationOptions{Generation: Generation{ID: current.ID + 1}})
+	if !errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrCorrupt) {
+		t.Fatalf("SetCurrentGeneration() error = %v, want os.ErrNotExist without ErrCorrupt", err)
 	}
 }
 
@@ -63,7 +73,7 @@ func TestSetCurrentGenerationRejectsDifferentIndexLineage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := storagefiles.NewSettings(storagefiles.Limits{})
+	cfg, err := storage.NewSettings(storage.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,14 +82,10 @@ func TestSetCurrentGenerationRejectsDifferentIndexLineage(t *testing.T) {
 		t.Fatal(err)
 	}
 	const candidateID = 2
-	if _, err := generationstore.New(storagefiles.NewLayout(root), cfg).Write(
-		ctx,
-		candidateID,
-		sstaBytes,
-		sstaRef,
-		candidateMetadata,
-		nil,
-	); err != nil {
+	if err := storage.WithOperation(root, storage.Existing, cfg, func(op *storage.Operation) error {
+		_, err := op.InstallGeneration(ctx, candidateID, sstaBytes, sstaRef, candidateMetadata, nil)
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -87,7 +93,7 @@ func TestSetCurrentGenerationRejectsDifferentIndexLineage(t *testing.T) {
 	if !errors.Is(err, ErrIndexIdentityMismatch) {
 		t.Fatalf("SetCurrentGeneration() error = %v, want ErrIndexIdentityMismatch", err)
 	}
-	head, err := storage.NewCurrentFile(storagefiles.NewLayout(root), cfg).Read(ctx)
+	head, err := readTestCurrentHead(ctx, root, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +108,7 @@ func TestSetCurrentGenerationRejectsCorruptCurrentWithoutPublishing(t *testing.T
 	ctx := context.Background()
 	root := t.TempDir()
 	generations := saveTestGenerations(t, ctx, root, newTestIndex(t), 2)
-	currentPath := storagefiles.NewLayout(root).Current
+	currentPath := storage.NewLayout(root).Current
 	corrupt := []byte("corrupt CURRENT")
 	if err := os.WriteFile(currentPath, corrupt, 0o600); err != nil {
 		t.Fatal(err)
@@ -127,7 +133,7 @@ func TestSetCurrentGenerationRejectsMissingCurrentManifestWithoutPublishing(t *t
 	ctx := context.Background()
 	root := t.TempDir()
 	generations := saveTestGenerations(t, ctx, root, newTestIndex(t), 2)
-	l := storagefiles.NewLayout(root)
+	l := storage.NewLayout(root)
 	currentData, err := os.ReadFile(l.Current)
 	if err != nil {
 		t.Fatal(err)

@@ -11,7 +11,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 )
 
 func TestSaveRejectsIndependentIndexLineage(t *testing.T) {
@@ -59,7 +58,7 @@ func TestSaveChecksExpectedGenerationBeforeSegmentObjects(t *testing.T) {
 	addTestSegment(t, ctx, idx)
 	saveTestGenerations(t, ctx, root, idx, 1)
 
-	l := storagefiles.NewLayout(root)
+	l := storage.NewLayout(root)
 	entries, err := os.ReadDir(l.Segments)
 	if err != nil {
 		t.Fatal(err)
@@ -95,18 +94,18 @@ func TestSaveWithStaleGenerationDoesNotCreateStorageRoot(t *testing.T) {
 func TestSaveFailureBeforeCurrentReplacementKeepsPreviousGeneration(t *testing.T) {
 	tests := []struct {
 		name       string
-		checkpoint storagefiles.Checkpoint
+		checkpoint storage.Checkpoint
 	}{
-		{name: "write vectors", checkpoint: storagefiles.CheckpointWriteVectors},
-		{name: "write graph", checkpoint: storagefiles.CheckpointWriteGraph},
-		{name: "sync segment", checkpoint: storagefiles.CheckpointSyncSegment},
-		{name: "rename segment", checkpoint: storagefiles.CheckpointRenameSegment},
-		{name: "write state", checkpoint: storagefiles.CheckpointWriteState},
-		{name: "write manifest", checkpoint: storagefiles.CheckpointWriteManifest},
-		{name: "generation fsync", checkpoint: storagefiles.CheckpointSyncGeneration},
-		{name: "rename generation", checkpoint: storagefiles.CheckpointRenameGeneration},
-		{name: "write CURRENT", checkpoint: storagefiles.CheckpointWriteCurrent},
-		{name: "CURRENT rename", checkpoint: storagefiles.CheckpointReplaceCurrent},
+		{name: "write vectors", checkpoint: storage.CheckpointWriteVectors},
+		{name: "write graph", checkpoint: storage.CheckpointWriteGraph},
+		{name: "sync segment", checkpoint: storage.CheckpointSyncSegment},
+		{name: "rename segment", checkpoint: storage.CheckpointRenameSegment},
+		{name: "write state", checkpoint: storage.CheckpointWriteState},
+		{name: "write manifest", checkpoint: storage.CheckpointWriteManifest},
+		{name: "generation fsync", checkpoint: storage.CheckpointSyncGeneration},
+		{name: "rename generation", checkpoint: storage.CheckpointRenameGeneration},
+		{name: "write CURRENT", checkpoint: storage.CheckpointWriteCurrent},
+		{name: "CURRENT rename", checkpoint: storage.CheckpointReplaceCurrent},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -121,12 +120,12 @@ func TestSaveFailureBeforeCurrentReplacementKeepsPreviousGeneration(t *testing.T
 			addTestDocumentSegment(t, ctx, idx, "doc-2", []float32{3, 4})
 
 			failed := errors.New("injected save failure")
-			cfg, err := storagefiles.NewSettings(storagefiles.Limits{})
+			cfg, err := storage.NewSettings(storage.Limits{})
 			if err != nil {
 				t.Fatal(err)
 			}
 			cfg.Checkpoints = testCheckpoints(saveFaultInjector{
-				beforeStep: func(checkpoint storagefiles.Checkpoint) error {
+				beforeStep: func(checkpoint storage.Checkpoint) error {
 					if checkpoint == tt.checkpoint {
 						return failed
 					}
@@ -138,10 +137,7 @@ func TestSaveFailureBeforeCurrentReplacementKeepsPreviousGeneration(t *testing.T
 				t.Fatalf("saveCommitted() error = %v, want injected failure", err)
 			}
 
-			head, err := storage.NewCurrentFile(
-				storagefiles.NewLayout(root),
-				cfg,
-			).Read(ctx)
+			head, err := readTestCurrentHead(ctx, root, cfg)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -171,13 +167,13 @@ func TestSaveRetrySkipsInstalledOrphanGeneration(t *testing.T) {
 	previous := saveTestGenerations(t, ctx, root, idx, 1)[0]
 
 	failed := errors.New("after generation rename")
-	cfg, err := storagefiles.NewSettings(storagefiles.Limits{})
+	cfg, err := storage.NewSettings(storage.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg.Checkpoints = testCheckpoints(saveFaultInjector{
-		afterStep: func(checkpoint storagefiles.Checkpoint) error {
-			if checkpoint == storagefiles.CheckpointRenameGeneration {
+		afterStep: func(checkpoint storage.Checkpoint) error {
+			if checkpoint == storage.CheckpointRenameGeneration {
 				return failed
 			}
 			return nil
@@ -199,12 +195,12 @@ func TestSaveRetrySkipsInstalledOrphanGeneration(t *testing.T) {
 func TestSaveFailureAfterCurrentReplacementIsIndeterminate(t *testing.T) {
 	tests := []struct {
 		name   string
-		before storagefiles.Checkpoint
-		after  storagefiles.Checkpoint
+		before storage.Checkpoint
+		after  storage.Checkpoint
 	}{
-		{name: "after CURRENT replacement", after: storagefiles.CheckpointReplaceCurrent},
-		{name: "before root sync", before: storagefiles.CheckpointSyncRoot},
-		{name: "after root sync", after: storagefiles.CheckpointSyncRoot},
+		{name: "after CURRENT replacement", after: storage.CheckpointReplaceCurrent},
+		{name: "before root sync", before: storage.CheckpointSyncRoot},
+		{name: "after root sync", after: storage.CheckpointSyncRoot},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -216,18 +212,18 @@ func TestSaveFailureAfterCurrentReplacementIsIndeterminate(t *testing.T) {
 			previous := saveTestGenerations(t, ctx, root, idx, 1)[0]
 
 			failed := errors.New("injected committed failure")
-			cfg, err := storagefiles.NewSettings(storagefiles.Limits{})
+			cfg, err := storage.NewSettings(storage.Limits{})
 			if err != nil {
 				t.Fatal(err)
 			}
 			cfg.Checkpoints = testCheckpoints(saveFaultInjector{
-				beforeStep: func(checkpoint storagefiles.Checkpoint) error {
+				beforeStep: func(checkpoint storage.Checkpoint) error {
 					if checkpoint == tt.before {
 						return failed
 					}
 					return nil
 				},
-				afterStep: func(checkpoint storagefiles.Checkpoint) error {
+				afterStep: func(checkpoint storage.Checkpoint) error {
 					if checkpoint == tt.after {
 						return failed
 					}
@@ -256,7 +252,7 @@ func TestSaveRejectsExhaustedGenerationID(t *testing.T) {
 	root := t.TempDir()
 	idx := newTestIndex(t)
 	previous := saveTestGenerations(t, ctx, root, idx, 1)[0]
-	if err := os.Mkdir(storagefiles.NewLayout(root).Generation(math.MaxUint64), 0o700); err != nil {
+	if err := os.Mkdir(storage.NewLayout(root).Generation(math.MaxUint64), 0o700); err != nil {
 		t.Fatal(err)
 	}
 

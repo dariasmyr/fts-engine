@@ -27,10 +27,13 @@ func ReadCurrentMetadata(ctx context.Context, root string, limits Limits) (Store
 	if err != nil {
 		return StoredInfo{}, err
 	}
-	return storage.WithOperationResult(root, storage.Existing, func(operation *storage.Operation) (StoredInfo, error) {
-		persisted, err := storage.OpenCurrentGeneration(ctx, operation.Layout, cfg)
+	return storage.WithOperationResult(root, storage.Existing, cfg, func(operation *storage.Operation) (StoredInfo, error) {
+		persisted, err := operation.ReadCurrentGeneration(ctx)
 		if err != nil {
 			return StoredInfo{}, err
+		}
+		if err := index.ValidateMetadata(ctx, persisted.Metadata.IndexMetadata); err != nil {
+			return StoredInfo{}, storage.MapDomainError(err)
 		}
 		info := StoredInfo{
 			Generation:  Generation{ID: persisted.ID},

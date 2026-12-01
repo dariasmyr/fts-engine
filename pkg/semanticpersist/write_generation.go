@@ -12,9 +12,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/ssta"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/generationstore"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/segment"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
@@ -26,7 +23,7 @@ func writeAndPublishGeneration(
 	segmentIndexes []*hnsw.Index,
 	pipeline *service.PipelineConfig,
 	expectedCurrentGeneration Generation,
-	cfg storagefiles.Settings,
+	cfg storage.Settings,
 ) (Generation, error) {
 	if ctx == nil {
 		return Generation{}, vector.ErrNilContext
@@ -52,14 +49,16 @@ func writeAndPublishGeneration(
 		}
 	}
 
-	return storage.WithOperationResult(root, storage.Prepare, func(operation *storage.Operation) (Generation, error) {
-		l := operation.Layout
-		current, err := storage.OpenCurrentGeneration(ctx, l, cfg)
+	return storage.WithOperationResult(root, storage.Prepare, cfg, func(operation *storage.Operation) (Generation, error) {
+		current, err := operation.ReadCurrentGeneration(ctx)
 		hasCurrent := err == nil
-		if errors.Is(err, ErrCurrentMissing) {
-			err = nil
-		} else if err != nil {
+		if err != nil && !errors.Is(err, ErrCurrentMissing) {
 			return Generation{}, err
+		}
+		if hasCurrent {
+			if err := index.ValidateMetadata(ctx, current.Metadata.IndexMetadata); err != nil {
+				return Generation{}, storage.MapDomainError(err)
+			}
 		}
 		if current.ID != expectedCurrentGeneration.ID {
 			return Generation{}, ErrStaleGeneration
@@ -74,27 +73,30 @@ func writeAndPublishGeneration(
 			return Generation{}, err
 		}
 
-		nextID, err := generationstore.NextID(l)
+		nextID, err := operation.NextGenerationID()
 		if err != nil {
 			return Generation{}, err
 		}
-		segmentRefs, err := storeSegments(ctx, segment.New(l, cfg), segmentIndexes)
-		if err != nil {
-			return Generation{}, err
+		segmentRefs := make([]generationformat.SegmentRef, len(segmentIndexes))
+		for i, graph := range segmentIndexes {
+			ref, err := operation.PutSegment(ctx, graph)
+			if err != nil {
+				return Generation{}, err
+			}
+			segmentRefs[i] = ref
 		}
-		manifestRef, err := generationstore.New(l, cfg).Write(
+		manifestRef, err := operation.InstallGeneration(
 			ctx, nextID, sstaBytes, sstaRef, metadata, segmentRefs,
 		)
 		if err != nil {
 			return Generation{}, err
 		}
-		if err := storage.NewCurrentFile(l, cfg).Publish(ctx, generationformat.Head{
+		if err := operation.PublishCurrent(ctx, generationformat.Head{
 			GenerationID: nextID,
 			ManifestHash: manifestRef.SHA256,
 		}); err != nil {
 			return Generation{}, err
 		}
-		operation.MarkPublished()
 		return Generation{ID: nextID}, nil
 	})
 }
@@ -106,48 +108,31 @@ func validateAndEncodeIndexMetadata(
 	metadata index.IndexMetadata,
 	segmentIndexes []*hnsw.Index,
 	pipeline *service.PipelineConfig,
-	limits storagefiles.Limits,
+	limits storage.Limits,
 ) ([]byte, format.FileRef, error) {
 	record := ssta.IndexState{IndexMetadata: metadata, Pipeline: pipeline}
 	// Check the domain even for a candidate supplied directly to the private
 	// write helper. The SSTA codec enforces separate external budgets.
 	if err := index.ValidateMetadata(ctx, metadata); err != nil {
-		return nil, format.FileRef{}, storagefiles.MapDomainError(err)
+		return nil, format.FileRef{}, storage.MapDomainError(err)
 	}
-	if err := storagefiles.ValidateStoredPipeline(metadata.Config, pipeline); err != nil {
+	if err := storage.ValidateStoredPipeline(metadata.Config, pipeline); err != nil {
 		return nil, format.FileRef{}, err
 	}
 	if len(segmentIndexes) != len(metadata.Segments) {
-		return nil, format.FileRef{}, storagefiles.MapDomainError(index.ErrInvalidSegment)
+		return nil, format.FileRef{}, storage.MapDomainError(index.ErrInvalidSegment)
 	}
 	for i, graph := range segmentIndexes {
 		if err := contextcheck.PeriodicError(ctx, i); err != nil {
 			return nil, format.FileRef{}, err
 		}
 		if err := index.ValidateSegmentCompatibility(graph, metadata.Config, len(metadata.Segments[i].Rows)); err != nil {
-			return nil, format.FileRef{}, storagefiles.MapDomainError(err)
+			return nil, format.FileRef{}, storage.MapDomainError(err)
 		}
-		if err := segment.ValidateLimits(graph, limits); err != nil {
+		if err := storage.ValidateSegmentLimits(graph, limits); err != nil {
 			return nil, format.FileRef{}, err
 		}
 	}
 	data, ref, err := ssta.EncodeState(record, limits.StateConfig())
-	return data, ref, storagefiles.MapFormatError(err)
-}
-
-func storeSegments(
-	ctx context.Context,
-	segments segment.Store,
-	segmentIndexes []*hnsw.Index,
-) ([]generationformat.SegmentRef, error) {
-	segmentRefs := make([]generationformat.SegmentRef, len(segmentIndexes))
-	for i, graph := range segmentIndexes {
-		ref, err := segments.Put(ctx, graph)
-		if err != nil {
-			return nil, err
-		}
-		segmentRefs[i] = ref
-	}
-
-	return segmentRefs, nil
+	return data, ref, storage.MapFormatError(err)
 }

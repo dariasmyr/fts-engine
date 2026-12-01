@@ -4,24 +4,23 @@ import (
 	"errors"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 )
 
 var (
-	ErrCorrupt = storagefiles.ErrCorrupt
+	ErrCorrupt = storage.ErrCorrupt
 
-	ErrUnsupportedVersion = storagefiles.ErrUnsupportedVersion
+	ErrUnsupportedVersion = storage.ErrUnsupportedVersion
 
-	ErrLimitExceeded = storagefiles.ErrLimitExceeded
+	ErrLimitExceeded = storage.ErrLimitExceeded
 
 	ErrCurrentMissing = storage.ErrCurrentMissing
 
-	ErrPathEscape = storagefiles.ErrPathEscape
-	ErrSymlink    = storagefiles.ErrSymlink
+	ErrPathEscape = storage.ErrPathEscape
+	ErrSymlink    = storage.ErrSymlink
 
-	ErrGenerationExists = storagefiles.ErrGenerationExists
+	ErrGenerationExists = storage.ErrGenerationExists
 
-	ErrGenerationExhausted = storagefiles.ErrGenerationExhausted
+	ErrGenerationExhausted = storage.ErrGenerationExhausted
 
 	ErrIndeterminate              = storage.ErrIndeterminate
 	ErrLocked                     = storage.ErrLocked

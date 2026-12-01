@@ -8,7 +8,7 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
 )
 
 func TestLoadBaselineMixedVectorVersions(t *testing.T) {
@@ -34,10 +34,10 @@ func TestLoadBaselineMixedVectorVersions(t *testing.T) {
 		t.Fatalf("unexpected fixture hits: %+v", result.Hits)
 	}
 
-	layout := storagefiles.NewLayout(root)
+	layout := storage.NewLayout(root)
 	readManifest := func(id uint64) generationformat.Manifest {
 		t.Helper()
-		settings, err := storagefiles.NewSettings(storagefiles.Limits{})
+		settings, err := storage.NewSettings(storage.Limits{})
 		if err != nil {
 			t.Fatal(err)
 		}

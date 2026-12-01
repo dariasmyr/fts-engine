@@ -1,4 +1,4 @@
-package storagefiles
+package storage
 
 import (
 	"math"
@@ -28,15 +28,10 @@ type Limits struct {
 	MaxK                 int
 }
 
+// Settings carries the normalized limits and save checkpoints for one operation.
 type Settings struct {
 	Limits      Limits
 	Checkpoints Checkpoints
-}
-
-// StoreConfig binds validated operation settings to a storage layout.
-type StoreConfig struct {
-	Layout   Layout
-	Settings Settings
 }
 
 func NewSettings(limits Limits) (Settings, error) {

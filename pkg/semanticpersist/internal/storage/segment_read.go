@@ -1,4 +1,4 @@
-package segment
+package storage
 
 import (
 	"context"
@@ -6,23 +6,22 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/internal/format"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
 )
 
-func (s Store) Open(
+func (o *Operation) ReadSegment(
 	ctx context.Context,
 	ref generationformat.SegmentRef,
 	config hnsw.Config,
 ) (*hnsw.Index, error) {
-	path, err := s.existingObjectPath(ref)
+	path, err := o.existingObjectPath(ref)
 	if err != nil {
 		return nil, err
 	}
-	limits := s.Settings.Limits
-	vectorsData, err := storagefiles.ReadReferencedFileWithoutHash(
-		filepath.Join(path, storagefiles.VectorsFileName),
+	limits := o.settings.Limits
+	vectorsData, err := readReferencedFileWithoutHash(
+		filepath.Join(path, VectorsFileName),
 		ref.Vectors,
 		min(limits.MaxFileBytes, limits.MaxVectorBytes+matrix.FileOverhead),
 	)
@@ -31,16 +30,16 @@ func (s Store) Open(
 	}
 	vectors, metadata, err := matrix.Decode(ctx, vectorsData, limits.MatrixFormatConfig())
 	if err != nil {
-		return nil, storagefiles.MapFormatError(err)
+		return nil, MapFormatError(err)
 	}
 	if metadata.Size != ref.Vectors.Size || metadata.SHA256 != ref.Vectors.SHA256 {
-		return nil, storagefiles.ErrCorrupt
+		return nil, ErrCorrupt
 	}
 	if vectors == nil {
-		return nil, storagefiles.ErrCorrupt
+		return nil, ErrCorrupt
 	}
-	graphFileData, err := storagefiles.ReadReferencedFileWithoutHash(
-		filepath.Join(path, storagefiles.GraphFileName),
+	graphFileData, err := readReferencedFileWithoutHash(
+		filepath.Join(path, GraphFileName),
 		ref.Graph,
 		min(limits.MaxFileBytes, limits.MaxGraphBytes),
 	)
@@ -62,47 +61,47 @@ func (s Store) Open(
 		config,
 	)
 	if err != nil {
-		return nil, storagefiles.MapFormatError(err)
+		return nil, MapFormatError(err)
 	}
 	if graphMetadata.Size != ref.Graph.Size || graphMetadata.SHA256 != ref.Graph.SHA256 {
-		return nil, storagefiles.ErrCorrupt
+		return nil, ErrCorrupt
 	}
-	if err := ValidateLimits(index, limits); err != nil {
+	if err := ValidateSegmentLimits(index, limits); err != nil {
 		return nil, err
 	}
 	return index, nil
 }
 
-// ValidateLimits applies external storage budgets to an immutable index.
-func ValidateLimits(index *hnsw.Index, limits storagefiles.Limits) error {
+// ValidateSegmentLimits applies external storage budgets to an immutable index.
+func ValidateSegmentLimits(index *hnsw.Index, limits Limits) error {
 	if index.Matrix() == nil {
-		return storagefiles.ErrCorrupt
+		return ErrCorrupt
 	}
 	dimensions := index.Dimensions()
 	length := index.Len()
 	graphStats := index.Stats()
 	if dimensions <= 0 || dimensions > limits.MaxDimensions || length < 0 || length > limits.MaxVectors {
-		return storagefiles.ErrLimitExceeded
+		return ErrLimitExceeded
 	}
 	components, ok := format.CheckedMultiplyUint64(uint64(length), uint64(dimensions))
 	if !ok {
-		return storagefiles.ErrLimitExceeded
+		return ErrLimitExceeded
 	}
 	vectorBytes, ok := format.CheckedMultiplyUint64(components, 4)
 	if !ok || vectorBytes > limits.MaxVectorBytes {
-		return storagefiles.ErrLimitExceeded
+		return ErrLimitExceeded
 	}
 	matrixFileBytes, err := matrix.FileSize(length, dimensions)
 	if err != nil || matrixFileBytes > limits.MaxFileBytes {
-		return storagefiles.ErrLimitExceeded
+		return ErrLimitExceeded
 	}
 	directedLinks, ok := format.CheckedAddUint64(uint64(graphStats.Level0LinkCount), uint64(graphStats.UpperLinkCount))
 	if !ok || directedLinks > limits.MaxGraphLinks {
-		return storagefiles.ErrLimitExceeded
+		return ErrLimitExceeded
 	}
 	graphBytes, err := hnsw.GraphFileSize(graphStats)
 	if err != nil || graphBytes > min(limits.MaxFileBytes, limits.MaxGraphBytes) {
-		return storagefiles.ErrLimitExceeded
+		return ErrLimitExceeded
 	}
 	return nil
 }

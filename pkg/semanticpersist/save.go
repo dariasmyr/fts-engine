@@ -7,7 +7,7 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
@@ -92,29 +92,29 @@ func CommitAndSaveService(ctx context.Context, dir string, svc *service.Service,
 	return commitAndSave(ctx, dir, svc.Commit, &pipeline, *options.ExpectedCurrentGeneration, cfg)
 }
 
-func serviceSaveSettings(svc *service.Service, options SaveOptions) (storagefiles.Settings, service.PipelineConfig, error) {
+func serviceSaveSettings(svc *service.Service, options SaveOptions) (storage.Settings, service.PipelineConfig, error) {
 	cfg, err := saveSettings(options)
 	if err != nil {
-		return storagefiles.Settings{}, service.PipelineConfig{}, err
+		return storage.Settings{}, service.PipelineConfig{}, err
 	}
 	if svc == nil {
-		return storagefiles.Settings{}, service.PipelineConfig{}, ErrCorrupt
+		return storage.Settings{}, service.PipelineConfig{}, ErrCorrupt
 	}
 	contract, ok := svc.Config()
 	if !ok {
-		return storagefiles.Settings{}, service.PipelineConfig{}, service.ErrModelServiceUnavailable
+		return storage.Settings{}, service.PipelineConfig{}, service.ErrModelServiceUnavailable
 	}
 	if options.Pipeline != nil {
-		return storagefiles.Settings{}, service.PipelineConfig{}, fmt.Errorf("%w: a service save uses its own pipeline", ErrImmutableConfigMismatch)
+		return storage.Settings{}, service.PipelineConfig{}, fmt.Errorf("%w: a service save uses its own pipeline", ErrImmutableConfigMismatch)
 	}
 	return cfg, contract.Pipeline, nil
 }
 
-func saveSettings(options SaveOptions) (storagefiles.Settings, error) {
+func saveSettings(options SaveOptions) (storage.Settings, error) {
 	if options.ExpectedCurrentGeneration == nil {
-		return storagefiles.Settings{}, ErrExpectedGenerationRequired
+		return storage.Settings{}, ErrExpectedGenerationRequired
 	}
-	return storagefiles.NewSettings(storagefiles.Limits(options.Limits))
+	return storage.NewSettings(storage.Limits(options.Limits))
 }
 
 func commitAndSave(
@@ -123,7 +123,7 @@ func commitAndSave(
 	commit func(context.Context, ...index.BeforePublish) error,
 	pipeline *service.PipelineConfig,
 	expectedCurrentGeneration Generation,
-	cfg storagefiles.Settings,
+	cfg storage.Settings,
 ) (Generation, error) {
 	if ctx == nil {
 		return Generation{}, vector.ErrNilContext
@@ -165,7 +165,7 @@ func saveCommitted(
 	committedData func(context.Context) (index.IndexMetadata, []*hnsw.Index, error),
 	pipeline *service.PipelineConfig,
 	expectedCurrentGeneration Generation,
-	cfg storagefiles.Settings,
+	cfg storage.Settings,
 ) (Generation, error) {
 	if ctx == nil {
 		return Generation{}, vector.ErrNilContext

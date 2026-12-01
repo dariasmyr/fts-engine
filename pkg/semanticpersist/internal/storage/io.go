@@ -1,4 +1,4 @@
-package storagefiles
+package storage
 
 import (
 	"context"
@@ -12,16 +12,16 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/persistfs"
 )
 
-func ReadRegularFile(path string, limit uint64) ([]byte, error) {
+func readRegularFile(path string, limit uint64) ([]byte, error) {
 	data, err := persistfs.ReadRegularFile(path, limit)
-	return data, MapPersistFSError(err, ErrCorrupt)
+	return data, mapPersistFSError(err)
 }
 
-func ReadReferencedFile(path string, ref format.FileRef, limit uint64) ([]byte, error) {
+func readReferencedFile(path string, ref format.FileRef, limit uint64) ([]byte, error) {
 	return readReferencedFileData(path, ref, limit, true)
 }
 
-func ReadReferencedFileWithoutHash(path string, ref format.FileRef, limit uint64) ([]byte, error) {
+func readReferencedFileWithoutHash(path string, ref format.FileRef, limit uint64) ([]byte, error) {
 	return readReferencedFileData(path, ref, limit, false)
 }
 
@@ -71,7 +71,7 @@ func openReferencedFile(path string, ref format.FileRef, limit uint64) (*os.File
 	return file, nil
 }
 
-func VerifyReferencedFile(ctx context.Context, path string, ref format.FileRef, limit uint64) error {
+func verifyReferencedFile(ctx context.Context, path string, ref format.FileRef, limit uint64) error {
 	file, err := openReferencedFile(path, ref, limit)
 	if err != nil {
 		return err
@@ -121,13 +121,13 @@ func equalSHA256(sum []byte, expected [sha256.Size]byte) bool {
 	return actual == expected
 }
 
-func WriteDataFile(path string, data []byte) error {
+func writeDataFile(path string, data []byte) error {
 	return persistfs.WriteExclusiveFile(path, 0o600, func(writer io.Writer) error {
 		return format.WriteAll(writer, data)
 	})
 }
 
-func WriteTemporaryData(dir, pattern string, data []byte) (string, error) {
+func writeTemporaryData(dir, pattern string, data []byte) (string, error) {
 	return persistfs.WriteTempFile(
 		dir,
 		pattern,

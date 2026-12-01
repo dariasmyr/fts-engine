@@ -3,18 +3,18 @@ package semanticpersist
 import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
 )
 
 // Limits bounds persisted files and decoded data for one operation.
 // Zero fields are replaced by DefaultLimits.
-type Limits storagefiles.Limits
+type Limits storage.Limits
 
 // DefaultLimits returns the validation limits used for zero-valued fields.
-func DefaultLimits() Limits { return Limits(storagefiles.DefaultLimits()) }
+func DefaultLimits() Limits { return Limits(storage.DefaultLimits()) }
 
 // Validate checks the effective limits, using defaults for zero fields.
-func (c Limits) Validate() error { return storagefiles.Limits(c).Validate() }
+func (c Limits) Validate() error { return storage.Limits(c).Validate() }
 
 // SaveOptions configures one save to a storage directory.
 type SaveOptions struct {

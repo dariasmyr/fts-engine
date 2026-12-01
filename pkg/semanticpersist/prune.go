@@ -5,11 +5,9 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/generationstore"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storage/segment"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/storagefiles"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -18,50 +16,41 @@ type PruneResult storage.RemovalCounts
 
 // Prune removes generations outside the retention set, segment objects not
 // reachable from any retained manifest, and recognized save temporary entries.
-// It holds the operation lock for the complete operation.
+// It holds the operation lock throughout. Unknown entries and symlinks are never removed.
 func Prune(ctx context.Context, root string, options PruneOptions) (PruneResult, error) {
-	cfg, err := storagefiles.NewSettings(storagefiles.Limits(options.Limits))
+	cfg, err := storage.NewSettings(storage.Limits(options.Limits))
 	if err != nil {
 		return PruneResult{}, err
 	}
-	return prune(ctx, root, options.RetainGenerations, cfg)
-}
-
-// Unknown entries and symlinks are never removed.
-func prune(
-	ctx context.Context,
-	root string,
-	retainGenerations int,
-	cfg storagefiles.Settings,
-) (PruneResult, error) {
 	if ctx == nil {
 		return PruneResult{}, vector.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
 		return PruneResult{}, err
 	}
-	if root == "" || retainGenerations <= 0 {
+	if root == "" || options.RetainGenerations <= 0 {
 		return PruneResult{}, ErrCorrupt
 	}
-	return storage.WithOperationResult(root, storage.Existing, func(operation *storage.Operation) (PruneResult, error) {
-		return pruneLocked(ctx, operation.Layout, retainGenerations, cfg)
+	return storage.WithOperationResult(root, storage.Existing, cfg, func(operation *storage.Operation) (PruneResult, error) {
+		return pruneLocked(ctx, operation, options.RetainGenerations)
 	})
 }
 
-func pruneLocked(ctx context.Context, l storagefiles.Layout, retainGenerations int, cfg storagefiles.Settings) (PruneResult, error) {
+func pruneLocked(ctx context.Context, operation *storage.Operation, retainGenerations int) (PruneResult, error) {
 	var result PruneResult
 
-	generations := generationstore.New(l, cfg)
-	segments := segment.New(l, cfg)
-	current, err := storage.OpenCurrentGeneration(ctx, l, cfg)
+	current, err := operation.ReadCurrentGeneration(ctx)
 	if err != nil {
 		return result, err
 	}
-	if err := validatePruneGeneration(ctx, current, segments); err != nil {
-		return result, storagefiles.CorruptMissingReference(err)
+	if err := index.ValidateMetadata(ctx, current.Metadata.IndexMetadata); err != nil {
+		return result, storage.MapDomainError(err)
+	}
+	if err := verifyPruneSegments(ctx, operation, current.Manifest.Segments); err != nil {
+		return result, storage.CorruptMissingReference(err)
 	}
 
-	ids, err := generationstore.IDs(l)
+	ids, err := operation.GenerationIDs()
 	if err != nil {
 		return result, err
 	}
@@ -83,9 +72,12 @@ func pruneLocked(ctx context.Context, l storagefiles.Layout, retainGenerations i
 		if len(retained) >= retainGenerations || id >= current.ID {
 			continue
 		}
-		persisted, openErr := generations.Open(ctx, id, nil)
+		persisted, openErr := operation.ReadGeneration(ctx, id, nil)
 		if openErr == nil {
-			openErr = validatePruneGeneration(ctx, persisted, segments)
+			openErr = storage.MapDomainError(index.ValidateMetadata(ctx, persisted.Metadata.IndexMetadata))
+		}
+		if openErr == nil {
+			openErr = verifyPruneSegments(ctx, operation, persisted.Manifest.Segments)
 		}
 		if openErr == nil {
 			retained[id] = struct{}{}
@@ -100,7 +92,7 @@ func pruneLocked(ctx context.Context, l storagefiles.Layout, retainGenerations i
 		}
 	}
 
-	removed, err := storage.RemoveUnretained(ctx, l, retained, reachable)
+	removed, err := operation.RemoveUnretained(ctx, retained, reachable)
 	return PruneResult(removed), err
 }
 
@@ -110,14 +102,14 @@ func addReachable(reachable map[string]struct{}, manifest generationformat.Manif
 	}
 }
 
-func validatePruneGeneration(ctx context.Context, persisted generationstore.Descriptor, store segment.Store) error {
-	for i, ref := range persisted.Manifest.Segments {
+func verifyPruneSegments(ctx context.Context, operation *storage.Operation, refs []generationformat.SegmentRef) error {
+	for i, ref := range refs {
 		if i%16 == 0 {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 		}
-		if err := store.Verify(ctx, ref); err != nil {
+		if err := operation.VerifyAndSyncSegmentFiles(ctx, ref); err != nil {
 			return err
 		}
 	}
