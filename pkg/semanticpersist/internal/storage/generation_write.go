@@ -28,8 +28,7 @@ func (o *Operation) InstallGeneration(
 	if err := validateMatrixReferences(ctx, metadata, segments); err != nil {
 		return generationformat.FileRef{}, err
 	}
-	manifestPreview := generationformat.Manifest{GenerationID: id, Segments: segments}
-	if err := validateManifestObjectRefs(manifestPreview); err != nil {
+	if err := validateSegmentRefs(segments); err != nil {
 		return generationformat.FileRef{}, err
 	}
 	layout, limits, checkpoints := o.layout, o.settings.Limits, o.settings.Checkpoints

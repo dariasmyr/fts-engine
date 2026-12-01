@@ -47,8 +47,13 @@ func verifyReferencedFile(ctx context.Context, path string, ref format.FileRef, 
 	buffer := make([]byte, 64<<10)
 	reader := contextReader{ctx: ctx, reader: io.LimitReader(file, int64(ref.Size)+1)}
 	written, copyErr := io.CopyBuffer(hash, reader, buffer)
-	if copyErr == nil && (uint64(written) != ref.Size || !equalSHA256(hash.Sum(nil), ref.SHA256)) {
-		copyErr = ErrCorrupt
+	if copyErr == nil {
+		var digest [sha256.Size]byte
+		// Sum appends the digest to the provided storage instead of allocating it.
+		hash.Sum(digest[:0])
+		if uint64(written) != ref.Size || digest != ref.SHA256 {
+			copyErr = ErrCorrupt
+		}
 	}
 	if copyErr == nil {
 		copyErr = file.Sync()
@@ -77,15 +82,6 @@ func CorruptMissingReference(err error) error {
 		return ErrCorrupt
 	}
 	return err
-}
-
-func equalSHA256(sum []byte, expected [sha256.Size]byte) bool {
-	if len(sum) != sha256.Size {
-		return false
-	}
-	var actual [sha256.Size]byte
-	copy(actual[:], sum)
-	return actual == expected
 }
 
 // writeFile exposes the codec's identity only after sync and close succeed.

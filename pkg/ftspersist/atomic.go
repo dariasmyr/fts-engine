@@ -50,7 +50,7 @@ func saveAtomicWithOptions(path string, opts SaveOptions, write func(w io.Writer
 	}
 	defer os.Remove(tmpPath)
 
-	if err = persistfs.Replace(tmpPath, path); err != nil {
+	if err = os.Rename(tmpPath, path); err != nil {
 		return fmt.Errorf("ftspersist: save atomic: rename temp file: %w", err)
 	}
 	if opts.SyncFile {

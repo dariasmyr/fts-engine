@@ -13,6 +13,23 @@ func TestBenchmarksModuleMatchesRootMajorVersion(t *testing.T) {
 	}
 }
 
+func TestImportRulesAllowSharedContextcheck(t *testing.T) {
+	t.Parallel()
+
+	for _, rule := range importRules {
+		t.Run(rule.ownerDescription, func(t *testing.T) {
+			t.Parallel()
+			pkg := listedPackage{
+				ImportPath: strings.TrimSuffix(rule.ownerPrefix, "/") + "/consumer",
+				Imports:    []string{contextcheckPath},
+			}
+			if violations := checkImportRules([]listedPackage{pkg}, rule); len(violations) != 0 {
+				t.Fatalf("checkImportRules() violations = %+v, want none", violations)
+			}
+		})
+	}
+}
+
 func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 	t.Parallel()
 
@@ -127,6 +144,7 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 		{
 			ImportPath: rootModule + "/pkg/semanticpersist/internal/ssta",
 			Imports: []string{
+				contextcheckPath,
 				rootModule + "/internal/format",
 				rootModule + "/pkg/fts",
 				rootModule + "/pkg/semantic/index",
@@ -151,6 +169,18 @@ func TestArchitectureRulesRejectForbiddenEdges(t *testing.T) {
 		to   string
 		rule string
 	}{
+		{
+			name: "contextcheck to another repository package",
+			from: contextcheckPath,
+			to:   rootModule + "/internal/format",
+			rule: "internal/contextcheck",
+		},
+		{
+			name: "contextcheck exception does not include subpackages",
+			from: rootModule + "/pkg/semanticpersist/internal/ssta",
+			to:   contextcheckPath + "/other",
+			rule: "ssta",
+		},
 		{
 			name: "vector to semantic",
 			from: rootModule + "/pkg/vector",

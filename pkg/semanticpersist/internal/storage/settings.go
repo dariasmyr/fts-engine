@@ -145,3 +145,11 @@ func (limits Limits) MatrixFormatConfig() matrix.FileLimits {
 		MaxDimensions: limits.MaxDimensions,
 	}
 }
+
+func (limits Limits) maxVectorFileBytes() uint64 {
+	return min(limits.MaxFileBytes, limits.MaxVectorBytes+matrix.FileOverhead)
+}
+
+func (limits Limits) maxGraphFileBytes() uint64 {
+	return min(limits.MaxFileBytes, limits.MaxGraphBytes)
+}

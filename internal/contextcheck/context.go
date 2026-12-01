@@ -1,4 +1,4 @@
-// Package contextcheck provides bounded context cancellation checks for vector work loops.
+// Package contextcheck provides periodic context cancellation checks for work loops.
 package contextcheck
 
 import "context"

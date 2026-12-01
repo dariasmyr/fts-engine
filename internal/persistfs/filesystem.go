@@ -123,13 +123,6 @@ func SyncDirectory(path string) error {
 	return closeErr
 }
 
-func SyncFile(file *os.File) error {
-	if file == nil {
-		return os.ErrInvalid
-	}
-	return file.Sync()
-}
-
 func SyncRegularFile(path string) error {
 	info, err := os.Lstat(path)
 	if err != nil {

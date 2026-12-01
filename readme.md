@@ -1016,10 +1016,12 @@ go run ./tools/depcheck
 
 `depcheck` is a post-toolchain architecture check. It validates only the repository's stable architecture boundaries:
 
-- `pkg/*` may depend only on `pkg/*` inside this repository
+- `pkg/*` may depend only on `pkg/*` and root `internal/*` inside this repository, subject to package-level rules
 - `examples/*` may import only public `pkg/*`
 - `demo/*` may import only public `pkg/*` and `demo/internal/*`
 - `benchmarks/*` may import only public `pkg/*`, `benchmarks/internal/*`, and `benchmarks/adapters/*`
+
+The shared `internal/contextcheck` package is allowed by `depcheck` wherever Go's `internal` visibility permits it. The package itself cannot depend on other repository packages.
 
 `depcheck` does not try to validate every possible external dependency or historical path name. Its scope is the permanent internal module and package boundary policy.
 

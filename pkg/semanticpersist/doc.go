@@ -13,9 +13,10 @@
 //
 // [Load] without a client returns only the raw index. With a matching client,
 // it returns only the model-backed service, without exposing its mutable index.
-// Neither result retains filesystem resources. [ReadCurrentMetadata] reads the
-// stored contract without an embedding client or opening segment objects. It
-// still decodes the complete semantic state, so its cost grows with the rows.
+// Both results are fully in memory: search does not reopen persisted files.
+// [ReadCurrentMetadata] reads the stored contract without an embedding client
+// or opening segment objects. It still decodes the complete semantic state,
+// so its cost grows with the rows.
 //
 // The first generation fixes the index identity, complete index.Config, optional
 // PipelineConfig, and raw/model-backed persistence mode for a root. Later writes
@@ -95,6 +96,11 @@
 //
 // This allows Save to leave an orphan generation after a crash without
 // making partially saved state visible.
+//
+// Vectors, graphs, and index metadata are encoded in bounded blocks. The
+// filesystem writer flushes buffered output, syncs and closes each file before
+// it can be referenced by a generation or installed as CURRENT. Directory
+// installation and directory sync are separate steps under the root lock.
 //
 // # Loading
 //

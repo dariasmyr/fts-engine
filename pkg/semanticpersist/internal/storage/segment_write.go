@@ -107,7 +107,7 @@ func (o *Operation) writeVectors(ctx context.Context, path string, source *matri
 	if err != nil {
 		return generationformat.FileRef{}, err
 	}
-	if ref.Size > limits.MaxFileBytes || ref.Size > limits.MaxVectorBytes+matrix.FileOverhead {
+	if ref.Size > limits.maxVectorFileBytes() {
 		return generationformat.FileRef{}, ErrLimitExceeded
 	}
 	return ref, nil
@@ -122,7 +122,7 @@ func (o *Operation) writeGraph(ctx context.Context, path string, index *hnsw.Ind
 		return generationformat.FileRef{}, err
 	}
 	limits := o.settings.Limits
-	if ref.Size > min(limits.MaxFileBytes, limits.MaxGraphBytes) {
+	if ref.Size > limits.maxGraphFileBytes() {
 		return generationformat.FileRef{}, ErrLimitExceeded
 	}
 	return ref, nil

@@ -61,15 +61,11 @@ func writeAndClose(file *os.File, options TempFileOptions, write func(io.Writer)
 		}
 	}
 	if options.Sync {
-		if err := SyncFile(file); err != nil {
+		if err := file.Sync(); err != nil {
 			return "sync", err
 		}
 	}
 	return "", nil
-}
-
-func Replace(source, destination string) error {
-	return os.Rename(source, destination)
 }
 
 type thresholdBufferedWriter struct {

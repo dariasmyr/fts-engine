@@ -21,6 +21,8 @@ type Descriptor struct {
 
 // ReadGeneration checks wire files, budgets, and the metadata header. It does
 // not open segment objects or validate domain rules that require scanning rows.
+// ReadCurrentGeneration classifies a missing generation or manifest as corrupt;
+// an explicit lookup leaves these errors as os.ErrNotExist.
 func (o *Operation) ReadGeneration(ctx context.Context, id uint64, expectedHash *[sha256.Size]byte) (Descriptor, error) {
 	if err := ctx.Err(); err != nil {
 		return Descriptor{}, err
@@ -28,16 +30,10 @@ func (o *Operation) ReadGeneration(ctx context.Context, id uint64, expectedHash 
 	layout, limits := o.layout, o.settings.Limits
 	generationPath := layout.Generation(id)
 	if err := validateDirectory(generationPath); err != nil {
-		if expectedHash != nil {
-			err = CorruptMissingReference(err)
-		}
 		return Descriptor{}, err
 	}
 	manifestData, err := readRegularFile(layout.Manifest(id), limits.MaxFileBytes)
 	if err != nil {
-		if expectedHash != nil {
-			err = CorruptMissingReference(err)
-		}
 		return Descriptor{}, err
 	}
 	hash := sha256.Sum256(manifestData)
@@ -51,7 +47,7 @@ func (o *Operation) ReadGeneration(ctx context.Context, id uint64, expectedHash 
 	if manifest.GenerationID != id {
 		return Descriptor{}, ErrCorrupt
 	}
-	if err := validateManifestObjectRefs(manifest); err != nil {
+	if err := validateSegmentRefs(manifest.Segments); err != nil {
 		return Descriptor{}, err
 	}
 	if err := validateOpenReferences(uint64(len(manifestData)), manifest, 0, limits); err != nil {

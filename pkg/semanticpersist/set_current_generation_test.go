@@ -56,10 +56,23 @@ func TestSetCurrentGenerationReturnsNotExistForMissingCandidate(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
 	current := saveTestGenerations(t, ctx, root, newTestIndex(t), 1)[0]
-	err := SetCurrentGeneration(ctx, root, SetCurrentGenerationOptions{Generation: Generation{ID: current.ID + 1}})
-	if !errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrCorrupt) {
-		t.Fatalf("SetCurrentGeneration() error = %v, want os.ErrNotExist without ErrCorrupt", err)
+	assertMissing := func(t *testing.T, id uint64) {
+		t.Helper()
+		err := SetCurrentGeneration(ctx, root, SetCurrentGenerationOptions{Generation: Generation{ID: id}})
+		if !errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrCorrupt) {
+			t.Fatalf("SetCurrentGeneration() error = %v, want os.ErrNotExist without ErrCorrupt", err)
+		}
 	}
+	t.Run("missing directory", func(t *testing.T) {
+		assertMissing(t, current.ID+1)
+	})
+	t.Run("missing manifest", func(t *testing.T) {
+		id := current.ID + 2
+		if err := os.Mkdir(storage.NewLayout(root).Generation(id), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		assertMissing(t, id)
+	})
 }
 
 func TestSetCurrentGenerationRejectsDifferentIndexLineage(t *testing.T) {

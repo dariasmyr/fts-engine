@@ -16,6 +16,7 @@ const (
 	rootModule       = "github.com/dariasmyr/fts-engine/v2"
 	demoModule       = "github.com/dariasmyr/fts-engine/demo"
 	benchmarksModule = "github.com/dariasmyr/fts-engine/v2/benchmarks"
+	contextcheckPath = rootModule + "/internal/contextcheck"
 )
 
 type listedPackage struct {
@@ -85,7 +86,7 @@ var importRules = []importRule{
 }
 
 var architectureRules = []architectureRule{
-	repositoryRule(rootModule + "/internal/contextcheck"),
+	repositoryRule(contextcheckPath),
 	repositoryRule(rootModule + "/internal/fnv"),
 	repositoryRule(rootModule + "/internal/format"),
 	repositoryRule(rootModule+"/internal/ordinalset", rootModule+"/pkg/vector"),
@@ -148,7 +149,6 @@ var architectureRules = []architectureRule{
 		owner:                     rootModule + "/pkg/semantic/index",
 		restrictRepositoryImports: true,
 		allowedRepositoryImports: []string{
-			rootModule + "/internal/contextcheck",
 			rootModule + "/internal/ordinalset",
 			rootModule + "/pkg/fts",
 			rootModule + "/pkg/vector",
@@ -198,7 +198,6 @@ var architectureRules = []architectureRule{
 	},
 	repositoryRule(
 		rootModule+"/pkg/semanticpersist",
-		rootModule+"/internal/contextcheck",
 		rootModule+"/internal/format",
 		rootModule+"/pkg/embedding",
 		rootModule+"/pkg/semantic/index",
@@ -210,7 +209,6 @@ var architectureRules = []architectureRule{
 	),
 	repositoryRule(
 		rootModule+"/pkg/semanticpersist/internal/storage",
-		rootModule+"/internal/contextcheck",
 		rootModule+"/internal/format",
 		rootModule+"/internal/persistfs",
 		rootModule+"/pkg/semantic/index",
@@ -245,7 +243,6 @@ var architectureRules = []architectureRule{
 		owner:                     rootModule + "/pkg/vector/matrix",
 		restrictRepositoryImports: true,
 		allowedRepositoryImports: []string{
-			rootModule + "/internal/contextcheck",
 			rootModule + "/internal/format",
 			rootModule + "/pkg/vector",
 		},
@@ -371,7 +368,7 @@ func checkImportRules(pkgs []listedPackage, rule importRule) []violation {
 }
 
 func allowedImport(imp string, allowedPrefixes []string) bool {
-	if imp == "C" || !strings.HasPrefix(imp, rootModule) {
+	if imp == "C" || imp == contextcheckPath || !strings.HasPrefix(imp, rootModule) {
 		return true
 	}
 	for _, allowedPrefix := range allowedPrefixes {
@@ -418,7 +415,8 @@ func architectureImportAllowed(rule architectureRule, imp string) bool {
 			return false
 		}
 	}
-	if !rule.restrictRepositoryImports || !packageMatches(imp, rootModule) {
+	// contextcheck is a shared leaf utility, regardless of the caller's layer.
+	if !rule.restrictRepositoryImports || imp == contextcheckPath || !packageMatches(imp, rootModule) {
 		return true
 	}
 	for _, allowed := range rule.allowedRepositoryImports {

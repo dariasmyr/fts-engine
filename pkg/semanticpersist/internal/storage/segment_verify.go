@@ -6,7 +6,6 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/internal/persistfs"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist/internal/generationformat"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
 )
 
 func (o *Operation) VerifyAndSyncSegmentFiles(ctx context.Context, ref generationformat.SegmentRef) error {
@@ -19,7 +18,7 @@ func (o *Operation) VerifyAndSyncSegmentFiles(ctx context.Context, ref generatio
 		ctx,
 		filepath.Join(path, VectorsFileName),
 		ref.Vectors,
-		min(limits.MaxFileBytes, limits.MaxVectorBytes+matrix.FileOverhead),
+		limits.maxVectorFileBytes(),
 	); err != nil {
 		return err
 	}
@@ -27,7 +26,7 @@ func (o *Operation) VerifyAndSyncSegmentFiles(ctx context.Context, ref generatio
 		ctx,
 		filepath.Join(path, GraphFileName),
 		ref.Graph,
-		min(limits.MaxFileBytes, limits.MaxGraphBytes),
+		limits.maxGraphFileBytes(),
 	); err != nil {
 		return err
 	}

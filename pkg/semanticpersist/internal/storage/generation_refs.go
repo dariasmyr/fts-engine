@@ -26,9 +26,10 @@ func validateOpenReferences(manifestBytes uint64, value generationformat.Manifes
 		return ErrLimitExceeded
 	}
 	estimate := manifestBytes
+	vectorsLimit, graphLimit := limits.maxVectorFileBytes(), limits.maxGraphFileBytes()
 	components := []struct{ size, multiplier uint64 }{{value.MetadataRef.Size, 16}}
 	for _, segment := range value.Segments {
-		if segment.Vectors.Size > min(limits.MaxFileBytes, limits.MaxVectorBytes+matrix.FileOverhead) || segment.Graph.Size > min(limits.MaxFileBytes, limits.MaxGraphBytes) {
+		if segment.Vectors.Size > vectorsLimit || segment.Graph.Size > graphLimit {
 			return ErrLimitExceeded
 		}
 		components = append(
@@ -61,8 +62,8 @@ func validateOpenReferences(manifestBytes uint64, value generationformat.Manifes
 	return nil
 }
 
-func validateManifestObjectRefs(manifest generationformat.Manifest) error {
-	for _, ref := range manifest.Segments {
+func validateSegmentRefs(refs []generationformat.SegmentRef) error {
+	for _, ref := range refs {
 		if !validSegmentRef(ref) {
 			return ErrCorrupt
 		}

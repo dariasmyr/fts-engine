@@ -72,7 +72,9 @@ func (o *Operation) publishCurrent(ctx context.Context, head generationformat.He
 	if err := checkpoints.Before(ctx, CheckpointReplaceCurrent); err != nil {
 		return err
 	}
-	if err := AtomicReplace(name, layout.Current); err != nil {
+	// An Operation can only be opened on platforms where we support locking
+	// and same-directory atomic rename: Linux, macOS, and FreeBSD.
+	if err := os.Rename(name, layout.Current); err != nil {
 		return fmt.Errorf("semanticpersist: replace CURRENT: %w", err)
 	}
 	o.publishedToStorage = true

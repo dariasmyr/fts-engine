@@ -25,7 +25,7 @@ func (o *Operation) ReadSegment(
 	vectors, err := readFile(
 		filepath.Join(path, VectorsFileName),
 		ref.Vectors,
-		min(limits.MaxFileBytes, limits.MaxVectorBytes+matrix.FileOverhead),
+		limits.maxVectorFileBytes(),
 		func(reader io.Reader) (*matrix.Matrix, error) {
 			vectors, metadata, err := matrix.Read(ctx, reader, ref.Vectors.Size, limits.MatrixFormatConfig())
 			if err != nil {
@@ -44,7 +44,7 @@ func (o *Operation) ReadSegment(
 	if vectors == nil {
 		return nil, ErrCorrupt
 	}
-	graphLimit := min(limits.MaxFileBytes, limits.MaxGraphBytes)
+	graphLimit := limits.maxGraphFileBytes()
 	graphLimits := hnsw.DecodeLimits{
 		MaxGraphBytes: graphLimit, MaxVectorBytes: limits.MaxVectorBytes, MaxLinks: limits.MaxGraphLinks,
 		MaxDimensions: limits.MaxDimensions, MaxVectors: limits.MaxVectors,
@@ -101,7 +101,7 @@ func ValidateSegmentLimits(index *hnsw.Index, limits Limits) error {
 		return ErrLimitExceeded
 	}
 	graphBytes, err := hnsw.GraphFileSize(graphStats)
-	if err != nil || graphBytes > min(limits.MaxFileBytes, limits.MaxGraphBytes) {
+	if err != nil || graphBytes > limits.maxGraphFileBytes() {
 		return ErrLimitExceeded
 	}
 	return nil
