@@ -75,9 +75,22 @@ func writeAndPublishGeneration(
 		if err != nil {
 			return Generation{}, err
 		}
+		// Segment order follows vector IDs, not necessarily segment IDs. This
+		// operation-local lookup only selects candidates; PutSegment proves identity.
+		currentRefs := make(map[index.SegmentID]int, len(current.Metadata.Segments))
+		for i, segment := range current.Metadata.Segments {
+			if err := contextcheck.PeriodicError(ctx, i); err != nil {
+				return Generation{}, err
+			}
+			currentRefs[segment.ID] = i
+		}
 		segmentRefs := make([]generationformat.SegmentRef, len(segmentIndexes))
 		for i, graph := range segmentIndexes {
-			ref, err := operation.PutSegment(ctx, graph)
+			var candidate generationformat.SegmentRef
+			if position, ok := currentRefs[metadata.Segments[i].ID]; ok {
+				candidate = current.Manifest.Segments[position]
+			}
+			ref, err := operation.PutSegment(ctx, graph, candidate)
 			if err != nil {
 				return Generation{}, err
 			}

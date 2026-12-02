@@ -56,11 +56,15 @@
 //   - graph.bin contains the HNSW graph.
 //
 // Segment objects are content-addressed and may be reused by multiple
-// generations. A save encodes each segment into a temporary directory to
-// determine its content address. If an object already exists at that address,
-// the save verifies its files and discards the temporary copy. Otherwise it
-// installs the new object. Legacy SVEC v2 files remain readable; a subsequent
-// save encodes their matrices as SVEC v3 without changing older generations.
+// generations. If CURRENT references a segment with the same logical ID, a
+// save computes the sizes and hashes of the candidate's encoded files without
+// writing them. When both refs match, the save verifies the existing files
+// without syncing them again. A missing or corrupt matching object fails the
+// save. Without a match, the save writes a temporary object and installs it
+// at its content address, or verifies and syncs the existing object there
+// and discards the temporary copy.
+// Legacy SVEC v2 files remain readable; a subsequent save encodes their
+// matrices as SVEC v3 without changing older generations.
 //
 // A generation represents one complete committed snapshot. Its manifest
 // references the segment objects and the index metadata file.
@@ -156,6 +160,10 @@
 //
 // All saves, SetCurrentGeneration, and Prune sync changed files and affected
 // directories before they return successfully.
+//
+// Saves assume that unchanged segment objects referenced by CURRENT are already
+// durable. When importing a copied or externally restored root, ensure that
+// its files and directories are durable before using it for saves.
 //
 // # Integrity
 //

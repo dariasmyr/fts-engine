@@ -25,7 +25,8 @@ func readFile[T any](path string, ref format.FileRef, limit uint64, decode func(
 		return zero, err
 	}
 	// Retain the read-only close policy: a close error does not replace the
-	// result of reading. verifyReferencedFile reports close/sync errors.
+	// result of reading. verifyReferencedFile reports close errors (and sync
+	// errors if requested).
 	defer file.Close()
 	return decode(io.LimitReader(file, int64(ref.Size)+1))
 }
@@ -38,7 +39,7 @@ func openReferencedFile(path string, ref format.FileRef, limit uint64) (*os.File
 	return file, CorruptMissingReference(mapPersistFSError(err))
 }
 
-func verifyReferencedFile(ctx context.Context, path string, ref format.FileRef, limit uint64) error {
+func verifyReferencedFile(ctx context.Context, path string, ref format.FileRef, limit uint64, mode segmentVerification) error {
 	file, err := openReferencedFile(path, ref, limit)
 	if err != nil {
 		return err
@@ -55,7 +56,7 @@ func verifyReferencedFile(ctx context.Context, path string, ref format.FileRef, 
 			copyErr = ErrCorrupt
 		}
 	}
-	if copyErr == nil {
+	if copyErr == nil && mode == verifyAndSync {
 		copyErr = file.Sync()
 	}
 	closeErr := file.Close()

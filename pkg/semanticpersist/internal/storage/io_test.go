@@ -32,10 +32,6 @@ func TestReferencedFileOperations(t *testing.T) {
 	if string(got) != string(data) {
 		t.Fatalf("data = %q, want %q", got, data)
 	}
-	if err := verifyReferencedFile(context.Background(), path, ref, ref.Size); err != nil {
-		t.Fatal(err)
-	}
-
 	tests := []struct {
 		name  string
 		path  string
@@ -43,6 +39,7 @@ func TestReferencedFileOperations(t *testing.T) {
 		limit uint64
 		want  error
 	}{
+		{name: "matching ref", path: path, ref: ref, limit: ref.Size},
 		{name: "missing", path: filepath.Join(dir, "missing"), ref: ref, limit: ref.Size, want: ErrCorrupt},
 		{name: "oversized reference", path: path, ref: ref, limit: ref.Size - 1, want: ErrLimitExceeded},
 		{name: "zero reference", path: path, ref: format.FileRef{}, limit: ref.Size, want: ErrLimitExceeded},
@@ -53,8 +50,10 @@ func TestReferencedFileOperations(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if err := verifyReferencedFile(context.Background(), tt.path, tt.ref, tt.limit); !errors.Is(err, tt.want) {
-				t.Fatalf("verifyReferencedFile() error = %v, want %v", err, tt.want)
+			for _, mode := range []segmentVerification{verifyOnly, verifyAndSync} {
+				if err := verifyReferencedFile(t.Context(), tt.path, tt.ref, tt.limit, mode); !errors.Is(err, tt.want) {
+					t.Fatalf("verifyReferencedFile(sync=%t) error = %v, want %v", mode, err, tt.want)
+				}
 			}
 		})
 	}
@@ -74,13 +73,13 @@ func TestReferencedFileRejectsSymlinkAndCancellation(t *testing.T) {
 	if err := os.Symlink(path, symlink); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyReferencedFile(context.Background(), symlink, ref, ref.Size); !errors.Is(err, ErrSymlink) {
+	if err := verifyReferencedFile(t.Context(), symlink, ref, ref.Size, verifyOnly); !errors.Is(err, ErrSymlink) {
 		t.Fatalf("symlink error = %v, want ErrSymlink", err)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := verifyReferencedFile(ctx, path, ref, ref.Size); !errors.Is(err, context.Canceled) {
+	if err := verifyReferencedFile(ctx, path, ref, ref.Size, verifyOnly); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled error = %v, want context.Canceled", err)
 	}
 }
