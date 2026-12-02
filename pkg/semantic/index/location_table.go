@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 // locationTable maps a stable VectorID to its current physical location. A
@@ -63,6 +64,30 @@ func (t locationTable) withChanges(
 		n++
 	}
 	return result, nil
+}
+
+// withReplacement keeps untouched locations and relocates rows belonging to
+// the selected range. The published table is never modified.
+func (t locationTable) withReplacement(ctx context.Context, replacement *segment) (locationTable, error) {
+	result := make(locationTable, len(t))
+	n := 0
+	for id, location := range t {
+		if err := contextcheck.PeriodicError(ctx, n); err != nil {
+			return nil, err
+		}
+		result[id] = location
+		n++
+	}
+	for ordinal, row := range replacement.rows {
+		if err := contextcheck.PeriodicError(ctx, ordinal); err != nil {
+			return nil, err
+		}
+		if previous, ok := t.get(row.VectorID); !ok || previous.segment == replacement.id {
+			return nil, ErrInternalState
+		}
+		result[row.VectorID] = vectorLocation{segment: replacement.id, ordinal: vector.Ordinal(ordinal)}
+	}
+	return result, ctx.Err()
 }
 
 // set is only for constructing a fresh, unpublished table during restore or

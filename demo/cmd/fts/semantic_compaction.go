@@ -110,7 +110,7 @@ func runSemanticCompaction(
 	startedAt := time.Now()
 	metrics, err := measureSemanticCompaction(
 		ctx,
-		runtimeState.service.Compact,
+		func(ctx context.Context) error { return runtimeState.service.Compact(ctx) },
 		runtimeState.service.Statistics,
 		runtimeState.compaction.ProfilePath,
 	)

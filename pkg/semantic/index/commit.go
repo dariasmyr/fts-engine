@@ -12,8 +12,8 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
 )
 
-// BeforePublish accepts a prepared commit's detached metadata and immutable
-// HNSW indexes before that commit becomes searchable. It runs with mutations
+// BeforePublish accepts a prepared view's detached metadata and immutable
+// HNSW indexes before that view becomes searchable. It runs with mutations
 // blocked and may search the current view, but must not mutate the index, call
 // Commit, or call Compact.
 type BeforePublish func(IndexMetadata, []*hnsw.Index) error
@@ -42,17 +42,27 @@ func (i *Index) Commit(ctx context.Context, beforePublish ...BeforePublish) erro
 	if err != nil {
 		return err
 	}
+	var callback BeforePublish
+	if len(beforePublish) != 0 {
+		callback = beforePublish[0]
+	}
+	return i.acceptCandidate(ctx, candidate, callback)
+}
+
+// acceptCandidate is shared by commit and compaction. The caller holds the
+// mutation gate from preparation through publication.
+func (i *Index) acceptCandidate(ctx context.Context, candidate stateCandidate, beforePublish BeforePublish) error {
 	// Validation boundary: reject any mismatch between the prepared candidate
 	// and the mutable state before invoking a callback with external side effects.
 	if err := i.validateCandidate(candidate); err != nil {
 		return err
 	}
-	if len(beforePublish) != 0 {
-		metadata, indexes, err := i.snapshotCommitCandidate(ctx, candidate)
+	if beforePublish != nil {
+		metadata, indexes, err := i.snapshotCandidate(ctx, candidate)
 		if err != nil {
 			return err
 		}
-		if err := beforePublish[0](metadata, indexes); err != nil {
+		if err := beforePublish(metadata, indexes); err != nil {
 			return err
 		}
 	} else if err := ctx.Err(); err != nil {
@@ -126,10 +136,13 @@ func (i *Index) prepareCommitCandidate(ctx context.Context) (stateCandidate, err
 	}
 	allocatedSegment := pendingSegment != nil
 	if exceedsLifecycleBounds(view, i.config.Operational.Capacity) {
-		if view.liveCount > 0 && state.segmentID == SegmentID(math.MaxUint64) {
-			return stateCandidate{}, ErrSegmentIDExhausted
+		// Auto compaction still selects all segments. The pending graph will
+		// not survive this replacement, so its uncommitted ID can be reused.
+		plan, err := planCompaction(ctx, view, nil)
+		if err != nil {
+			return stateCandidate{}, err
 		}
-		view, locations, allocatedSegment, err = compactView(ctx, view, state.segmentID, hnswConfig)
+		view, locations, allocatedSegment, err = compactView(ctx, view, locations, plan, state.segmentID, hnswConfig)
 		if err != nil {
 			return stateCandidate{}, err
 		}
@@ -171,7 +184,7 @@ func (i *Index) captureCommitState(ctx context.Context) (commitState, error) {
 	}, nil
 }
 
-func (i *Index) snapshotCommitCandidate(
+func (i *Index) snapshotCandidate(
 	ctx context.Context,
 	candidate stateCandidate,
 ) (IndexMetadata, []*hnsw.Index, error) {

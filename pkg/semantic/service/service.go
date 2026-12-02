@@ -259,10 +259,10 @@ func (s *Service) Commit(ctx context.Context, beforePublish ...index.BeforePubli
 	return s.index.Commit(ctx, beforePublish...)
 }
 
-// Compact compacts committed immutable segments in memory. It performs no
-// persistence I/O. Pending mutations must be committed first.
-func (s *Service) Compact(ctx context.Context) error {
-	return s.index.Compact(ctx)
+// Compact compacts committed segments in memory, using the same options as
+// [index.Index.Compact]. Pending mutations must be committed first.
+func (s *Service) Compact(ctx context.Context, options ...index.CompactOptions) error {
+	return s.index.Compact(ctx, options...)
 }
 
 // Statistics returns a snapshot of index counters.

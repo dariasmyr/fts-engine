@@ -115,6 +115,43 @@ func BenchmarkIndexCompact(b *testing.B) {
 	}
 }
 
+func BenchmarkCompactionSelection(b *testing.B) {
+	const segments, rowsPerSegment = 10, 128
+	ctx := b.Context()
+	idx := newBenchmarkIndex(b, segments*rowsPerSegment, segments*rowsPerSegment, segments)
+	for i := range segments {
+		addBenchmarkDocuments(b, idx, i*rowsPerSegment, rowsPerSegment)
+		if err := idx.Commit(ctx); err != nil {
+			b.Fatal(err)
+		}
+	}
+	view, locations := idx.View(), idx.locations
+	nextID, config := idx.nextSegmentID, idx.config.hnswConfig()
+	for _, tt := range []struct {
+		name string
+		ids  []SegmentID
+	}{
+		{name: "partial", ids: []SegmentID{4, 5}},
+		{name: "full"},
+	} {
+		b.Run(tt.name, func(b *testing.B) {
+			var selectedRows int
+			b.ReportAllocs()
+			for b.Loop() {
+				plan, err := planCompaction(b.Context(), view, tt.ids)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if _, _, _, err := compactView(b.Context(), view, locations, plan, nextID, config); err != nil {
+					b.Fatal(err)
+				}
+				selectedRows = plan.live
+			}
+			b.ReportMetric(float64(selectedRows), "built-rows/op")
+		})
+	}
+}
+
 func newBenchmarkIndex(tb testing.TB, maxLive, maxStale, maxSegments int) *Index {
 	tb.Helper()
 	index, err := New(benchmarkConfig(maxLive, maxStale, maxSegments))

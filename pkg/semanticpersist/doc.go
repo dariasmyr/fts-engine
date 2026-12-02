@@ -6,6 +6,8 @@
 // candidate with pending changes before publishing it for search. All four
 // require [SaveOptions.ExpectedCurrentGeneration] and return the newly
 // assigned generation on success.
+// [CompactAndSave] applies the same publication protocol to full or partial
+// compaction of a committed index.
 //
 // Service saves use the service's own model pipeline and reject overrides.
 // Raw index saves accept an optional pipeline as a caller assertion; they

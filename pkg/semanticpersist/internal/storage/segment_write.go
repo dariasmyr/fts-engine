@@ -27,8 +27,10 @@ func (o *Operation) PutSegment(ctx context.Context, index *hnsw.Index, candidate
 			if err := checkpoints.Before(ctx, CheckpointVerifyReusedSegment); err != nil {
 				return generationformat.SegmentRef{}, err
 			}
-			// CURRENT already references this object. Verify its contents, but
-			// rely on the previous publication for durability.
+			// Skip per-segment sync only for objects referenced by CURRENT:
+			// their files and directory must already be durable on this filesystem.
+			// A matching hash proves integrity, not durability; a fresh copy may
+			// still be in the OS page cache. See docs/semantic-incremental-save.md.
 			if err := o.verifySegmentFiles(ctx, candidate, verifyOnly); err != nil {
 				return generationformat.SegmentRef{}, err
 			}
