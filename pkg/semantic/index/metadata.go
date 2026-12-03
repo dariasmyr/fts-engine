@@ -31,13 +31,17 @@ type SegmentMetadata struct {
 	LivenessWords []uint64
 }
 
-// IndexMetadata is the committed domain state that can be checked without
-// opening physical segment indexes.
-type IndexMetadata struct {
+// Revision identifies a revision and its frozen configuration and ID watermarks.
+type Revision struct {
 	ID                   IndexID
 	Config               Config
 	IndexVersion         IndexVersion
 	MaxAllocatedVectorID VectorID
 	NextSegmentID        SegmentID
-	Segments             []SegmentMetadata
+}
+
+// IndexMetadata describes a revision without its physical indexes.
+type IndexMetadata struct {
+	Revision
+	Segments []SegmentMetadata
 }

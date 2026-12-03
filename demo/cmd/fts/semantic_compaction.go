@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist"
+	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
 )
 
 type semanticCompactionMetrics struct {

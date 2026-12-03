@@ -15,10 +15,10 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 )
 
-func TestEncoderEncodeDocument(t *testing.T) {
+func TestPipelineEncodeDocument(t *testing.T) {
 	var gotTexts []string
 	firstVector := []float32{3, 4}
-	encoder := newTestEncoder(t, testEmbeddingClient(t, func(_ context.Context, texts []string) ([][]float32, error) {
+	encoder := newTestPipeline(t, testEmbeddingClient(t, func(_ context.Context, texts []string) ([][]float32, error) {
 		gotTexts = append([]string(nil), texts...)
 		return [][]float32{firstVector, {0, 5}}, nil
 	}))
@@ -51,8 +51,8 @@ func TestEncoderEncodeDocument(t *testing.T) {
 	}
 }
 
-func TestEncoderRejectsEmbeddingCountMismatch(t *testing.T) {
-	encoder := newTestEncoder(t, testEmbeddingClient(t, func(context.Context, []string) ([][]float32, error) {
+func TestPipelineRejectsEmbeddingCountMismatch(t *testing.T) {
+	encoder := newTestPipeline(t, testEmbeddingClient(t, func(context.Context, []string) ([][]float32, error) {
 		return nil, nil
 	}))
 	document := fts.Document{ID: "doc", Fields: map[string]fts.FieldData{"body": {Text: "text"}}}
@@ -73,7 +73,7 @@ func TestEncoderRejectsEmbeddingCountMismatch(t *testing.T) {
 	}
 }
 
-func TestEncoderRejectsMalformedMetadataBeforeEmbedding(t *testing.T) {
+func TestPipelineRejectsMalformedMetadataBeforeEmbedding(t *testing.T) {
 	invalidUTF8 := string([]byte{0xff})
 	tests := []struct {
 		name     string
@@ -95,7 +95,7 @@ func TestEncoderRejectsMalformedMetadataBeforeEmbedding(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			calls := 0
-			encoder := newTestEncoder(t, testEmbeddingClient(t, func(_ context.Context, texts []string) ([][]float32, error) {
+			encoder := newTestPipeline(t, testEmbeddingClient(t, func(_ context.Context, texts []string) ([][]float32, error) {
 				calls++
 				return make([][]float32, len(texts)), nil
 			}))
@@ -109,7 +109,7 @@ func TestEncoderRejectsMalformedMetadataBeforeEmbedding(t *testing.T) {
 	}
 }
 
-func TestNewEncoderRejectsInvalidConfig(t *testing.T) {
+func TestNewPipelineRejectsInvalidConfig(t *testing.T) {
 	t.Parallel()
 
 	client := testEmbeddingClient(t, func(context.Context, []string) ([][]float32, error) {
@@ -120,14 +120,14 @@ func TestNewEncoderRejectsInvalidConfig(t *testing.T) {
 	}
 	type testCase struct {
 		name   string
-		config EncoderConfig
+		config PipelineConfig
 	}
 	tests := []testCase{
-		{name: "nil client", config: EncoderConfig{DocumentLimits: validLimits, QueryLimits: validLimits}},
-		{name: "zero limits", config: EncoderConfig{Client: client}},
+		{name: "nil client", config: PipelineConfig{DocumentLimits: validLimits, QueryLimits: validLimits}},
+		{name: "zero limits", config: PipelineConfig{Client: client}},
 		{
 			name: "embedding budget below one vector",
-			config: EncoderConfig{
+			config: PipelineConfig{
 				Client: client,
 				DocumentLimits: InputLimits{
 					MaxFields: 1, MaxSourceBytes: 16, MaxChunks: 1, MaxEmbeddingBytes: 4,
@@ -139,7 +139,7 @@ func TestNewEncoderRejectsInvalidConfig(t *testing.T) {
 	if strconv.IntSize == 64 {
 		tests = append(tests, testCase{
 			name: "maximum chunks overflow embedding bytes",
-			config: EncoderConfig{
+			config: PipelineConfig{
 				Client: client,
 				DocumentLimits: InputLimits{
 					MaxFields: 1, MaxSourceBytes: 16, MaxChunks: int(^uint(0) >> 1), MaxEmbeddingBytes: 8,
@@ -151,23 +151,23 @@ func TestNewEncoderRejectsInvalidConfig(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := NewEncoder(test.config); !errors.Is(err, ErrInvalidConfig) {
-				t.Fatalf("NewEncoder() error = %v, want ErrInvalidConfig", err)
+			if _, err := NewPipeline(test.config); !errors.Is(err, ErrInvalidConfig) {
+				t.Fatalf("NewPipeline() error = %v, want ErrInvalidConfig", err)
 			}
 			if err := test.config.Validate(); !errors.Is(err, ErrInvalidConfig) {
-				t.Fatalf("EncoderConfig.Validate() error = %v, want ErrInvalidConfig", err)
+				t.Fatalf("PipelineConfig.Validate() error = %v, want ErrInvalidConfig", err)
 			}
 		})
 	}
 }
 
-func TestNewEncoderKeepsIndependentLimits(t *testing.T) {
+func TestNewPipelineKeepsIndependentLimits(t *testing.T) {
 	t.Parallel()
 
 	client := testEmbeddingClient(t, func(context.Context, []string) ([][]float32, error) { return nil, nil })
 	documentLimits := InputLimits{MaxFields: 2, MaxSourceBytes: 64, MaxChunks: 7, MaxEmbeddingBytes: 64}
 	queryLimits := InputLimits{MaxFields: 1, MaxSourceBytes: 32, MaxChunks: 3, MaxEmbeddingBytes: 32}
-	encoder, err := NewEncoder(EncoderConfig{
+	encoder, err := NewPipeline(PipelineConfig{
 		Client: client, DocumentLimits: documentLimits, QueryLimits: queryLimits,
 	})
 	if err != nil {
@@ -178,7 +178,7 @@ func TestNewEncoderKeepsIndependentLimits(t *testing.T) {
 	}
 }
 
-func TestEncoderNumberedDocumentContract(t *testing.T) {
+func TestPipelineNumberedDocumentContract(t *testing.T) {
 	t.Parallel()
 
 	var received []string
@@ -194,7 +194,7 @@ func TestEncoderNumberedDocumentContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	encoder, err := NewEncoder(EncoderConfig{
+	encoder, err := NewPipeline(PipelineConfig{
 		Splitter: splitter, Client: client,
 		DocumentLimits: InputLimits{MaxFields: 2, MaxSourceBytes: 64, MaxChunks: 8, MaxEmbeddingBytes: 64},
 		QueryLimits:    InputLimits{MaxFields: 1, MaxSourceBytes: 64, MaxChunks: 8, MaxEmbeddingBytes: 64},
@@ -227,7 +227,7 @@ func TestEncoderNumberedDocumentContract(t *testing.T) {
 	}
 }
 
-func TestEncoderUsesModelPrefixes(t *testing.T) {
+func TestPipelineUsesModelPrefixes(t *testing.T) {
 	model := embedding.Model{
 		ID: "model", Revision: "digest", Dimensions: 2, ContextTokens: 512,
 		DocumentPrefix: "document: ", QueryPrefix: "query: ",
@@ -245,7 +245,7 @@ func TestEncoderUsesModelPrefixes(t *testing.T) {
 		t.Fatal(err)
 	}
 	limits := InputLimits{MaxFields: 1, MaxSourceBytes: 1024, MaxChunks: 1, MaxEmbeddingBytes: 8}
-	encoder, err := NewEncoder(EncoderConfig{
+	encoder, err := NewPipeline(PipelineConfig{
 		DocumentLimits: limits, QueryLimits: limits, Client: client,
 	})
 	if err != nil {
@@ -269,7 +269,7 @@ func TestEncoderUsesModelPrefixes(t *testing.T) {
 	}
 }
 
-func TestEncoderUsesSplitterForQueries(t *testing.T) {
+func TestPipelineUsesSplitterForQueries(t *testing.T) {
 	var received []string
 	client := testEmbeddingClient(t, func(_ context.Context, texts []string) ([][]float32, error) {
 		received = append(received, texts...)
@@ -283,7 +283,7 @@ func TestEncoderUsesSplitterForQueries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	encoder, err := NewEncoder(EncoderConfig{
+	encoder, err := NewPipeline(PipelineConfig{
 		Splitter: splitter, Client: client,
 		DocumentLimits: InputLimits{MaxFields: 1, MaxSourceBytes: 1024, MaxChunks: 4, MaxEmbeddingBytes: 32},
 		QueryLimits:    InputLimits{MaxFields: 1, MaxSourceBytes: 1024, MaxChunks: 4, MaxEmbeddingBytes: 32},
@@ -332,7 +332,7 @@ func TestEncodeQueryDocumentPreservesFieldAndChunkOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	limits := InputLimits{MaxFields: 2, MaxSourceBytes: 32, MaxChunks: 4, MaxEmbeddingBytes: 32}
-	encoder, err := NewEncoder(EncoderConfig{
+	encoder, err := NewPipeline(PipelineConfig{
 		Splitter: splitter, Client: client, DocumentLimits: limits, QueryLimits: limits,
 	})
 	if err != nil {
@@ -374,10 +374,10 @@ func TestEncodeQueryDocumentPreservesFieldAndChunkOrder(t *testing.T) {
 	}
 }
 
-func TestEncoderUsesSemanticErrorsAndCancellation(t *testing.T) {
+func TestPipelineUsesSemanticErrorsAndCancellation(t *testing.T) {
 	t.Parallel()
 
-	encoder := newTestEncoder(t, testEmbeddingClient(t, func(_ context.Context, texts []string) ([][]float32, error) {
+	encoder := newTestPipeline(t, testEmbeddingClient(t, func(_ context.Context, texts []string) ([][]float32, error) {
 		vectors := make([][]float32, len(texts))
 		for i := range vectors {
 			vectors[i] = []float32{1, 0}
@@ -400,14 +400,14 @@ func TestEncoderUsesSemanticErrorsAndCancellation(t *testing.T) {
 	}
 }
 
-func TestEncoderRejectsInvalidSplitterRange(t *testing.T) {
+func TestPipelineRejectsInvalidSplitterRange(t *testing.T) {
 	t.Parallel()
 
 	client := testEmbeddingClient(t, func(context.Context, []string) ([][]float32, error) {
 		t.Fatal("embedding client called for an invalid range")
 		return nil, nil
 	})
-	encoder, err := NewEncoder(EncoderConfig{
+	encoder, err := NewPipeline(PipelineConfig{
 		DocumentLimits: InputLimits{MaxFields: 1, MaxSourceBytes: 16, MaxChunks: 1, MaxEmbeddingBytes: 8},
 		QueryLimits:    InputLimits{MaxFields: 1, MaxSourceBytes: 16, MaxChunks: 1, MaxEmbeddingBytes: 8},
 		Splitter:       invalidRangeSplitter{},
@@ -424,7 +424,7 @@ func TestEncoderRejectsInvalidSplitterRange(t *testing.T) {
 	}
 }
 
-func TestEncoderConcurrentUse(t *testing.T) {
+func TestPipelineConcurrentUse(t *testing.T) {
 	t.Parallel()
 
 	client := testEmbeddingClient(t, func(_ context.Context, texts []string) ([][]float32, error) {
@@ -434,7 +434,7 @@ func TestEncoderConcurrentUse(t *testing.T) {
 		}
 		return vectors, nil
 	})
-	encoder := newTestEncoder(t, client)
+	encoder := newTestPipeline(t, client)
 
 	const workers = 32
 	var wait sync.WaitGroup
@@ -465,9 +465,9 @@ func testEmbeddingClient(t testing.TB, embed embedding.ClientFunc) embedding.Cli
 	return client
 }
 
-func newTestEncoder(t *testing.T, provider embedding.Client) *Encoder {
+func newTestPipeline(t *testing.T, provider embedding.Client) *Pipeline {
 	t.Helper()
-	encoder, err := NewEncoder(EncoderConfig{
+	encoder, err := NewPipeline(PipelineConfig{
 		DocumentLimits: InputLimits{MaxFields: 4, MaxSourceBytes: 1024, MaxChunks: 4, MaxEmbeddingBytes: 1024},
 		QueryLimits:    InputLimits{MaxFields: 4, MaxSourceBytes: 1024, MaxChunks: 4, MaxEmbeddingBytes: 1024},
 		Client:         provider,

@@ -28,7 +28,7 @@ func BenchmarkEncodeDocumentInputs(b *testing.B) {
 				return rows[:len(texts)], nil
 			})
 			limits := InputLimits{MaxFields: 2, MaxSourceBytes: 4096, MaxChunks: len(rows), MaxEmbeddingBytes: 512}
-			encoder, err := NewEncoder(EncoderConfig{
+			encoder, err := NewPipeline(PipelineConfig{
 				Client: client, Splitter: splitter, DocumentLimits: limits, QueryLimits: limits,
 			})
 			if err != nil {

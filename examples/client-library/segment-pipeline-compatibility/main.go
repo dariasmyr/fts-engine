@@ -6,8 +6,8 @@ import (
 	"os"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	ftspersist "github.com/dariasmyr/fts-engine/v2/pkg/fts/persistence"
 	"github.com/dariasmyr/fts-engine/v2/pkg/ftsbuiltin"
-	"github.com/dariasmyr/fts-engine/v2/pkg/ftspersist"
 	"github.com/dariasmyr/fts-engine/v2/pkg/index/flat"
 	"github.com/dariasmyr/fts-engine/v2/pkg/textproc"
 )

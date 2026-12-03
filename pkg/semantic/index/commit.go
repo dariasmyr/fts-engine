@@ -9,14 +9,14 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 // BeforePublish accepts a prepared view's detached metadata and immutable
 // HNSW indexes before that view becomes searchable. It runs with mutations
 // blocked and may search the current view, but must not mutate the index, call
 // Commit, or call Compact.
-type BeforePublish func(IndexMetadata, []*hnsw.Index) error
+type BeforePublish func(Snapshot) error
 
 // Commit publishes the pending batch in memory. It performs no persistence
 // I/O itself. An optional BeforePublish callback may establish an external
@@ -58,11 +58,11 @@ func (i *Index) acceptCandidate(ctx context.Context, candidate stateCandidate, b
 		return err
 	}
 	if beforePublish != nil {
-		metadata, indexes, err := i.snapshotCandidate(ctx, candidate)
+		snapshot, err := i.snapshotCandidate(ctx, candidate)
 		if err != nil {
 			return err
 		}
-		if err := beforePublish(metadata, indexes); err != nil {
+		if err := beforePublish(snapshot); err != nil {
 			return err
 		}
 	} else if err := ctx.Err(); err != nil {
@@ -187,7 +187,7 @@ func (i *Index) captureCommitState(ctx context.Context) (commitState, error) {
 func (i *Index) snapshotCandidate(
 	ctx context.Context,
 	candidate stateCandidate,
-) (IndexMetadata, []*hnsw.Index, error) {
+) (Snapshot, error) {
 	preconditions := candidate.preconditions
 	nextSegmentID := preconditions.segmentID
 	if candidate.allocatedSegment {
@@ -214,7 +214,7 @@ func buildPendingSegment(
 	if len(pending) == 0 {
 		return nil, nil
 	}
-	builder, err := matrix.NewBuilder(spec.Dimensions(), spec.Metric(), len(pending))
+	builder, err := store.NewMutable(spec.Dimensions(), spec.Metric(), len(pending))
 	if err != nil {
 		return nil, err
 	}
@@ -223,12 +223,12 @@ func buildPendingSegment(
 		if err := contextcheck.PeriodicError(ctx, n); err != nil {
 			return nil, err
 		}
-		if err := builder.AddValue(item.vector); err != nil {
+		if err := builder.AppendValue(item.vector); err != nil {
 			return nil, err
 		}
 		rows[n] = item.row
 	}
-	store, err := builder.Build()
+	store, err := builder.Seal()
 	if err != nil {
 		return nil, err
 	}

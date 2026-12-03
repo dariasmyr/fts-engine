@@ -13,7 +13,7 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/internal/hnswgraph"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 func TestBuildProducesDeterministicValidGraph(t *testing.T) {
@@ -27,7 +27,7 @@ func TestBuildProducesDeterministicValidGraph(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := matrix.New(spec.Dimensions(), spec.Metric(), values)
+	store, err := store.New(spec.Dimensions(), spec.Metric(), values)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestBuildMatchesReversePruningBaselineGraph(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := matrix.New(spec.Dimensions(), spec.Metric(), values)
+	store, err := store.New(spec.Dimensions(), spec.Metric(), values)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestBuildRecallAtTen(t *testing.T) {
 	}
 }
 
-func mustDistanceRows(t *testing.T, matrix *matrix.Matrix, a, b vector.Ordinal) float64 {
+func mustDistanceRows(t *testing.T, matrix *store.Dense, a, b vector.Ordinal) float64 {
 	t.Helper()
 	distance, err := matrix.DistanceRows(a, b)
 	if err != nil {

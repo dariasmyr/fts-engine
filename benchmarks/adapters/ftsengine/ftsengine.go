@@ -8,8 +8,8 @@ import (
 	"sync"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	ftspersist "github.com/dariasmyr/fts-engine/v2/pkg/fts/persistence"
 	"github.com/dariasmyr/fts-engine/v2/pkg/ftsbuiltin"
-	"github.com/dariasmyr/fts-engine/v2/pkg/ftspersist"
 	"github.com/dariasmyr/fts-engine/v2/pkg/ftspreset"
 	"github.com/dariasmyr/fts-engine/v2/pkg/textproc"
 

@@ -3,7 +3,7 @@
 //
 // Use this package when a complete sealed index should be encoded as one
 // io.Writer/io.Reader-backed object. For filesystem persistence with manifests,
-// separate field files, filters, and mmap support, use pkg/ftspersist.
+// separate field files, filters, and mmap support, use pkg/fts/persistence.
 package segmentbundle
 
 import (

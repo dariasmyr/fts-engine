@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 const (
@@ -47,7 +47,7 @@ func BenchmarkReadGraph(b *testing.B) {
 	b.SetBytes(int64(len(data)))
 	b.ResetTimer()
 	for b.Loop() {
-		opened, metadata, err := ReadGraph(context.Background(), data, vectors, vectorRef, limits, config)
+		opened, metadata, err := DecodeGraph(context.Background(), data, vectors, vectorRef, limits, config)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -56,7 +56,7 @@ func BenchmarkReadGraph(b *testing.B) {
 	}
 }
 
-func newGraphBenchmark(b *testing.B) (*Index, *matrix.Matrix, GraphBinding, Config, DecodeLimits) {
+func newGraphBenchmark(b *testing.B) (*Index, *store.Dense, FileRef, Config, DecodeLimits) {
 	b.Helper()
 
 	rows := make([][]float32, benchmarkGraphNodes)
@@ -66,7 +66,7 @@ func newGraphBenchmark(b *testing.B) (*Index, *matrix.Matrix, GraphBinding, Conf
 			rows[row][dimension] = float32((row+1)*(dimension+3)%1009) / 1009
 		}
 	}
-	vectors, err := matrix.New(benchmarkGraphDimensions, vector.MetricL2Squared, rows)
+	vectors, err := store.New(benchmarkGraphDimensions, vector.MetricL2Squared, rows)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func newGraphBenchmark(b *testing.B) (*Index, *matrix.Matrix, GraphBinding, Conf
 	if err != nil {
 		b.Fatal(err)
 	}
-	vectorRef := GraphBinding{
+	vectorRef := FileRef{
 		Size:   uint64(benchmarkGraphNodes * benchmarkGraphDimensions * 4),
 		SHA256: sha256.Sum256([]byte("benchmark vectors")),
 	}

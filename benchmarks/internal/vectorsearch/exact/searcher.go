@@ -8,7 +8,7 @@ import (
 	"fmt"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 var (
@@ -43,14 +43,14 @@ type Result struct {
 // Searcher finds nearest vectors by scanning every eligible row in an immutable
 // canonical vector matrix. It is a correctness baseline for approximate search.
 type Searcher struct {
-	store *matrix.Matrix
+	store *store.Dense
 	spec  vector.Spec
 	maxK  int
 }
 
 // New prepares and copies the complete vector set into an immutable Searcher.
 func New(vectors [][]float32, dimensions int, metric vector.Metric, maxK int) (*Searcher, error) {
-	store, err := matrix.New(dimensions, metric, vectors)
+	store, err := store.New(dimensions, metric, vectors)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +58,7 @@ func New(vectors [][]float32, dimensions int, metric vector.Metric, maxK int) (*
 }
 
 // NewFromMatrix constructs a Searcher over an immutable in-memory matrix.
-func NewFromMatrix(store *matrix.Matrix, maxK int) (*Searcher, error) {
+func NewFromMatrix(store *store.Dense, maxK int) (*Searcher, error) {
 	if store == nil {
 		return nil, ErrInvalidOptions
 	}
@@ -130,7 +130,7 @@ func (s *Searcher) Search(ctx context.Context, query []float32, k int, options O
 func (s *Searcher) Len() int { return s.store.Len() }
 
 // Store returns the immutable matrix used by exhaustive search.
-func (s *Searcher) Store() *matrix.Matrix { return s.store }
+func (s *Searcher) Store() *store.Dense { return s.store }
 
 func allowedCount(rowCount int, filter vector.ResultFilter) (int, error) {
 	if filter == nil {

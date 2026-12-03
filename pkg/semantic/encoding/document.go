@@ -13,7 +13,7 @@ import (
 )
 
 // EncodeDocument prepares a source document for indexing.
-func (e *Encoder) EncodeDocument(ctx context.Context, document fts.Document) ([]index.ChunkEmbedding, error) {
+func (e *Pipeline) EncodeDocument(ctx context.Context, document fts.Document) ([]index.ChunkEmbedding, error) {
 	if ctx == nil {
 		return nil, vector.ErrNilContext
 	}
@@ -46,7 +46,7 @@ func (e *Encoder) EncodeDocument(ctx context.Context, document fts.Document) ([]
 }
 
 // EncodeQueryDocument prepares an advanced structured query document.
-func (e *Encoder) EncodeQueryDocument(
+func (e *Pipeline) EncodeQueryDocument(
 	ctx context.Context,
 	document fts.Document,
 ) ([][]float32, error) {
@@ -72,7 +72,7 @@ type documentInputBatch struct {
 	chunks []documentInput // Only collected when encoding documents for indexing.
 }
 
-func (e *Encoder) documentInputs(
+func (e *Pipeline) documentInputs(
 	ctx context.Context,
 	document fts.Document,
 	limits InputLimits,
@@ -127,7 +127,7 @@ func (e *Encoder) documentInputs(
 			return documentInputBatch{}, fmt.Errorf("%w: chunks exceed %d", ErrInputLimitExceeded, limits.MaxChunks)
 		}
 		text := fieldText(document.Fields[field])
-		ranges, err := splitEncoderText(e.splitter, text)
+		ranges, err := splitPipelineText(e.splitter, text)
 		if err != nil {
 			return documentInputBatch{}, fmt.Errorf("%w: field %q: %w", ErrInvalidDocument, field, err)
 		}

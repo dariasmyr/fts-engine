@@ -4,22 +4,22 @@ import (
 	"fmt"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
-func newCanonicalTestMatrix(dimensions int, metric vector.Metric, values []float32) (*matrix.Matrix, error) {
+func newCanonicalTestMatrix(dimensions int, metric vector.Metric, values []float32) (*store.Dense, error) {
 	if dimensions <= 0 || len(values)%dimensions != 0 {
 		return nil, vector.ErrDimensionMismatch
 	}
-	buildState, err := matrix.NewBuilder(dimensions, metric, len(values)/dimensions)
+	buildState, err := store.NewMutable(dimensions, metric, len(values)/dimensions)
 	if err != nil {
 		return nil, err
 	}
 	for row := range len(values) / dimensions {
 		start := row * dimensions
-		if err := buildState.AddCanonical(values[start : start+dimensions]); err != nil {
+		if err := buildState.AppendCanonical(values[start : start+dimensions]); err != nil {
 			return nil, fmt.Errorf("row %d: %w", row, err)
 		}
 	}
-	return buildState.Build()
+	return buildState.Seal()
 }

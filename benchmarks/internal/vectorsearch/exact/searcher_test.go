@@ -9,7 +9,7 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/benchmarks/internal/vectorsearch/exact"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 func TestNewCopiesCompleteVectorSet(t *testing.T) {
@@ -29,7 +29,7 @@ func TestNewCopiesCompleteVectorSet(t *testing.T) {
 }
 
 func TestNewFromMatrix(t *testing.T) {
-	store, err := matrix.New(2, vector.MetricCosine, [][]float32{{1, 0}, {0, 1}})
+	store, err := store.New(2, vector.MetricCosine, [][]float32{{1, 0}, {0, 1}})
 	if err != nil {
 		t.Fatal(err)
 	}

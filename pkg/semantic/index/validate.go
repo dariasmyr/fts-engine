@@ -14,35 +14,41 @@ import (
 // ValidateMetadata validates committed domain state without physical indexes.
 // It reads but does not retain or modify the supplied metadata.
 func ValidateMetadata(ctx context.Context, metadata IndexMetadata) error {
-	_, err := scanMetadata(ctx, metadata, nil)
+	_, err := scanSegments(ctx, metadata.Revision, len(metadata.Segments), func(i int) SegmentMetadata {
+		return metadata.Segments[i]
+	}, nil)
 	return err
 }
 
 // ValidateMetadataHeader checks committed metadata fields that do not require
 // inspecting rows. It does not establish that the metadata can be restored.
 func ValidateMetadataHeader(metadata IndexMetadata) error {
-	if err := metadata.Config.ValidateCanonical(); err != nil {
+	return validateHeader(metadata.Revision, len(metadata.Segments))
+}
+
+func validateHeader(header Revision, segments int) error {
+	if err := header.Config.ValidateCanonical(); err != nil {
 		return ErrInvalidConfig
 	}
-	if metadata.ID == (IndexID{}) || metadata.NextSegmentID == 0 {
+	if header.ID == (IndexID{}) || header.NextSegmentID == 0 {
 		return ErrInternalState
 	}
-	if len(metadata.Segments) > metadata.Config.Operational.Capacity.MaxSegments {
+	if segments > header.Config.Operational.Capacity.MaxSegments {
 		return ErrCapacityExceeded
 	}
 	return nil
 }
 
-// scanMetadata builds document ranges as it validates, and fills locations
-// only during Restore. Metadata-only callers never allocate a location table.
-func scanMetadata(ctx context.Context, metadata IndexMetadata, locations *locationTable) (map[fts.DocID]documentVectors, error) {
+// segmentAt is called once per segment, outside the row scan. Restore can
+// validate its paired segments directly without materializing another table.
+func scanSegments(ctx context.Context, metadata Revision, count int, segmentAt func(int) SegmentMetadata, locations *locationTable) (map[fts.DocID]documentVectors, error) {
 	if ctx == nil {
 		return nil, vector.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := ValidateMetadataHeader(metadata); err != nil {
+	if err := validateHeader(metadata, count); err != nil {
 		return nil, err
 	}
 	capacity := metadata.Config.Operational.Capacity
@@ -51,12 +57,13 @@ func scanMetadata(ctx context.Context, metadata IndexMetadata, locations *locati
 		document fts.DocID
 		chunk    ChunkID
 	}
-	segmentIDs := make(map[SegmentID]struct{}, len(metadata.Segments))
+	segmentIDs := make(map[SegmentID]struct{}, count)
 	documents := make(map[fts.DocID]documentVectors)
 	var previousVectorID VectorID
 	var maxSegmentID SegmentID
 	var live, stale int
-	for i, segment := range metadata.Segments {
+	for i := range count {
+		segment := segmentAt(i)
 		if i%16 == 0 {
 			if err := ctx.Err(); err != nil {
 				return nil, err

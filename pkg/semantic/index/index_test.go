@@ -36,7 +36,7 @@ func TestIndexOwnsMetricPreparation(t *testing.T) {
 		t.Fatal(err)
 	}
 	stored := make([]float32, 2)
-	if err := index.View().segments[0].segment.index.Matrix().ReadInto(t.Context(), 0, stored); err != nil {
+	if err := index.View().segments[0].segment.index.Vectors().ReadInto(t.Context(), 0, stored); err != nil {
 		t.Fatal(err)
 	}
 	if math.Abs(float64(stored[0])-0.6) > 1e-6 || math.Abs(float64(stored[1])-0.8) > 1e-6 {
@@ -160,19 +160,19 @@ func TestIndexDocumentLifecycleAndCompaction(t *testing.T) {
 	})
 	assertNearestDocument(t, index, []float32{20, 0}, "doc-a")
 
-	indexMetadata, _, err := index.CommittedData(ctx)
+	snapshot, err := index.Snapshot(ctx)
 	if err != nil {
-		t.Fatalf("CommittedData() error = %v", err)
+		t.Fatalf("Snapshot() error = %v", err)
 	}
-	if len(indexMetadata.Segments) != 1 || len(indexMetadata.Segments[0].Rows) != 1 {
+	if len(snapshot.Segments) != 1 || len(snapshot.Segments[0].Rows) != 1 {
 		t.Fatalf("compacted state has %d segments and %d rows, want 1 and 1",
-			len(indexMetadata.Segments), len(indexMetadata.Segments[0].Rows))
+			len(snapshot.Segments), len(snapshot.Segments[0].Rows))
 	}
-	if got := indexMetadata.Segments[0].Rows[0].VectorID; got != 3 {
+	if got := snapshot.Segments[0].Rows[0].VectorID; got != 3 {
 		t.Fatalf("compaction changed vector ID to %d, want 3", got)
 	}
-	if indexMetadata.NextSegmentID != 4 {
-		t.Fatalf("next segment ID after compaction = %d, want 4", indexMetadata.NextSegmentID)
+	if snapshot.Revision.NextSegmentID != 4 {
+		t.Fatalf("next segment ID after compaction = %d, want 4", snapshot.Revision.NextSegmentID)
 	}
 }
 

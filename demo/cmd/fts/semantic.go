@@ -16,8 +16,8 @@ import (
 	"github.com/dariasmyr/fts-engine/demo/internal/domain/models"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding/ollama"
 	pkgfts "github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semanticpersist"
 )
 
 type semanticRuntime struct {

@@ -8,9 +8,9 @@ It provides:
 - built-in indexes in `pkg/index/slicedradix`, `pkg/index/hamt`, and `pkg/index/flat`
 - query-string, phrase, boolean, field-scoped, and prefix search
 - optional pipelines, stemming, and language presets via `pkg/textproc` and `pkg/ftspreset`
-- mutable snapshots and sealed read-only segments via `pkg/ftspersist`
+- mutable snapshots and sealed read-only segments via `pkg/fts/persistence`
 - chunk-aware dense-vector search via `pkg/vector` and `pkg/semantic/index`
-- immutable semantic generations via `pkg/semanticpersist`
+- immutable semantic generations via `pkg/semantic/persistence`
 - per-request diagnostics and aggregated search stats via `pkg/ftsstats`
 
 ## Public API Surface
@@ -22,7 +22,7 @@ For external integrations, prefer these public packages:
 - `pkg/index/hamt` - exact and positional index
 - `pkg/index/flat` - pointer-light exact, positional, and prefix index for high-cardinality data
 - `fts.WordKeys` - default token-to-key generator
-- `pkg/ftspersist` - recommended snapshot and segment persistence API
+- `pkg/fts/persistence` - recommended snapshot and segment persistence API
 - `pkg/posting` - storage-neutral ordinals, iterators, traversal, and export contracts
 - `pkg/ftse` - low-level FTSE sealed segment reader and writer
 - `pkg/presence` - optional ordinal-only FPR1 presence index
@@ -37,7 +37,7 @@ For external integrations, prefer these public packages:
 - `pkg/embedding/ollama` - Ollama `/api/embed` transport
 - `pkg/semantic/index` - in-memory, chunk-aware semantic index
 - `pkg/semantic/service` - document encoding and model-backed semantic search
-- `pkg/semanticpersist` - generation-based persistence for committed semantic index states
+- `pkg/semantic/persistence` - generation-based persistence for committed semantic index states
 
 `cmd/*`, `internal/*`, and `benchmarks/*` are repository-owned tooling, not the main library surface.
 
@@ -286,7 +286,7 @@ if err != nil {
 }
 ```
 
-`encoding.Encoder` is one ready-made implementation of both interfaces, but
+`encoding.Pipeline` is one ready-made implementation of both interfaces, but
 applications may provide their own. Services assembled with `NewService` have
 no persisted model pipeline: `Config()` returns `ok == false`, while
 `Index().Config()` remains available for the raw index contract.
@@ -295,19 +295,19 @@ See the runnable [`semantic-commit` example](examples/client-library/semantic-co
 for commit visibility, [`semantic-index`](examples/client-library/semantic-index/main.go)
 for direct index use, and
 [`semantic-custom-encoder`](examples/client-library/semantic-custom-encoder/main.go)
-for `encoding.NewEncoder` with `service.NewService`. The
+for `encoding.NewPipeline` with `service.NewService`. The
 [`semantic-ollama` example](examples/client-library/semantic-ollama/main.go)
 shows the higher-level model-backed path.
 
-At the vector layer, `matrix.Matrix` (`pkg/vector/matrix`) is the single storage implementation. It
+At the vector layer, `store.Dense` (`pkg/vector/store`) is the single storage implementation. It
 owns a contiguous in-memory `[]float32`, validates and prepares input rows, and
 supports concurrent immutable reads. `hnsw.Build` retains the matrix for
 search; persistence encodes it to bytes and reconstructs the same concrete type
 on load. `vector.Spec` is only a low-level validation and distance helper: it
-does not store vectors or binary data. `matrix.Builder` validates raw and
+does not store vectors or binary data. `store.Mutable` validates raw and
 canonical input at ingestion, accepts compatible opaque `vector.Value` values and
 immutable matrix rows without rescanning their components, and seals its owned
-backing array in `Build`.
+backing array in `Seal`.
 
 ## Choosing an Index
 
@@ -644,8 +644,8 @@ and the applied field and query type weights.
 
 ## Persistence
 
-Lexical and semantic search use separate persistence APIs. Use `pkg/ftspersist`
-for `pkg/fts` snapshots and sealed segments, and `pkg/semanticpersist` for
+Lexical and semantic search use separate persistence APIs. Use `pkg/fts/persistence`
+for `pkg/fts` snapshots and sealed segments, and `pkg/semantic/persistence` for
 immutable semantic generations.
 
 ### Lexical Persistence
@@ -659,7 +659,7 @@ Important details:
 
 - snapshot and segment formats are different and not interchangeable
 - `mmap` is available only for segments via `ftspersist.SegmentLoadOptions{Access: ftspersist.AccessMmap}`
-- `pkg/ftse` is a low-level API for raw FTSE segments; prefer `pkg/ftspersist` for filesystem persistence
+- `pkg/ftse` is a low-level API for raw FTSE segments; prefer `pkg/fts/persistence` for filesystem persistence
 - do not mutate a service while `SaveSnapshot(...)` is running; searches may continue concurrently
 - do not mutate a service while `SaveSegment(ctx, ...)` is running; searches may continue concurrently, and the completed immutable generation is published atomically
 - snapshots are written as one atomic bundle containing the index, state, and optional filter; legacy split index/filter snapshots remain readable
@@ -843,6 +843,13 @@ See the runnable
 for the model-backed save and load flow. The
 [`semantic-index-persistence` example](examples/client-library/semantic-index-persistence/main.go)
 shows raw `Index` persistence with caller-owned embeddings.
+
+Use `Service.Snapshot(ctx)` or `Index.Snapshot(ctx)` to inspect committed state
+in memory. Both reject pending mutations. Each segment pairs its detached row
+and liveness metadata with its immutable HNSW index. `Snapshot.Metadata()`
+omits the physical indexes and shares the snapshot's row and liveness slices.
+The optional `BeforePublish` callback on commit or compaction receives the same
+snapshot type, but represents the candidate before it becomes searchable.
 
 Replacement and deletion leave stale physical vectors in the service until
 `semanticService.Compact(ctx)` is called. Compaction preserves stable `VectorID` values

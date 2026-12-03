@@ -20,23 +20,23 @@ func TestSaveRestoreRoundTripPreservesCommittedIndex(t *testing.T) {
 	addTestDocument(t, index, "doc-b", testChunk("doc-b", "b-1", 10, 0))
 	mustCommit(t, index)
 
-	indexMetadata, segmentIndexes, err := index.CommittedData(ctx)
+	snapshot, err := index.Snapshot(ctx)
 	if err != nil {
-		t.Fatalf("CommittedData() error = %v", err)
+		t.Fatalf("Snapshot() error = %v", err)
 	}
-	if indexMetadata.IndexVersion != 2 || indexMetadata.MaxAllocatedVectorID != 3 || indexMetadata.NextSegmentID != 2 {
-		t.Fatalf("CommittedData() metadata = revision %d, max vector %d, next segment %d; want 2, 3, 2",
-			indexMetadata.IndexVersion, indexMetadata.MaxAllocatedVectorID, indexMetadata.NextSegmentID)
+	if snapshot.Revision.IndexVersion != 2 || snapshot.Revision.MaxAllocatedVectorID != 3 || snapshot.Revision.NextSegmentID != 2 {
+		t.Fatalf("Snapshot() metadata = revision %d, max vector %d, next segment %d; want 2, 3, 2",
+			snapshot.Revision.IndexVersion, snapshot.Revision.MaxAllocatedVectorID, snapshot.Revision.NextSegmentID)
 	}
-	if indexMetadata.ID == (IndexID{}) {
-		t.Fatal("CommittedData() index ID is zero")
+	if snapshot.Revision.ID == (IndexID{}) {
+		t.Fatal("Snapshot() index ID is zero")
 	}
-	if len(indexMetadata.Segments) != 1 || len(indexMetadata.Segments[0].Rows) != 3 {
-		t.Fatalf("CommittedData() segments = %d with rows %d, want 1 with 3 rows",
-			len(indexMetadata.Segments), len(indexMetadata.Segments[0].Rows))
+	if len(snapshot.Segments) != 1 || len(snapshot.Segments[0].Rows) != 3 {
+		t.Fatalf("Snapshot() segments = %d with rows %d, want 1 with 3 rows",
+			len(snapshot.Segments), len(snapshot.Segments[0].Rows))
 	}
 
-	restored, err := Restore(ctx, indexMetadata, segmentIndexes)
+	restored, err := Restore(ctx, snapshot)
 	if err != nil {
 		t.Fatalf("Restore() error = %v", err)
 	}
@@ -52,16 +52,16 @@ func TestSaveRestoreRoundTripPreservesCommittedIndex(t *testing.T) {
 	addTestDocument(t, restored, "doc-c", testChunk("doc-c", "c-1", 20, 0))
 	mustCommit(t, restored)
 
-	continued, _, err := restored.CommittedData(ctx)
+	continued, err := restored.Snapshot(ctx)
 	if err != nil {
-		t.Fatalf("CommittedData() after restore error = %v", err)
+		t.Fatalf("Snapshot() after restore error = %v", err)
 	}
-	if continued.IndexVersion != 3 || continued.MaxAllocatedVectorID != 4 || continued.NextSegmentID != 3 {
+	if continued.Revision.IndexVersion != 3 || continued.Revision.MaxAllocatedVectorID != 4 || continued.Revision.NextSegmentID != 3 {
 		t.Fatalf("continued metadata = revision %d, max vector %d, next segment %d; want 3, 4, 3",
-			continued.IndexVersion, continued.MaxAllocatedVectorID, continued.NextSegmentID)
+			continued.Revision.IndexVersion, continued.Revision.MaxAllocatedVectorID, continued.Revision.NextSegmentID)
 	}
-	if continued.ID != indexMetadata.ID {
-		t.Fatalf("continued index ID = %x, want %x", continued.ID, indexMetadata.ID)
+	if continued.Revision.ID != snapshot.Revision.ID {
+		t.Fatalf("continued index ID = %x, want %x", continued.Revision.ID, snapshot.Revision.ID)
 	}
 	if len(continued.Segments) != 2 {
 		t.Fatalf("continued segment count = %d, want 2", len(continued.Segments))
@@ -71,14 +71,36 @@ func TestSaveRestoreRoundTripPreservesCommittedIndex(t *testing.T) {
 	}
 }
 
-func TestCommittedDataVersionAdvancesWithoutChangingSegment(t *testing.T) {
+func TestSnapshotMetadataProjectsSegmentsInOrder(t *testing.T) {
+	t.Parallel()
+	idx := compactionTestIndex(t, 3)
+	snapshot, err := idx.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata := snapshot.Metadata()
+	if metadata.Revision != snapshot.Revision || len(metadata.Segments) != len(snapshot.Segments) {
+		t.Fatal("metadata projection changed the header or segment count")
+	}
+	for i, segment := range snapshot.Segments {
+		got := metadata.Segments[i]
+		if got.ID != segment.ID || len(got.Rows) != len(segment.Rows) || len(got.LivenessWords) != len(segment.LivenessWords) {
+			t.Fatalf("metadata projection changed segment %d", i)
+		}
+		if &got.Rows[0] != &segment.Rows[0] || &got.LivenessWords[0] != &segment.LivenessWords[0] {
+			t.Fatalf("metadata projection copied rows or liveness for segment %d", i)
+		}
+	}
+}
+
+func TestSnapshotVersionAdvancesWithoutChangingSegment(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	idx := newTestIndex(t)
 	addTestDocument(t, idx, "doc-a", testChunk("doc-a", "a-1", 0, 0))
 	addTestDocument(t, idx, "doc-b", testChunk("doc-b", "b-1", 1, 0))
 	mustCommit(t, idx)
-	before, beforeGraphs, err := idx.CommittedData(ctx)
+	before, err := idx.Snapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,15 +108,15 @@ func TestCommittedDataVersionAdvancesWithoutChangingSegment(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustCommit(t, idx)
-	after, afterGraphs, err := idx.CommittedData(ctx)
+	after, err := idx.Snapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.IndexVersion != before.IndexVersion+1 {
-		t.Fatalf("index version after deletion = %d, want %d", after.IndexVersion, before.IndexVersion+1)
+	if after.Revision.IndexVersion != before.Revision.IndexVersion+1 {
+		t.Fatalf("index version after deletion = %d, want %d", after.Revision.IndexVersion, before.Revision.IndexVersion+1)
 	}
 	if len(after.Segments) != 1 || after.Segments[0].ID != before.Segments[0].ID ||
-		!slices.Equal(afterGraphs, beforeGraphs) {
+		after.Segments[0].Index != before.Segments[0].Index {
 		t.Fatal("deletion changed the physical segment")
 	}
 	if slices.Equal(after.Segments[0].LivenessWords, before.Segments[0].LivenessWords) {
@@ -109,17 +131,17 @@ func TestRestoreOwnsRowsAndLiveness(t *testing.T) {
 	index := newTestIndex(t)
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
 	mustCommit(t, index)
-	indexMetadata, segmentIndexes, err := index.CommittedData(ctx)
+	snapshot, err := index.Snapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	restored, err := Restore(ctx, indexMetadata, segmentIndexes)
+	restored, err := Restore(ctx, snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	indexMetadata.Segments[0].Rows[0].Chunk.DocID = "changed"
-	indexMetadata.Segments[0].LivenessWords[0] = 0
+	snapshot.Segments[0].Rows[0].Chunk.DocID = "changed"
+	snapshot.Segments[0].LivenessWords[0] = 0
 
 	assertNearestDocument(t, restored, []float32{0, 0}, "doc-a")
 	if got := restored.Statistics().LiveVectors; got != 1 {
@@ -136,11 +158,11 @@ func TestIndexSaveReturnsIndependentRowsAndLiveness(t *testing.T) {
 	mustCommit(t, index)
 	oldView := index.View()
 
-	first, _, err := index.CommittedData(ctx)
+	first, err := index.Snapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, _, err := index.CommittedData(ctx)
+	second, err := index.Snapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +194,7 @@ func TestIndexSaveReturnsIndependentRowsAndLiveness(t *testing.T) {
 		t.Fatalf("old view after next commit = %v, want [doc-a]", oldIDs)
 	}
 
-	next, _, err := index.CommittedData(ctx)
+	next, err := index.Snapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,8 +213,8 @@ func TestIndexSaveRejectsPendingMutations(t *testing.T) {
 	index := newTestIndex(t)
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
 
-	if _, _, err := index.CommittedData(ctx); !errors.Is(err, ErrPendingMutations) {
-		t.Fatalf("CommittedData() error = %v, want %v", err, ErrPendingMutations)
+	if _, err := index.Snapshot(ctx); !errors.Is(err, ErrPendingMutations) {
+		t.Fatalf("Snapshot() error = %v, want %v", err, ErrPendingMutations)
 	}
 	if err := index.Compact(ctx); !errors.Is(err, ErrPendingMutations) {
 		t.Fatalf("Compact() error = %v, want %v", err, ErrPendingMutations)
@@ -207,13 +229,13 @@ func TestIndexSaveRejectsPendingMutations(t *testing.T) {
 	}
 
 	mustCommit(t, index)
-	indexMetadata, _, err := index.CommittedData(ctx)
+	snapshot, err := index.Snapshot(ctx)
 	if err != nil {
-		t.Fatalf("CommittedData() after Commit error = %v", err)
+		t.Fatalf("Snapshot() after Commit error = %v", err)
 	}
-	if indexMetadata.IndexVersion != 1 || len(indexMetadata.Segments) != 1 {
-		t.Fatalf("CommittedData() after Commit = revision %d, segments %d; want 1, 1",
-			indexMetadata.IndexVersion, len(indexMetadata.Segments))
+	if snapshot.Revision.IndexVersion != 1 || len(snapshot.Segments) != 1 {
+		t.Fatalf("Snapshot() after Commit = revision %d, segments %d; want 1, 1",
+			snapshot.Revision.IndexVersion, len(snapshot.Segments))
 	}
 }
 
@@ -224,26 +246,26 @@ func TestCommitPassesPreparedRevisionToCallback(t *testing.T) {
 	index := newTestIndex(t)
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
 
-	var indexMetadata IndexMetadata
-	err := index.Commit(ctx, func(metadata IndexMetadata, _ []*hnsw.Index) error {
-		indexMetadata = metadata
+	var snapshot Snapshot
+	err := index.Commit(ctx, func(metadata Snapshot) error {
+		snapshot = metadata
 		return nil
 	})
 	if err != nil {
 		t.Fatalf("Commit() error = %v", err)
 	}
-	if indexMetadata.IndexVersion != 1 || len(indexMetadata.Segments) != 1 {
+	if snapshot.Revision.IndexVersion != 1 || len(snapshot.Segments) != 1 {
 		t.Fatalf(
 			"saved revision %d, segments %d; want 1, 1",
-			indexMetadata.IndexVersion,
-			len(indexMetadata.Segments),
+			snapshot.Revision.IndexVersion,
+			len(snapshot.Segments),
 		)
 	}
-	if got := indexMetadata.Segments[0].Rows[0].Chunk.DocID; got != "doc-a" {
+	if got := snapshot.Segments[0].Rows[0].Chunk.DocID; got != "doc-a" {
 		t.Fatalf("committed document = %q, want doc-a", got)
 	}
-	if _, _, err := index.CommittedData(ctx); err != nil {
-		t.Fatalf("CommittedData() after Commit error = %v", err)
+	if _, err := index.Snapshot(ctx); err != nil {
+		t.Fatalf("Snapshot() after Commit error = %v", err)
 	}
 }
 
@@ -255,15 +277,15 @@ func TestCommitCallbackRejectsCandidateWithoutPublishing(t *testing.T) {
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
 	rejected := errors.New("reject candidate")
 
-	err := index.Commit(ctx, func(indexMetadata IndexMetadata, _ []*hnsw.Index) error {
-		if indexMetadata.IndexVersion != 1 || indexMetadata.MaxAllocatedVectorID != 1 ||
-			indexMetadata.NextSegmentID != 2 || len(indexMetadata.Segments) != 1 {
+	err := index.Commit(ctx, func(snapshot Snapshot) error {
+		if snapshot.Revision.IndexVersion != 1 || snapshot.Revision.MaxAllocatedVectorID != 1 ||
+			snapshot.Revision.NextSegmentID != 2 || len(snapshot.Segments) != 1 {
 			t.Fatalf(
 				"candidate state = revision %d, max vector %d, next segment %d, segments %d; want 1, 1, 2, 1",
-				indexMetadata.IndexVersion,
-				indexMetadata.MaxAllocatedVectorID,
-				indexMetadata.NextSegmentID,
-				len(indexMetadata.Segments),
+				snapshot.Revision.IndexVersion,
+				snapshot.Revision.MaxAllocatedVectorID,
+				snapshot.Revision.NextSegmentID,
+				len(snapshot.Segments),
 			)
 		}
 		result, err := index.Search(
@@ -283,11 +305,11 @@ func TestCommitCallbackRejectsCandidateWithoutPublishing(t *testing.T) {
 	if !errors.Is(err, rejected) {
 		t.Fatalf("Commit() error = %v, want rejected candidate", err)
 	}
-	if _, _, err := index.CommittedData(ctx); !errors.Is(err, ErrPendingMutations) {
-		t.Fatalf("CommittedData() after rejection error = %v, want ErrPendingMutations", err)
+	if _, err := index.Snapshot(ctx); !errors.Is(err, ErrPendingMutations) {
+		t.Fatalf("Snapshot() after rejection error = %v, want ErrPendingMutations", err)
 	}
 
-	if err := index.Commit(ctx, func(IndexMetadata, []*hnsw.Index) error { return nil }); err != nil {
+	if err := index.Commit(ctx, func(Snapshot) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	assertNearestDocument(t, index, []float32{0, 0}, "doc-a")
@@ -301,9 +323,9 @@ func TestCommitCallbackReceivesDetachedRowsAndLiveness(t *testing.T) {
 	oldView := index.View()
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
 
-	if err := index.Commit(ctx, func(indexMetadata IndexMetadata, _ []*hnsw.Index) error {
-		indexMetadata.Segments[0].Rows[0].Chunk.DocID = "changed"
-		indexMetadata.Segments[0].LivenessWords[0] = 0
+	if err := index.Commit(ctx, func(snapshot Snapshot) error {
+		snapshot.Segments[0].Rows[0].Chunk.DocID = "changed"
+		snapshot.Segments[0].LivenessWords[0] = 0
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -317,7 +339,7 @@ func TestCommitCallbackReceivesDetachedRowsAndLiveness(t *testing.T) {
 		t.Fatalf("old view document IDs = %v, want empty", oldIDs)
 	}
 
-	next, _, err := index.CommittedData(ctx)
+	next, err := index.Snapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +361,7 @@ func TestCommitRejectsInvalidCallbacks(t *testing.T) {
 	if err := index.Commit(nil, nil); !errors.Is(err, vector.ErrNilContext) {
 		t.Fatalf("Commit(nil, nil) error = %v, want vector.ErrNilContext", err)
 	}
-	callback := func(IndexMetadata, []*hnsw.Index) error {
+	callback := func(Snapshot) error {
 		t.Fatal("Commit invoked a callback with multiple callbacks supplied")
 		return nil
 	}
@@ -355,7 +377,7 @@ func TestCommitPublishesAfterAcceptedContextCancellation(t *testing.T) {
 	index := newTestIndex(t)
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
 
-	err := index.Commit(ctx, func(IndexMetadata, []*hnsw.Index) error {
+	err := index.Commit(ctx, func(Snapshot) error {
 		cancel()
 		return nil
 	})
@@ -370,7 +392,7 @@ func TestRestoreValidatesReferenceMetadata(t *testing.T) {
 	index := newTestIndex(t)
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
 	mustCommit(t, index)
-	valid, segmentIndexes, err := index.CommittedData(ctx)
+	valid, err := index.Snapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,10 +410,10 @@ func TestRestoreValidatesReferenceMetadata(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, word := range []uint64{0, 1} {
-				indexMetadata := cloneGenerationState(valid)
-				indexMetadata.Segments[0].LivenessWords[0] = word
-				tc.edit(&indexMetadata.Segments[0].Rows[0].Chunk)
-				if _, err := Restore(ctx, indexMetadata, segmentIndexes); !errors.Is(err, tc.want) {
+				snapshot := cloneTestSnapshot(valid)
+				snapshot.Segments[0].LivenessWords[0] = word
+				tc.edit(&snapshot.Segments[0].Rows[0].Chunk)
+				if _, err := Restore(ctx, snapshot); !errors.Is(err, tc.want) {
 					t.Errorf("Restore(liveness=%d) = %v, want %v", word, err, tc.want)
 				}
 			}
@@ -403,7 +425,7 @@ func TestRestoreValidatesBuildIdentity(t *testing.T) {
 	index := newTestIndex(t)
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
 	mustCommit(t, index)
-	valid, segmentIndexes, err := index.CommittedData(t.Context())
+	valid, err := index.Snapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,12 +444,12 @@ func TestRestoreValidatesBuildIdentity(t *testing.T) {
 		{"seed", func(c *hnsw.BuildConfig) { c.Seed++ }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			indexMetadata := valid
-			tc.edit(&indexMetadata.Config.Build)
-			if err := indexMetadata.Config.ValidateCanonical(); err != nil {
+			snapshot := valid
+			tc.edit(&snapshot.Revision.Config.Build)
+			if err := snapshot.Revision.Config.ValidateCanonical(); err != nil {
 				t.Fatalf("fixture config: %v", err)
 			}
-			if _, err := Restore(t.Context(), indexMetadata, segmentIndexes); !errors.Is(err, ErrInvalidSegment) {
+			if _, err := Restore(t.Context(), snapshot); !errors.Is(err, ErrInvalidSegment) {
 				t.Fatalf("Restore() = %v, want ErrInvalidSegment", err)
 			}
 		})
@@ -440,60 +462,60 @@ func TestRestoreRejectsInvalidInputs(t *testing.T) {
 	index := newTestIndex(t)
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
 	mustCommit(t, index)
-	valid, segmentIndexes, err := index.CommittedData(context.Background())
+	valid, err := index.Snapshot(context.Background())
 	if err != nil {
-		t.Fatalf("CommittedData() error = %v", err)
+		t.Fatalf("Snapshot() error = %v", err)
 	}
 
 	tests := []struct {
 		name    string
-		mutate  func(*IndexMetadata, *[]*hnsw.Index)
+		mutate  func(*Snapshot)
 		wantErr error
 	}{
 		{
 			name: "zero index ID",
-			mutate: func(indexMetadata *IndexMetadata, _ *[]*hnsw.Index) {
-				indexMetadata.ID = IndexID{}
+			mutate: func(snapshot *Snapshot) {
+				snapshot.Revision.ID = IndexID{}
 			},
 			wantErr: ErrInternalState,
 		},
 		{
 			name: "zero next segment ID",
-			mutate: func(indexMetadata *IndexMetadata, _ *[]*hnsw.Index) {
-				indexMetadata.NextSegmentID = 0
+			mutate: func(snapshot *Snapshot) {
+				snapshot.Revision.NextSegmentID = 0
 			},
 			wantErr: ErrInternalState,
 		},
 		{
 			name: "allocated watermark below stored vector",
-			mutate: func(indexMetadata *IndexMetadata, _ *[]*hnsw.Index) {
-				indexMetadata.MaxAllocatedVectorID = 0
+			mutate: func(snapshot *Snapshot) {
+				snapshot.Revision.MaxAllocatedVectorID = 0
 			},
 			wantErr: ErrInternalState,
 		},
 		{
 			name: "invalid liveness word count",
-			mutate: func(indexMetadata *IndexMetadata, _ *[]*hnsw.Index) {
-				indexMetadata.Segments[0].LivenessWords = nil
+			mutate: func(snapshot *Snapshot) {
+				snapshot.Segments[0].LivenessWords = nil
 			},
 			wantErr: ErrInvalidSegment,
 		},
 		{
-			name: "nil physical index",
-			mutate: func(_ *IndexMetadata, indexes *[]*hnsw.Index) {
-				(*indexes)[0] = nil
+			name: "missing graph",
+			mutate: func(snapshot *Snapshot) {
+				snapshot.Segments[0].Index = nil
 			},
 			wantErr: ErrInvalidSegment,
 		},
 		{
-			name:    "missing physical index entry",
-			mutate:  func(_ *IndexMetadata, indexes *[]*hnsw.Index) { (*indexes) = nil },
+			name:    "empty segment pair",
+			mutate:  func(snapshot *Snapshot) { snapshot.Segments[0] = SegmentSnapshot{} },
 			wantErr: ErrInvalidSegment,
 		},
 		{
-			name: "extra physical index entry",
-			mutate: func(_ *IndexMetadata, indexes *[]*hnsw.Index) {
-				(*indexes) = append((*indexes), (*indexes)[0])
+			name: "extra graph without metadata",
+			mutate: func(snapshot *Snapshot) {
+				snapshot.Segments = append(snapshot.Segments, SegmentSnapshot{Index: snapshot.Segments[0].Index})
 			},
 			wantErr: ErrInvalidSegment,
 		},
@@ -503,10 +525,9 @@ func TestRestoreRejectsInvalidInputs(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			indexMetadata := cloneGenerationState(valid)
-			indexes := slices.Clone(segmentIndexes)
-			tt.mutate(&indexMetadata, &indexes)
-			if _, err := Restore(context.Background(), indexMetadata, indexes); !errors.Is(err, tt.wantErr) {
+			snapshot := cloneTestSnapshot(valid)
+			tt.mutate(&snapshot)
+			if _, err := Restore(context.Background(), snapshot); !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Restore() error = %v, want %v", err, tt.wantErr)
 			}
 		})
@@ -521,7 +542,7 @@ func TestRestoreRejectsCrossSegmentInvariantViolations(t *testing.T) {
 	mustCommit(t, multiSegment)
 	addTestDocument(t, multiSegment, "doc-b", testChunk("doc-b", "b-1", 1, 0))
 	mustCommit(t, multiSegment)
-	multiSegmentMetadata, multiSegmentIndexes, err := multiSegment.CommittedData(context.Background())
+	multiSegmentSnapshot, err := multiSegment.Snapshot(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -535,7 +556,7 @@ func TestRestoreRejectsCrossSegmentInvariantViolations(t *testing.T) {
 		testChunk("doc-a", "a-2", 1, 0),
 	)
 	mustCommit(t, multiChunk)
-	multiChunkMetadata, multiChunkIndexes, err := multiChunk.CommittedData(context.Background())
+	multiChunkSnapshot, err := multiChunk.Snapshot(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -551,106 +572,106 @@ func TestRestoreRejectsCrossSegmentInvariantViolations(t *testing.T) {
 	mustCommit(t, staleRows)
 	replaceTestDocument(t, staleRows, "doc-a", testChunk("doc-a", "new-1", 2, 0))
 	mustCommit(t, staleRows)
-	staleMetadata, staleIndexes, err := staleRows.CommittedData(context.Background())
+	staleSnapshot, err := staleRows.Snapshot(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	tests := []struct {
-		name    string
-		base    IndexMetadata
-		indexes []*hnsw.Index
-		mutate  func(*IndexMetadata)
-		want    error
+		name string
+		base Snapshot
+
+		mutate func(*Snapshot)
+		want   error
 	}{
 		{
-			name:    "duplicate segment ID",
-			base:    multiSegmentMetadata,
-			indexes: multiSegmentIndexes,
-			mutate: func(indexMetadata *IndexMetadata) {
-				indexMetadata.Segments[1].ID = indexMetadata.Segments[0].ID
+			name: "duplicate segment ID",
+			base: multiSegmentSnapshot,
+
+			mutate: func(snapshot *Snapshot) {
+				snapshot.Segments[1].ID = snapshot.Segments[0].ID
 			},
 			want: ErrInvalidSegment,
 		},
 		{
-			name:    "global vector order includes stale rows",
-			base:    staleMetadata,
-			indexes: staleIndexes,
-			mutate: func(indexMetadata *IndexMetadata) {
-				indexMetadata.Segments[1].Rows[0].VectorID = indexMetadata.Segments[0].Rows[1].VectorID
+			name: "global vector order includes stale rows",
+			base: staleSnapshot,
+
+			mutate: func(snapshot *Snapshot) {
+				snapshot.Segments[1].Rows[0].VectorID = snapshot.Segments[0].Rows[1].VectorID
 			},
 			want: ErrInvalidSegment,
 		},
 		{
-			name:    "local vector order within segment",
-			base:    multiChunkMetadata,
-			indexes: multiChunkIndexes,
-			mutate: func(indexMetadata *IndexMetadata) {
-				indexMetadata.Segments[0].Rows[1].VectorID = indexMetadata.Segments[0].Rows[0].VectorID
+			name: "local vector order within segment",
+			base: multiChunkSnapshot,
+
+			mutate: func(snapshot *Snapshot) {
+				snapshot.Segments[0].Rows[1].VectorID = snapshot.Segments[0].Rows[0].VectorID
 			},
 			want: ErrInvalidSegment,
 		},
 		{
-			name:    "physical row count differs from index",
-			base:    multiChunkMetadata,
-			indexes: multiChunkIndexes,
-			mutate: func(indexMetadata *IndexMetadata) {
-				indexMetadata.Segments[0].Rows = indexMetadata.Segments[0].Rows[:1]
+			name: "physical row count differs from index",
+			base: multiChunkSnapshot,
+
+			mutate: func(snapshot *Snapshot) {
+				snapshot.Segments[0].Rows = snapshot.Segments[0].Rows[:1]
 			},
 			want: ErrInvalidSegment,
 		},
 		{
-			name:    "live document spans segments",
-			base:    multiSegmentMetadata,
-			indexes: multiSegmentIndexes,
-			mutate: func(indexMetadata *IndexMetadata) {
-				indexMetadata.Segments[1].Rows[0].Chunk.DocID = indexMetadata.Segments[0].Rows[0].Chunk.DocID
+			name: "live document spans segments",
+			base: multiSegmentSnapshot,
+
+			mutate: func(snapshot *Snapshot) {
+				snapshot.Segments[1].Rows[0].Chunk.DocID = snapshot.Segments[0].Rows[0].Chunk.DocID
 			},
 			want: ErrInvalidSegment,
 		},
 		{
-			name:    "duplicate live chunk across segments",
-			base:    multiSegmentMetadata,
-			indexes: multiSegmentIndexes,
-			mutate: func(indexMetadata *IndexMetadata) {
-				indexMetadata.Segments[1].Rows[0].Chunk = indexMetadata.Segments[0].Rows[0].Chunk
+			name: "duplicate live chunk across segments",
+			base: multiSegmentSnapshot,
+
+			mutate: func(snapshot *Snapshot) {
+				snapshot.Segments[1].Rows[0].Chunk = snapshot.Segments[0].Rows[0].Chunk
 			},
 			want: ErrInvalidSegment,
 		},
 		{
-			name:    "non-contiguous document vector IDs",
-			base:    multiChunkMetadata,
-			indexes: multiChunkIndexes,
-			mutate: func(indexMetadata *IndexMetadata) {
-				indexMetadata.Segments[0].Rows[1].VectorID++
-				indexMetadata.MaxAllocatedVectorID++
+			name: "non-contiguous document vector IDs",
+			base: multiChunkSnapshot,
+
+			mutate: func(snapshot *Snapshot) {
+				snapshot.Segments[0].Rows[1].VectorID++
+				snapshot.Revision.MaxAllocatedVectorID++
 			},
 			want: ErrInvalidSegment,
 		},
 		{
-			name:    "next segment watermark not above stored ID",
-			base:    multiSegmentMetadata,
-			indexes: multiSegmentIndexes,
-			mutate: func(indexMetadata *IndexMetadata) {
-				indexMetadata.NextSegmentID = indexMetadata.Segments[1].ID
+			name: "next segment watermark not above stored ID",
+			base: multiSegmentSnapshot,
+
+			mutate: func(snapshot *Snapshot) {
+				snapshot.Revision.NextSegmentID = snapshot.Segments[1].ID
 			},
 			want: ErrInternalState,
 		},
 		{
-			name:    "invalid stale row metadata",
-			base:    staleMetadata,
-			indexes: staleIndexes,
-			mutate: func(indexMetadata *IndexMetadata) {
-				indexMetadata.Segments[0].Rows[0].Chunk.ID = ""
+			name: "invalid stale row metadata",
+			base: staleSnapshot,
+
+			mutate: func(snapshot *Snapshot) {
+				snapshot.Segments[0].Rows[0].Chunk.ID = ""
 			},
 			want: ErrInvalidSegment,
 		},
 		{
-			name:    "duplicate stale chunks within segment",
-			base:    staleMetadata,
-			indexes: staleIndexes,
-			mutate: func(indexMetadata *IndexMetadata) {
-				indexMetadata.Segments[0].Rows[1].Chunk.ID = indexMetadata.Segments[0].Rows[0].Chunk.ID
+			name: "duplicate stale chunks within segment",
+			base: staleSnapshot,
+
+			mutate: func(snapshot *Snapshot) {
+				snapshot.Segments[0].Rows[1].Chunk.ID = snapshot.Segments[0].Rows[0].Chunk.ID
 			},
 			want: ErrInvalidSegment,
 		},
@@ -658,13 +679,23 @@ func TestRestoreRejectsCrossSegmentInvariantViolations(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			indexMetadata := cloneGenerationState(tt.base)
-			tt.mutate(&indexMetadata)
-			if _, err := Restore(context.Background(), indexMetadata, tt.indexes); !errors.Is(err, tt.want) {
+			snapshot := cloneTestSnapshot(tt.base)
+			tt.mutate(&snapshot)
+			if _, err := Restore(context.Background(), snapshot); !errors.Is(err, tt.want) {
 				t.Fatalf("Restore() error = %v, want %v", err, tt.want)
 			}
 		})
 	}
+}
+
+func cloneTestSnapshot(snapshot Snapshot) Snapshot {
+	snapshot.Segments = slices.Clone(snapshot.Segments)
+	for i := range snapshot.Segments {
+		segment := &snapshot.Segments[i]
+		segment.Rows = slices.Clone(segment.Rows)
+		segment.LivenessWords = slices.Clone(segment.LivenessWords)
+	}
+	return snapshot
 }
 
 func newTestIndex(t *testing.T) *Index {

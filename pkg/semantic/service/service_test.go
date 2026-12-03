@@ -13,7 +13,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
 type serviceTestEncoder struct {
@@ -138,7 +137,7 @@ func TestServiceSavesDetachedCommittedState(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	saved, _, err := service.Index().CommittedData(t.Context())
+	saved, err := service.Snapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +145,7 @@ func TestServiceSavesDetachedCommittedState(t *testing.T) {
 	saved.Segments[0].LivenessWords[0] = 0
 	saved.Segments = nil
 
-	again, _, err := service.Index().CommittedData(t.Context())
+	again, err := service.Snapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,17 +206,17 @@ func TestServiceCommitPreservesPendingOnCallbackFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := errors.New("reject candidate")
-	err = service.Commit(t.Context(), func(metadata index.IndexMetadata, _ []*hnsw.Index) error {
-		if metadata.Config != service.Index().Config() || metadata.IndexVersion != 1 {
-			t.Fatalf("candidate = config %+v, revision %d", metadata.Config, metadata.IndexVersion)
+	err = service.Commit(t.Context(), func(snapshot index.Snapshot) error {
+		if snapshot.Revision.Config != service.Index().Config() || snapshot.Revision.IndexVersion != 1 {
+			t.Fatalf("candidate = config %+v, revision %d", snapshot.Revision.Config, snapshot.Revision.IndexVersion)
 		}
 		return want
 	})
 	if !errors.Is(err, want) {
 		t.Fatalf("Commit() error = %v, want callback error", err)
 	}
-	if _, _, err := service.Index().CommittedData(t.Context()); !errors.Is(err, index.ErrPendingMutations) {
-		t.Fatalf("CommittedData() error = %v, want ErrPendingMutations", err)
+	if _, err := service.Snapshot(t.Context()); !errors.Is(err, index.ErrPendingMutations) {
+		t.Fatalf("Snapshot() error = %v, want ErrPendingMutations", err)
 	}
 	result, err := service.Search(t.Context(), "query", 1)
 	if err != nil {
@@ -227,8 +226,8 @@ func TestServiceCommitPreservesPendingOnCallbackFailure(t *testing.T) {
 		t.Fatalf("failed candidate became searchable: %+v", result.Hits)
 	}
 
-	if err := service.Commit(t.Context(), func(metadata index.IndexMetadata, _ []*hnsw.Index) error {
-		metadata.Segments[0].Rows[0].Chunk.DocID = "changed"
+	if err := service.Commit(t.Context(), func(snapshot index.Snapshot) error {
+		snapshot.Segments[0].Rows[0].Chunk.DocID = "changed"
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -534,14 +533,14 @@ func TestNewUsesIndependentDocumentAndQueryChunkLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	documents, ok := service.documentEncoder.(*encoding.Encoder)
+	documents, ok := service.documentEncoder.(*encoding.Pipeline)
 	if !ok {
 		t.Fatalf("document encoder type = %T", service.documentEncoder)
 	}
 	if service.index.Config().Operational.Ingestion.MaxChunksPerDocument != 7 {
 		t.Fatalf("index document chunk limit = %d, want 7", service.index.Config().Operational.Ingestion.MaxChunksPerDocument)
 	}
-	queries, ok := service.queryEncoder.(*encoding.Encoder)
+	queries, ok := service.queryEncoder.(*encoding.Pipeline)
 	if !ok {
 		t.Fatalf("query encoder type = %T", service.queryEncoder)
 	}
@@ -564,8 +563,8 @@ func TestNewUsesConfiguredEncodingLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	documents := service.documentEncoder.(*encoding.Encoder)
-	queries := service.queryEncoder.(*encoding.Encoder)
+	documents := service.documentEncoder.(*encoding.Pipeline)
+	queries := service.queryEncoder.(*encoding.Pipeline)
 	if documents != queries {
 		t.Fatal("built-in service uses different document and query encoders")
 	}

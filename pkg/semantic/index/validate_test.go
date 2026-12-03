@@ -15,10 +15,12 @@ func TestValidateMetadata(t *testing.T) {
 
 	config := newTestIndex(t).Config()
 	valid := IndexMetadata{
-		ID:                   IndexID{1},
-		Config:               config,
-		MaxAllocatedVectorID: 3,
-		NextSegmentID:        3,
+		Revision: Revision{
+			ID:                   IndexID{1},
+			Config:               config,
+			MaxAllocatedVectorID: 3,
+			NextSegmentID:        3,
+		},
 		Segments: []SegmentMetadata{
 			{
 				ID: 1,
@@ -167,7 +169,7 @@ func TestValidateMetadata(t *testing.T) {
 	if err := ValidateMetadata(context.Background(), valid); err != nil {
 		t.Fatalf("valid metadata error = %v", err)
 	}
-	empty := IndexMetadata{ID: IndexID{1}, Config: config, NextSegmentID: 1}
+	empty := IndexMetadata{Revision: Revision{ID: IndexID{1}, Config: config, NextSegmentID: 1}}
 	if err := ValidateMetadata(context.Background(), empty); err != nil {
 		t.Fatalf("empty metadata error = %v", err)
 	}
@@ -204,7 +206,7 @@ func TestValidateMetadataOrdinalBoundaries(t *testing.T) {
 				rows[i] = metadataTestRow(id, "doc", ChunkID(string(rune('ა'+i))))
 			}
 			metadata := IndexMetadata{
-				ID: IndexID{1}, Config: config, MaxAllocatedVectorID: math.MaxUint64, NextSegmentID: math.MaxUint64,
+				Revision: Revision{ID: IndexID{1}, Config: config, MaxAllocatedVectorID: math.MaxUint64, NextSegmentID: math.MaxUint64},
 				Segments: []SegmentMetadata{{ID: math.MaxUint64 - 1, Rows: rows, LivenessWords: tc.words}},
 			}
 			if err := ValidateMetadata(t.Context(), metadata); !errors.Is(err, tc.want) {

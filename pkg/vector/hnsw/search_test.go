@@ -10,7 +10,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/hnswgraph"
 	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 func TestResolveSearchRequestAppliesDefaultsOverridesAndBounds(t *testing.T) {
@@ -252,7 +252,7 @@ func newLinkedTestIndex(t *testing.T, values [][]float32, links [][]nodeOrdinal)
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := matrix.New(spec.Dimensions(), spec.Metric(), values)
+	store, err := store.New(spec.Dimensions(), spec.Metric(), values)
 	if err != nil {
 		t.Fatal(err)
 	}

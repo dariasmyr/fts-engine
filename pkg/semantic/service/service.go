@@ -10,7 +10,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
 // Service provides document-level semantic indexing and text search. New owns
@@ -43,7 +42,7 @@ func New(client embedding.Client, config Config) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	encoder, err := newBuiltInEncoder(client, config)
+	encoder, err := newBuiltInPipeline(client, config)
 	if err != nil {
 		return nil, err
 	}
@@ -56,6 +55,36 @@ func New(client embedding.Client, config Config) (*Service, error) {
 		return nil, err
 	}
 	service.pipeline = &config.Pipeline
+	return service, nil
+}
+
+// Restore binds a persisted index to its saved model pipeline. It performs no
+// persistence I/O and applies no configuration defaults.
+// On success ownership of idx transfers to the service: callers must not
+// mutate it afterward. The caller asserts that its existing and pending
+// vectors were prepared by saved; model identity cannot be inferred from
+// vector values. Use semanticpersist.Load for a normal persisted restore.
+func Restore(
+	idx *index.Index,
+	client embedding.Client,
+	saved PipelineConfig,
+) (*Service, error) {
+	if idx == nil || client == nil || idx.Config().ValidateCanonical() != nil ||
+		saved.ValidateCanonical(idx.Config()) != nil || client.Model() != saved.Model {
+		return nil, ErrModelServiceUnavailable
+	}
+
+	config := Config{Index: idx.Config(), Pipeline: saved}
+	encoder, err := newBuiltInPipeline(client, config)
+	if err != nil {
+		return nil, err
+	}
+	service, err := NewService(idx, encoder, encoder)
+	if err != nil {
+		return nil, err
+	}
+	pipeline := saved
+	service.pipeline = &pipeline
 	return service, nil
 }
 
@@ -77,15 +106,15 @@ func NewService(
 	}, nil
 }
 
-// newBuiltInEncoder constructs the standard encoder from an already validated
+// newBuiltInPipeline constructs the standard pipeline from an already validated
 // canonical service config. New and Restore own normalization and strict
 // validation respectively.
-func newBuiltInEncoder(client embedding.Client, config Config) (*encoding.Encoder, error) {
+func newBuiltInPipeline(client embedding.Client, config Config) (*encoding.Pipeline, error) {
 	splitter, err := chunk.NewSplitter(config.Pipeline.Chunking)
 	if err != nil {
 		return nil, fmt.Errorf("%w: chunking config: %w", ErrInvalidConfig, err)
 	}
-	return encoding.NewEncoder(encoding.EncoderConfig{
+	return encoding.NewPipeline(encoding.PipelineConfig{
 		Client:   client,
 		Splitter: splitter,
 		DocumentLimits: inputLimits(
@@ -132,10 +161,10 @@ func (s *Service) Index() *index.Index {
 	return s.index
 }
 
-// CommittedData returns detached metadata and immutable physical indexes.
+// Snapshot returns detached metadata and immutable physical indexes.
 // It rejects pending mutations and performs no I/O.
-func (s *Service) CommittedData(ctx context.Context) (index.IndexMetadata, []*hnsw.Index, error) {
-	return s.index.CommittedData(ctx)
+func (s *Service) Snapshot(ctx context.Context) (index.Snapshot, error) {
+	return s.index.Snapshot(ctx)
 }
 
 // AddDocument encodes and stages a new document.

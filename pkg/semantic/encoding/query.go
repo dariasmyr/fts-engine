@@ -10,7 +10,7 @@ import (
 
 // EncodeQuery prepares a direct text query with the configured splitter. With
 // no splitter, the complete query is encoded as one input.
-func (e *Encoder) EncodeQuery(
+func (e *Pipeline) EncodeQuery(
 	ctx context.Context,
 	text string,
 ) ([][]float32, error) {
@@ -27,7 +27,7 @@ func (e *Encoder) EncodeQuery(
 	return e.embedTexts(ctx, inputs, e.queryPrefix, e.queryLimits)
 }
 
-func (e *Encoder) queryInputs(ctx context.Context, text string) ([]string, error) {
+func (e *Pipeline) queryInputs(ctx context.Context, text string) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -38,7 +38,7 @@ func (e *Encoder) queryInputs(ctx context.Context, text string) ([]string, error
 			e.queryLimits.MaxSourceBytes,
 		)
 	}
-	ranges, err := splitEncoderText(e.splitter, text)
+	ranges, err := splitPipelineText(e.splitter, text)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidQuery, err)
 	}

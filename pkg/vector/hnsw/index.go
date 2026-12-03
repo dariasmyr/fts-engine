@@ -5,18 +5,18 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/internal/hnswgraph"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 // Index is an immutable HNSW graph paired with its authoritative vector matrix.
 type Index struct {
 	graph          *hnswgraph.Graph
-	matrix         *matrix.Matrix
+	matrix         *store.Dense
 	searchDefaults SearchConfig
 	workspacePool  *searchWorkspacePool
 }
 
-func newIndex(graph *hnswgraph.Graph, matrix *matrix.Matrix, config Config) (*Index, error) {
+func newIndex(graph *hnswgraph.Graph, matrix *store.Dense, config Config) (*Index, error) {
 	if graph == nil || matrix == nil || matrix.Len() != graph.Len() || matrix.Spec() != graph.Spec() {
 		return nil, ErrInvalidSource
 	}
@@ -47,8 +47,8 @@ func (i *Index) BuildInfo() BuildInfo {
 	return buildInfoFromInternal(i.graph.BuildInfo())
 }
 
-// Matrix returns the immutable in-memory vector matrix retained by the index.
-func (i *Index) Matrix() *matrix.Matrix {
+// Vectors returns the immutable in-memory vector matrix retained by the index.
+func (i *Index) Vectors() *store.Dense {
 	if i == nil {
 		return nil
 	}

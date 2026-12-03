@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"math"
-	"slices"
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
@@ -70,11 +69,11 @@ func TestIndexConfigNormalizeForNewProducesCanonicalFrozenPolicy(t *testing.T) {
 			want.Operational.SearchDefaults,
 		)
 	}
-	indexMetadata, segmentIndexes, err := index.CommittedData(context.Background())
+	snapshot, err := index.Snapshot(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	restored, err := Restore(context.Background(), indexMetadata, segmentIndexes)
+	restored, err := Restore(context.Background(), snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +184,7 @@ func TestRestoreRejectsNonCanonicalConfigBeforeSegmentData(t *testing.T) {
 	index := newTestIndex(t)
 	addTestDocument(t, index, "doc", testChunk("doc", "chunk", 1, 0))
 	mustCommit(t, index)
-	indexMetadata, segmentIndexes, err := index.CommittedData(context.Background())
+	snapshot, err := index.Snapshot(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,11 +205,10 @@ func TestRestoreRejectsNonCanonicalConfigBeforeSegmentData(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			candidate := cloneGenerationState(indexMetadata)
-			tt.mutate(&candidate.Config)
-			indexes := slices.Clone(segmentIndexes)
-			indexes[0] = nil
-			if _, err := Restore(context.Background(), candidate, indexes); !errors.Is(err, ErrInvalidConfig) {
+			candidate := cloneTestSnapshot(snapshot)
+			tt.mutate(&candidate.Revision.Config)
+			candidate.Segments[0].Index = nil
+			if _, err := Restore(context.Background(), candidate); !errors.Is(err, ErrInvalidConfig) {
 				t.Fatalf("Restore() error = %v, want ErrInvalidConfig before segment validation", err)
 			}
 		})

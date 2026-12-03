@@ -7,34 +7,26 @@ import (
 	"io"
 	"math"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/format"
+	"github.com/dariasmyr/fts-engine/v2/internal/binio"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw/internal/graph"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw/internal/graphcodec"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 const maxPersistedHNSWLevel = 63
 
 var (
-	ErrCorruptGraph            = graph.ErrCorrupt
-	ErrUnsupportedGraphVersion = graph.ErrUnsupportedVersion
-	ErrGraphLimitExceeded      = graph.ErrLimitExceeded
+	ErrCorruptGraph            = graphcodec.ErrCorrupt
+	ErrUnsupportedGraphVersion = graphcodec.ErrUnsupportedVersion
+	ErrGraphLimitExceeded      = graphcodec.ErrLimitExceeded
 )
 
-// GraphBinding identifies the vector file associated with a persisted graph.
-type GraphBinding struct {
-	Size   uint64
-	SHA256 [32]byte
-}
-
-// Valid reports whether the binding identifies non-empty persisted data.
-func (b GraphBinding) Valid() bool {
-	return format.FileRef(b).Valid()
-}
+// FileRef identifies an encoded file by its size and SHA-256.
+type FileRef = binio.FileRef
 
 // GraphMetadata describes one encoded graph file.
 type GraphMetadata struct {
-	GraphBinding
+	FileRef
 	CRC32 uint32
 }
 
@@ -51,7 +43,7 @@ type DecodeLimits struct {
 func (i *Index) WriteGraph(
 	ctx context.Context,
 	writer io.Writer,
-	vectors GraphBinding,
+	vectors FileRef,
 ) (GraphMetadata, error) {
 	if ctx == nil {
 		return GraphMetadata{}, vector.ErrNilContext
@@ -62,34 +54,34 @@ func (i *Index) WriteGraph(
 	if i == nil || writer == nil || !vectors.Valid() {
 		return GraphMetadata{}, ErrCorruptGraph
 	}
-	metadata, err := graph.Write(
+	metadata, err := graphcodec.Write(
 		contextWriter{ctx: ctx, writer: writer},
 		i.graph,
-		format.FileRef(vectors),
+		vectors,
 	)
-	return GraphMetadata{GraphBinding: GraphBinding(metadata.FileRef), CRC32: metadata.CRC32}, err
+	return GraphMetadata{FileRef: metadata.FileRef, CRC32: metadata.CRC32}, err
 }
 
-// ReadGraph decodes and validates a persisted graph and returns its index.
-func ReadGraph(
+// DecodeGraph decodes and validates a persisted graph and returns its index.
+func DecodeGraph(
 	ctx context.Context,
 	data []byte,
-	vectors *matrix.Matrix,
-	binding GraphBinding,
+	vectors *store.Dense,
+	binding FileRef,
 	limits DecodeLimits,
 	config Config,
 ) (*Index, GraphMetadata, error) {
-	return ReadGraphFrom(ctx, bytes.NewReader(data), uint64(len(data)), vectors, binding, limits, config)
+	return ReadGraph(ctx, bytes.NewReader(data), uint64(len(data)), vectors, binding, limits, config)
 }
 
-// ReadGraphFrom decodes and validates a complete persisted graph. Size includes
+// ReadGraph decodes and validates a complete persisted graph. Size includes
 // its CRC footer. The reader must reach EOF at that length and is not closed.
-func ReadGraphFrom(
+func ReadGraph(
 	ctx context.Context,
 	reader io.Reader,
 	size uint64,
-	vectors *matrix.Matrix,
-	binding GraphBinding,
+	vectors *store.Dense,
+	binding FileRef,
 	limits DecodeLimits,
 	config Config,
 ) (*Index, GraphMetadata, error) {
@@ -107,7 +99,7 @@ func ReadGraphFrom(
 		return nil, GraphMetadata{}, ErrGraphLimitExceeded
 	}
 
-	record, metadata, err := graph.ReadFrom(ctx, reader, size, graph.Limits{
+	record, metadata, err := graphcodec.ReadFrom(ctx, reader, size, graphcodec.Limits{
 		MaxGraphBytes: limits.MaxGraphBytes,
 		MaxVectors:    uint64(limits.MaxVectors),
 		MaxLinks:      limits.MaxLinks,
@@ -117,7 +109,7 @@ func ReadGraphFrom(
 	if err != nil {
 		return nil, GraphMetadata{}, err
 	}
-	if record.Vectors != format.FileRef(binding) {
+	if record.Vectors != binding {
 		return nil, GraphMetadata{}, ErrCorruptGraph
 	}
 	spec, err := vector.NewSpec(int(record.Dimensions), vector.Metric(record.Metric))
@@ -125,11 +117,11 @@ func ReadGraphFrom(
 		vectors.Len() != len(record.Levels) || vectors.Spec() != spec {
 		return nil, GraphMetadata{}, ErrCorruptGraph
 	}
-	components, ok := format.CheckedMultiplyUint64(uint64(len(record.Levels)), uint64(record.Dimensions))
+	components, ok := binio.CheckedMultiplyUint64(uint64(len(record.Levels)), uint64(record.Dimensions))
 	if !ok {
 		return nil, GraphMetadata{}, ErrGraphLimitExceeded
 	}
-	vectorBytes, ok := format.CheckedMultiplyUint64(components, 4)
+	vectorBytes, ok := binio.CheckedMultiplyUint64(components, 4)
 	if !ok || vectorBytes > limits.MaxVectorBytes {
 		return nil, GraphMetadata{}, ErrGraphLimitExceeded
 	}
@@ -157,7 +149,7 @@ func ReadGraphFrom(
 	if err != nil || index.graph.MaxLevel() != record.MaxLevel {
 		return nil, GraphMetadata{}, ErrCorruptGraph
 	}
-	return index, GraphMetadata{GraphBinding: GraphBinding(metadata.FileRef), CRC32: metadata.CRC32}, nil
+	return index, GraphMetadata{FileRef: metadata.FileRef, CRC32: metadata.CRC32}, nil
 }
 
 // GraphFileSize returns the encoded graph file size for graph stats.
@@ -166,7 +158,7 @@ func GraphFileSize(stats Stats) (uint64, error) {
 		stats.UpperLayerNodeCount < 0 || stats.UpperLinkCount < 0 {
 		return 0, ErrCorruptGraph
 	}
-	return graph.FileSize(
+	return graphcodec.FileSize(
 		uint64(stats.NodeCount),
 		uint64(stats.Level0LinkCount),
 		uint64(stats.UpperLayerNodeCount),
@@ -174,7 +166,7 @@ func GraphFileSize(stats Stats) (uint64, error) {
 	)
 }
 
-func buildInfoFromWire(build graph.BuildInfo) (BuildInfo, error) {
+func buildInfoFromWire(build graphcodec.BuildInfo) (BuildInfo, error) {
 	if uint64(build.MaxNeighbors) > uint64(math.MaxInt) ||
 		uint64(build.LevelZeroMaxNeighbors) > uint64(math.MaxInt) ||
 		uint64(build.EfConstruction) > uint64(math.MaxInt) {

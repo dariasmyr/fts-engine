@@ -26,7 +26,7 @@ func BenchmarkSave(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, _, err := index.CommittedData(ctx); err != nil {
+		if _, err := index.Snapshot(ctx); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -50,14 +50,14 @@ func BenchmarkRestore(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
-	indexMetadata, segmentIndexes, err := index.CommittedData(context.Background())
+	snapshot, err := index.Snapshot(context.Background())
 	if err != nil {
 		b.Fatal(err)
 	}
 
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := Restore(context.Background(), indexMetadata, segmentIndexes); err != nil {
+		if _, err := Restore(context.Background(), snapshot); err != nil {
 			b.Fatal(err)
 		}
 	}

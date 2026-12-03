@@ -27,7 +27,7 @@ func main() {
 		MaxEmbeddingBytes: 1 << 20,
 	}
 
-	encoder, err := encoding.NewEncoder(encoding.EncoderConfig{
+	pipeline, err := encoding.NewPipeline(encoding.PipelineConfig{
 		DocumentLimits: limits, QueryLimits: limits, Splitter: splitter, Client: client,
 	})
 	must(err)
@@ -42,7 +42,7 @@ func main() {
 		},
 	})
 	must(err)
-	semanticService, err := service.NewService(index, encoder, encoder)
+	semanticService, err := service.NewService(index, pipeline, pipeline)
 	must(err)
 
 	must(semanticService.AddDocument(ctx, fts.Document{

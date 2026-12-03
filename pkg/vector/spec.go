@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/dense"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/vecmath"
 )
 
 var (
@@ -18,7 +18,7 @@ var (
 
 // Spec contains vector validation and distance operations for one dimension
 // count and metric combination. It contains no vectors, bytes, or persistent state.
-// Applications building an index should normally construct a matrix.Matrix instead.
+// Applications building an index should normally construct a store.Dense instead.
 // The zero value is invalid; construct a Spec with NewSpec.
 type Spec struct {
 	dimensions    int
@@ -60,14 +60,14 @@ func (s Spec) Prepare(value []float32) (Value, error) {
 
 	components := make([]float32, len(value))
 	s.prepareIntoValidated(components, value, normSquared)
-	return Value(dense.Prepared(components, s.metric, s.normalization)), nil
+	return Value(vecmath.Prepared(components, s.metric, s.normalization)), nil
 }
 
 // ValidateValue checks that value belongs to this spec without
 // rescanning its components.
 func (s Spec) ValidateValue(value Value) error {
 	if s.dimensions <= 0 || !s.metric.Valid() ||
-		!dense.Value[Metric, Normalization](value).Matches(s.dimensions, s.metric, s.normalization) {
+		!vecmath.Value[Metric, Normalization](value).Matches(s.dimensions, s.metric, s.normalization) {
 		return ErrDimensionMismatch
 	}
 	return nil
@@ -86,7 +86,7 @@ func (s Spec) PrepareInto(dst, value []float32) (Value, error) {
 		return Value{}, err
 	}
 	s.prepareIntoValidated(dst, value, normSquared)
-	return Value(dense.Prepared(dst, s.metric, s.normalization)), nil
+	return Value(vecmath.Prepared(dst, s.metric, s.normalization)), nil
 }
 
 // Distance validates and prepares both values before calculating their
@@ -101,9 +101,9 @@ func (s Spec) Distance(a, b []float32) (float64, error) {
 	if err != nil {
 		return 0, err
 	}
-	a = dense.Value[Metric, Normalization](valueA).Components()
-	b = dense.Value[Metric, Normalization](valueB).Components()
-	return dense.Distance(dense.Metric(s.metric), a, b), nil
+	a = vecmath.Value[Metric, Normalization](valueA).Components()
+	b = vecmath.Value[Metric, Normalization](valueB).Components()
+	return vecmath.Distance(vecmath.Metric(s.metric), a, b), nil
 }
 
 func (s Spec) validate(value []float32) (float64, error) {

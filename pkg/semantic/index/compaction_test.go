@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
 func TestCompactSelectedReusesUnselectedSegments(t *testing.T) {
@@ -22,35 +21,37 @@ func TestCompactSelectedReusesUnselectedSegments(t *testing.T) {
 	mustCommit(t, idx)
 	before := idx.View()
 	beforeLocations := idx.locations
-	metadata, graphs, err := idx.CommittedData(ctx)
+	snapshot, err := idx.Snapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Select by ID, but build and place the replacement in VectorID order.
-	selected := []SegmentID{metadata.Segments[4].ID, metadata.Segments[3].ID}
+	selected := []SegmentID{snapshot.Segments[4].ID, snapshot.Segments[3].ID}
 	if err := idx.Compact(ctx, CompactOptions{SegmentIDs: selected}); err != nil {
 		t.Fatal(err)
 	}
-	after, updated, err := idx.CommittedData(ctx)
+	after, err := idx.Snapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(updated) != 9 || !slices.Equal(updated[:3], graphs[:3]) || !slices.Equal(updated[4:], graphs[5:]) {
+	sameGraph := func(a, b SegmentSnapshot) bool { return a.Index == b.Index }
+	if len(after.Segments) != 9 || !slices.EqualFunc(after.Segments[:3], snapshot.Segments[:3], sameGraph) ||
+		!slices.EqualFunc(after.Segments[4:], snapshot.Segments[5:], sameGraph) {
 		t.Fatal("compaction did not replace only the selected range")
 	}
-	if after.IndexVersion != metadata.IndexVersion || after.MaxAllocatedVectorID != metadata.MaxAllocatedVectorID ||
-		after.NextSegmentID != metadata.NextSegmentID+1 || after.Segments[3].ID != metadata.NextSegmentID {
+	if after.Revision.IndexVersion != snapshot.Revision.IndexVersion || after.Revision.MaxAllocatedVectorID != snapshot.Revision.MaxAllocatedVectorID ||
+		after.Revision.NextSegmentID != snapshot.Revision.NextSegmentID+1 || after.Segments[3].ID != snapshot.Revision.NextSegmentID {
 		t.Fatalf("unexpected metadata counters after compaction: %+v", after)
 	}
 	rows := after.Segments[3].Rows
-	if len(rows) != 1 || rows[0] != metadata.Segments[3].Rows[0] {
+	if len(rows) != 1 || rows[0] != snapshot.Segments[3].Rows[0] {
 		t.Fatalf("replacement did not preserve the live row: %v", rows)
 	}
 	var got, want [2]float32
-	if err := graphs[3].Matrix().ReadInto(ctx, 0, want[:]); err != nil {
+	if err := snapshot.Segments[3].Index.Vectors().ReadInto(ctx, 0, want[:]); err != nil {
 		t.Fatal(err)
 	}
-	if err := updated[3].Matrix().ReadInto(ctx, 0, got[:]); err != nil {
+	if err := after.Segments[3].Index.Vectors().ReadInto(ctx, 0, got[:]); err != nil {
 		t.Fatal(err)
 	}
 	for i := range got {
@@ -66,11 +67,11 @@ func TestCompactSelectedReusesUnselectedSegments(t *testing.T) {
 			t.Fatalf("untouched location %d changed", id)
 		}
 	}
-	if len(before.segments) != 10 || before.segments[3].segment.index != graphs[3] ||
+	if len(before.segments) != 10 || before.segments[3].segment.index != snapshot.Segments[3].Index ||
 		beforeLocations[rows[0].VectorID].segment != selected[1] {
 		t.Fatal("old view or location table was mutated")
 	}
-	restored, err := Restore(ctx, after, updated)
+	restored, err := Restore(ctx, after)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,12 +149,12 @@ func TestCompactAllStaleSelectionDoesNotConsumeID(t *testing.T) {
 	}
 	mustCommit(t, idx)
 	base := idx.View()
-	metadata, graphs, err := idx.CommittedData(ctx)
+	snapshot, err := idx.Snapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	metadata.NextSegmentID = SegmentID(math.MaxUint64)
-	idx, err = Restore(ctx, metadata, graphs)
+	snapshot.Revision.NextSegmentID = SegmentID(math.MaxUint64)
+	idx, err = Restore(ctx, snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +164,7 @@ func TestCompactAllStaleSelectionDoesNotConsumeID(t *testing.T) {
 	if err := idx.Compact(ctx, CompactOptions{SegmentIDs: []SegmentID{1, 2}}); err != nil {
 		t.Fatal(err)
 	}
-	if idx.nextSegmentID != metadata.NextSegmentID || len(idx.View().segments) != 1 ||
+	if idx.nextSegmentID != snapshot.Revision.NextSegmentID || len(idx.View().segments) != 1 ||
 		idx.View().segments[0].segment.index != base.segments[2].segment.index || len(idx.locations) != 1 {
 		t.Fatal("all-stale selection allocated an ID or changed the unselected segment")
 	}
@@ -198,15 +199,15 @@ func TestCompactPublicationCallback(t *testing.T) {
 	want := errors.New("reject prepared compaction")
 	options := CompactOptions{
 		SegmentIDs:    ids,
-		BeforePublish: func(IndexMetadata, []*hnsw.Index) error { return want },
+		BeforePublish: func(Snapshot) error { return want },
 	}
 	if err := idx.Compact(t.Context(), options); !errors.Is(err, want) || idx.View() != base || idx.nextSegmentID != nextID {
 		t.Fatalf("failed callback published compaction: %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	options.BeforePublish = func(meta IndexMetadata, graphs []*hnsw.Index) error {
-		if idx.View() != base || len(graphs) != 2 || meta.NextSegmentID != nextID+1 {
+	options.BeforePublish = func(snapshot Snapshot) error {
+		if idx.View() != base || len(snapshot.Segments) != 2 || snapshot.Revision.NextSegmentID != nextID+1 {
 			t.Fatal("callback did not see the prepared candidate with the old view still active")
 		}
 		assertNearestDocument(t, idx, []float32{0, 0}, "doc-00")

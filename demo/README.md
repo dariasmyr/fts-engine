@@ -109,7 +109,8 @@ distance is better. Each wiki document is embedded as one combined
 title/abstract/extract input, which keeps the current 244,014-document shard at
 roughly one vector per document instead of one vector per source field.
 
-The persisted semantic generation is model-bound. Changing the Ollama model,
+The demo's model-backed service uses `encoding.Pipeline` for document and
+query preparation. The persisted semantic generation is model-bound. Changing the Ollama model,
 dimensions, prefixes, or chunking requires a fresh persistence path or rebuild.
 During a new build, the demo commits and persists a resumable checkpoint every
 `semantic.checkpoint_documents` source documents. On restart it reads committed

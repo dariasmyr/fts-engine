@@ -9,7 +9,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 // CompactOptions selects segments and optionally supplies a publication callback.
@@ -224,9 +224,9 @@ func compactView(
 	return compactedView, locations, compacted != nil, nil
 }
 
-func materializeLiveRows(ctx context.Context, plan compactionPlan) (*matrix.Matrix, []VectorRow, error) {
+func materializeLiveRows(ctx context.Context, plan compactionPlan) (*store.Dense, []VectorRow, error) {
 	spec := plan.base.spec
-	builder, err := matrix.NewBuilder(spec.Dimensions(), spec.Metric(), plan.live)
+	builder, err := store.NewMutable(spec.Dimensions(), spec.Metric(), plan.live)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -242,7 +242,7 @@ func materializeLiveRows(ctx context.Context, plan compactionPlan) (*matrix.Matr
 			if !item.liveness.Allows(vector.Ordinal(ordinal)) {
 				continue
 			}
-			if err := builder.AddRow(item.segment.index.Matrix(), vector.Ordinal(ordinal)); err != nil {
+			if err := builder.AppendRow(item.segment.index.Vectors(), vector.Ordinal(ordinal)); err != nil {
 				return nil, nil, err
 			}
 			liveRows = append(liveRows, row)
@@ -251,7 +251,7 @@ func materializeLiveRows(ctx context.Context, plan compactionPlan) (*matrix.Matr
 	if len(liveRows) != plan.live {
 		return nil, nil, ErrInternalState
 	}
-	store, err := builder.Build()
+	store, err := builder.Seal()
 	if err != nil {
 		return nil, nil, err
 	}

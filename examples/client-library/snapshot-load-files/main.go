@@ -5,8 +5,8 @@ import (
 	"fmt"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	ftspersist "github.com/dariasmyr/fts-engine/v2/pkg/fts/persistence"
 	"github.com/dariasmyr/fts-engine/v2/pkg/ftsbuiltin"
-	"github.com/dariasmyr/fts-engine/v2/pkg/ftspersist"
 )
 
 func main() {

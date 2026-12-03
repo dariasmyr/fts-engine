@@ -6,7 +6,7 @@ import (
 	"math"
 )
 
-func (e *Encoder) embedTexts(
+func (e *Pipeline) embedTexts(
 	ctx context.Context,
 	inputs []string,
 	prefix string,

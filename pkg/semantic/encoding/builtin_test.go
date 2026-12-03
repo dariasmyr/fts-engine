@@ -13,14 +13,14 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 )
 
-func TestBuiltinEncoderDocumentAndQueryContract(t *testing.T) {
+func TestBuiltinPipelineDocumentAndQueryContract(t *testing.T) {
 	t.Parallel()
 
 	var (
 		mu      sync.Mutex
 		batches [][]string
 	)
-	client := builtinEncoderTestClient(t, func(_ context.Context, texts []string) ([][]float32, error) {
+	client := builtinPipelineTestClient(t, func(_ context.Context, texts []string) ([][]float32, error) {
 		mu.Lock()
 		batches = append(batches, append([]string(nil), texts...))
 		mu.Unlock()
@@ -35,7 +35,7 @@ func TestBuiltinEncoderDocumentAndQueryContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	limits := InputLimits{MaxFields: 2, MaxSourceBytes: 64, MaxChunks: 8, MaxEmbeddingBytes: 64}
-	encoder, err := NewEncoder(EncoderConfig{
+	encoder, err := NewPipeline(PipelineConfig{
 		Client: client, Splitter: splitter, DocumentLimits: limits, QueryLimits: limits,
 	})
 	if err != nil {
@@ -105,11 +105,11 @@ func TestBuiltinEncoderDocumentAndQueryContract(t *testing.T) {
 	}
 }
 
-func TestBuiltinEncoderPreservesErrorsAndCancellation(t *testing.T) {
+func TestBuiltinPipelinePreservesErrorsAndCancellation(t *testing.T) {
 	t.Parallel()
 
 	modelErr := errors.New("model failed")
-	client := builtinEncoderTestClient(t, func(context.Context, []string) ([][]float32, error) {
+	client := builtinPipelineTestClient(t, func(context.Context, []string) ([][]float32, error) {
 		return nil, modelErr
 	})
 	splitter, err := chunk.NewSplitter(chunk.Config{TargetBytes: 8, MaxBytes: 8})
@@ -117,7 +117,7 @@ func TestBuiltinEncoderPreservesErrorsAndCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	limits := InputLimits{MaxFields: 1, MaxSourceBytes: 8, MaxChunks: 1, MaxEmbeddingBytes: 8}
-	encoder, err := NewEncoder(EncoderConfig{
+	encoder, err := NewPipeline(PipelineConfig{
 		Client: client, Splitter: splitter, DocumentLimits: limits, QueryLimits: limits,
 	})
 	if err != nil {
@@ -144,7 +144,7 @@ func TestBuiltinEncoderPreservesErrorsAndCancellation(t *testing.T) {
 	}
 }
 
-func TestBuiltinEncoderWithoutPrefixPreservesInputs(t *testing.T) {
+func TestBuiltinPipelineWithoutPrefixPreservesInputs(t *testing.T) {
 	t.Parallel()
 
 	var got []string
@@ -158,7 +158,7 @@ func TestBuiltinEncoderWithoutPrefixPreservesInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	limits := InputLimits{MaxFields: 1, MaxSourceBytes: 16, MaxChunks: 1, MaxEmbeddingBytes: 8}
-	encoder, err := NewEncoder(EncoderConfig{Client: client, DocumentLimits: limits, QueryLimits: limits})
+	encoder, err := NewPipeline(PipelineConfig{Client: client, DocumentLimits: limits, QueryLimits: limits})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestBuiltinEncoderWithoutPrefixPreservesInputs(t *testing.T) {
 	}
 }
 
-func builtinEncoderTestClient(t testing.TB, embed embedding.ClientFunc) embedding.Client {
+func builtinPipelineTestClient(t testing.TB, embed embedding.ClientFunc) embedding.Client {
 	t.Helper()
 	client, err := embedding.NewClient(embedding.Model{
 		ID: "model", Revision: "v1", Dimensions: 2, ContextTokens: 512,

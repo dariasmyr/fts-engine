@@ -36,19 +36,19 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 	packages := []listedPackage{
 		{
 			ImportPath: rootModule + "/pkg/vector",
-			Imports:    []string{rootModule + "/pkg/vector/internal/dense"},
+			Imports:    []string{rootModule + "/pkg/vector/internal/vecmath"},
 		},
 		{
-			ImportPath: rootModule + "/pkg/vector/matrix",
+			ImportPath: rootModule + "/pkg/vector/store",
 			Imports: []string{
 				rootModule + "/internal/contextcheck",
-				rootModule + "/internal/format",
+				rootModule + "/internal/binio",
 				rootModule + "/pkg/vector",
-				rootModule + "/pkg/vector/internal/dense",
+				rootModule + "/pkg/vector/internal/vecmath",
 			},
 		},
 		{
-			ImportPath: rootModule + "/pkg/vector/internal/dense",
+			ImportPath: rootModule + "/pkg/vector/internal/vecmath",
 			Imports:    []string{rootModule + "/pkg/vector/internal/dot"},
 		},
 		{
@@ -60,17 +60,17 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 		{
 			ImportPath: rootModule + "/pkg/vector/hnsw",
 			Imports: []string{
-				rootModule + "/internal/format",
+				rootModule + "/internal/binio",
 				rootModule + "/internal/hnswgraph",
 				rootModule + "/pkg/vector",
-				rootModule + "/pkg/vector/hnsw/internal/graph",
-				rootModule + "/pkg/vector/matrix",
+				rootModule + "/pkg/vector/hnsw/internal/graphcodec",
+				rootModule + "/pkg/vector/store",
 			},
 		},
 		{
-			ImportPath: rootModule + "/pkg/vector/hnsw/internal/graph",
+			ImportPath: rootModule + "/pkg/vector/hnsw/internal/graphcodec",
 			Imports: []string{
-				rootModule + "/internal/format",
+				rootModule + "/internal/binio",
 				rootModule + "/internal/hnswgraph",
 			},
 		},
@@ -103,53 +103,43 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 			},
 		},
 		{
-			ImportPath: rootModule + "/pkg/semanticpersist",
+			ImportPath: rootModule + "/pkg/semantic/persistence",
 			Imports: []string{
 				rootModule + "/internal/contextcheck",
 				rootModule + "/pkg/embedding",
 				rootModule + "/pkg/semantic/index",
-				rootModule + "/pkg/semanticpersist/internal/generationformat",
-				rootModule + "/pkg/semanticpersist/internal/storage",
-				rootModule + "/pkg/vector/hnsw",
-			},
-		},
-		{
-			ImportPath: rootModule + "/pkg/semanticpersist/internal/storage",
-			Imports: []string{
-				rootModule + "/internal/contextcheck",
-				rootModule + "/internal/format",
-				rootModule + "/internal/persistfs",
-				rootModule + "/pkg/semantic/index",
+				rootModule + "/pkg/semantic/persistence/internal/generationcodec",
+				rootModule + "/internal/binio",
+				rootModule + "/internal/fsio",
 				rootModule + "/pkg/semantic/service",
-				rootModule + "/pkg/semanticpersist/internal/generationformat",
-				rootModule + "/pkg/semanticpersist/internal/recordcodec",
-				rootModule + "/pkg/semanticpersist/internal/ssta",
+				rootModule + "/internal/binio/record",
+				rootModule + "/pkg/semantic/persistence/internal/statecodec",
 				rootModule + "/pkg/vector/hnsw",
-				rootModule + "/pkg/vector/matrix",
+				rootModule + "/pkg/vector/store",
 			},
 		},
 		{
-			ImportPath: rootModule + "/pkg/semanticpersist/internal/generationformat",
+			ImportPath: rootModule + "/pkg/semantic/persistence/internal/generationcodec",
 			Imports: []string{
 				"bytes",
 				"io",
-				rootModule + "/internal/format",
-				rootModule + "/pkg/semanticpersist/internal/recordcodec",
+				rootModule + "/internal/binio",
+				rootModule + "/internal/binio/record",
 			},
 		},
 		{
-			ImportPath: rootModule + "/pkg/semanticpersist/internal/recordcodec",
-			Imports:    []string{rootModule + "/internal/format"},
+			ImportPath: rootModule + "/internal/binio/record",
+			Imports:    []string{rootModule + "/internal/binio"},
 		},
 		{
-			ImportPath: rootModule + "/pkg/semanticpersist/internal/ssta",
+			ImportPath: rootModule + "/pkg/semantic/persistence/internal/statecodec",
 			Imports: []string{
 				contextcheckPath,
-				rootModule + "/internal/format",
+				rootModule + "/internal/binio",
 				rootModule + "/pkg/fts",
 				rootModule + "/pkg/semantic/index",
 				rootModule + "/pkg/semantic/service",
-				rootModule + "/pkg/semanticpersist/internal/recordcodec",
+				rootModule + "/internal/binio/record",
 				rootModule + "/pkg/vector",
 			},
 		},
@@ -172,14 +162,14 @@ func TestArchitectureRulesRejectForbiddenEdges(t *testing.T) {
 		{
 			name: "contextcheck to another repository package",
 			from: contextcheckPath,
-			to:   rootModule + "/internal/format",
+			to:   rootModule + "/internal/binio",
 			rule: "internal/contextcheck",
 		},
 		{
 			name: "contextcheck exception does not include subpackages",
-			from: rootModule + "/pkg/semanticpersist/internal/ssta",
+			from: rootModule + "/pkg/semantic/persistence/internal/statecodec",
 			to:   contextcheckPath + "/other",
-			rule: "ssta",
+			rule: "statecodec",
 		},
 		{
 			name: "vector to semantic",
@@ -190,13 +180,13 @@ func TestArchitectureRulesRejectForbiddenEdges(t *testing.T) {
 		{
 			name: "hnsw to semantic persistence",
 			from: rootModule + "/pkg/vector/hnsw",
-			to:   rootModule + "/pkg/semanticpersist",
+			to:   rootModule + "/pkg/semantic/persistence",
 			rule: "pkg/vector/hnsw",
 		},
 		{
 			name: "semantic to persistence",
 			from: rootModule + "/pkg/semantic/index",
-			to:   rootModule + "/pkg/semanticpersist",
+			to:   rootModule + "/pkg/semantic/persistence",
 			rule: "semantic index domain",
 		},
 		{
@@ -220,44 +210,47 @@ func TestArchitectureRulesRejectForbiddenEdges(t *testing.T) {
 		{
 			name: "service to persistence",
 			from: rootModule + "/pkg/semantic/service",
-			to:   rootModule + "/pkg/semanticpersist",
+			to:   rootModule + "/pkg/semantic/persistence",
 			rule: "semantic service",
 		},
 		{
-			name: "semantic storage to public persistence",
-			from: rootModule + "/pkg/semanticpersist/internal/storage",
-			to:   rootModule + "/pkg/semanticpersist",
-			rule: "pkg/semanticpersist/internal/storage",
+			name: "state codec to public persistence",
+			from: rootModule + "/pkg/semantic/persistence/internal/statecodec",
+			to:   rootModule + "/pkg/semantic/persistence",
+			rule: "statecodec",
 		},
 		{
 			name: "persistence to unrelated package",
-			from: rootModule + "/pkg/semanticpersist",
+			from: rootModule + "/pkg/semantic/persistence",
 			to:   rootModule + "/pkg/filter",
-			rule: "pkg/semanticpersist",
+			rule: "pkg/semantic/persistence",
 		},
 		{
 			name: "vector to matrix",
 			from: rootModule + "/pkg/vector",
-			to:   rootModule + "/pkg/vector/matrix",
+			to:   rootModule + "/pkg/vector/store",
 			rule: "pkg/vector",
 		},
 		{
 			name: "matrix to dot kernel",
-			from: rootModule + "/pkg/vector/matrix",
+			from: rootModule + "/pkg/vector/store",
 			to:   rootModule + "/pkg/vector/internal/dot",
-			rule: "pkg/vector/matrix",
+			rule: "pkg/vector/store",
 		},
+		{name: "store cannot import HNSW", from: rootModule + "/pkg/vector/store", to: rootModule + "/pkg/vector/hnsw", rule: "pkg/vector/store"},
+		{name: "encoding cannot open files", from: rootModule + "/pkg/semantic/encoding", to: "os", rule: "semantic encoding"},
+		{name: "CSR cannot import the traversal algorithm", from: rootModule + "/internal/hnswgraph", to: rootModule + "/pkg/vector/hnsw", rule: "hnswgraph"},
 		{
-			name: "dense to vector",
-			from: rootModule + "/pkg/vector/internal/dense",
+			name: "vecmath to vector",
+			from: rootModule + "/pkg/vector/internal/vecmath",
 			to:   rootModule + "/pkg/vector",
-			rule: "pkg/vector/internal/dense",
+			rule: "pkg/vector/internal/vecmath",
 		},
 		{
 			name: "graph codec to hnsw",
-			from: rootModule + "/pkg/vector/hnsw/internal/graph",
+			from: rootModule + "/pkg/vector/hnsw/internal/graphcodec",
 			to:   rootModule + "/pkg/vector/hnsw",
-			rule: "pkg/vector/hnsw/internal/graph",
+			rule: "pkg/vector/hnsw/internal/graphcodec",
 		},
 		{
 			name: "exact search to hnsw",
@@ -266,52 +259,52 @@ func TestArchitectureRulesRejectForbiddenEdges(t *testing.T) {
 			rule: "exact search is independent of HNSW",
 		},
 		{
-			name: "generation format to storage",
-			from: rootModule + "/pkg/semanticpersist/internal/generationformat",
-			to:   rootModule + "/pkg/semanticpersist/internal/storage",
-			rule: "generationformat",
+			name: "generation format to persistence",
+			from: rootModule + "/pkg/semantic/persistence/internal/generationcodec",
+			to:   rootModule + "/pkg/semantic/persistence",
+			rule: "generationcodec",
 		},
 		{
-			name: "semantic storage to fts persistence",
-			from: rootModule + "/pkg/semanticpersist/internal/storage",
-			to:   rootModule + "/pkg/ftspersist",
-			rule: "pkg/semanticpersist/internal/storage",
+			name: "semantic persistence to fts persistence",
+			from: rootModule + "/pkg/semantic/persistence",
+			to:   rootModule + "/pkg/fts/persistence",
+			rule: "pkg/semantic/persistence",
 		},
 		{
-			name: "generation format to ssta",
-			from: rootModule + "/pkg/semanticpersist/internal/generationformat",
-			to:   rootModule + "/pkg/semanticpersist/internal/ssta",
-			rule: "generationformat",
+			name: "generation format to statecodec",
+			from: rootModule + "/pkg/semantic/persistence/internal/generationcodec",
+			to:   rootModule + "/pkg/semantic/persistence/internal/statecodec",
+			rule: "generationcodec",
 		},
 		{
-			name: "ssta to generation format",
-			from: rootModule + "/pkg/semanticpersist/internal/ssta",
-			to:   rootModule + "/pkg/semanticpersist/internal/generationformat",
-			rule: "ssta",
+			name: "statecodec to generation format",
+			from: rootModule + "/pkg/semantic/persistence/internal/statecodec",
+			to:   rootModule + "/pkg/semantic/persistence/internal/generationcodec",
+			rule: "statecodec",
 		},
 		{
 			name: "record codec to generation format",
-			from: rootModule + "/pkg/semanticpersist/internal/recordcodec",
-			to:   rootModule + "/pkg/semanticpersist/internal/generationformat",
-			rule: "recordcodec",
+			from: rootModule + "/internal/binio/record",
+			to:   rootModule + "/pkg/semantic/persistence/internal/generationcodec",
+			rule: "record",
 		},
 		{
 			name: "record codec to filesystem",
-			from: rootModule + "/pkg/semanticpersist/internal/recordcodec",
+			from: rootModule + "/internal/binio/record",
 			to:   "os",
-			rule: "recordcodec",
+			rule: "record",
 		},
 		{
 			name: "generation format to filesystem",
-			from: rootModule + "/pkg/semanticpersist/internal/generationformat",
+			from: rootModule + "/pkg/semantic/persistence/internal/generationcodec",
 			to:   "os",
-			rule: "generationformat",
+			rule: "generationcodec",
 		},
 		{
 			name: "generation format to semantic encoding",
-			from: rootModule + "/pkg/semanticpersist/internal/generationformat",
+			from: rootModule + "/pkg/semantic/persistence/internal/generationcodec",
 			to:   rootModule + "/pkg/semantic/encoding",
-			rule: "generationformat",
+			rule: "generationcodec",
 		},
 	}
 
@@ -335,8 +328,8 @@ func TestArchitectureRulesRejectForbiddenEdges(t *testing.T) {
 func TestArchitectureRulePackageMatchingUsesBoundaries(t *testing.T) {
 	t.Parallel()
 
-	if packageMatches(rootModule+"/pkg/semanticpersist", rootModule+"/pkg/semantic") {
-		t.Fatal("semantic prefix matched semanticpersist sibling")
+	if packageMatches(rootModule+"/pkg/ftsbuiltin", rootModule+"/pkg/fts") {
+		t.Fatal("fts prefix matched ftsbuiltin sibling")
 	}
 	if !packageMatches(rootModule+"/pkg/vector/hnsw", rootModule+"/pkg/vector") {
 		t.Fatal("vector prefix did not match vector/hnsw child")
@@ -349,7 +342,7 @@ func TestArchitectureCoverageRequiresRulesForNewPackages(t *testing.T) {
 	packages := []listedPackage{
 		{ImportPath: rootModule + "/pkg/vector"},
 		{ImportPath: rootModule + "/pkg/index/flat"},
-		{ImportPath: rootModule + "/internal/persistfs"},
+		{ImportPath: rootModule + "/internal/fsio"},
 		{ImportPath: rootModule + "/pkg/newfeature"},
 		{ImportPath: rootModule + "/examples/example"},
 	}

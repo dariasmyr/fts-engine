@@ -5,7 +5,7 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/internal/hnswgraph"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 // Restore validates packed graph data and creates an immutable search index
@@ -22,7 +22,7 @@ func restore(
 	upperNodeOffsets []uint32,
 	upperLinkOffsets []uint32,
 	upperNeighbors []uint32,
-	vectors *matrix.Matrix,
+	vectors *store.Dense,
 	config Config,
 ) (*Index, error) {
 	if ctx == nil {

@@ -6,13 +6,13 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/matrix"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 func TestRestorePreservesSearchAndOrdinals(t *testing.T) {
 	t.Parallel()
 
-	vectors, err := matrix.New(2, vector.MetricL2Squared, [][]float32{
+	vectors, err := store.New(2, vector.MetricL2Squared, [][]float32{
 		{0, 0},
 		{1, 0},
 		{3, 0},
@@ -54,7 +54,7 @@ func TestRestorePreservesSearchAndOrdinals(t *testing.T) {
 func TestRestoreAcceptsOlderBuildAndRejectsUnknownVersions(t *testing.T) {
 	t.Parallel()
 
-	vectors, err := matrix.New(1, vector.MetricL2Squared, [][]float32{{0}, {1}})
+	vectors, err := store.New(1, vector.MetricL2Squared, [][]float32{{0}, {1}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func restoreCloneForTest(
 	t *testing.T,
 	index *Index,
 	build BuildInfo,
-	vectors *matrix.Matrix,
+	vectors *store.Dense,
 	config Config,
 ) (*Index, error) {
 	t.Helper()
