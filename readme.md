@@ -32,6 +32,7 @@ For external integrations, prefer these public packages:
 - `pkg/filter` - bloom, cuckoo, and ribbon filters
 - `pkg/ftsstats` - aggregated search observability
 - `pkg/vector` - dense-vector metrics, search contracts, and immutable result filters
+- `pkg/vector/store` - build dense rows with `Mutable`; `Seal` transfers the backing storage to `Dense`
 - `pkg/vector/hnsw` - deterministic HNSW construction and immutable approximate search
 - `pkg/embedding` - provider-neutral embedding clients and transformations
 - `pkg/embedding/ollama` - Ollama `/api/embed` transport
@@ -39,7 +40,27 @@ For external integrations, prefer these public packages:
 - `pkg/semantic/service` - document encoding and model-backed semantic search
 - `pkg/semantic/persistence` - generation-based persistence for committed semantic index states
 
-`cmd/*`, `internal/*`, and `benchmarks/*` are repository-owned tooling, not the main library surface.
+## Architecture
+
+Arrows show which package uses which. Applications can use either search engine entirely in memory.
+
+```text
+fts/persistence ──────► fts ──► posting
+semantic/persistence ─► semantic/service ─► semantic/encoding ─► embedding, chunk
+                             │                      │
+                             └──► semantic/index ◄──┘
+                                       │
+                                       ▼
+                                   vector/hnsw ─► vector/store
+```
+
+Full-text search uses lexical indexes and has no HNSW dependency. Semantic search shares the FTS document contract, but owns its own index lifecycle. `semantic/index` pairs each segment's rows and visibility mask with an immutable HNSW index. On disk, `statecodec` owns semantic metadata and `generationcodec` owns the manifest and `CURRENT`. Both use `internal/binio`; `internal/fsio` owns filesystem operations and knows nothing about either engine.
+
+**Follow a semantic operation:**
+
+- **Save:** [`save.go`](pkg/semantic/persistence/save.go) takes a committed snapshot and checks the expected generation under the root lock. [`segment_write.go`](pkg/semantic/persistence/segment_write.go) writes new objects or verifies reusable ones. After installing the manifest and metadata, [`current.go`](pkg/semantic/persistence/current.go) atomically replaces `CURRENT` and syncs the root. A failure after replacement can return `ErrIndeterminate`; use `Load` to resolve the disk state.
+- **Load:** [`load.go`](pkg/semantic/persistence/load.go) follows `CURRENT`, validates the manifest, resource budget and optional model contract, then reads each segment's vectors and bound graph. `index.Restore` reconstructs a searchable in-memory index. Streaming avoids an extra full-file buffer; the restored segments still reside in RAM.
+- **Compact:** [`index/compaction.go`](pkg/semantic/index/compaction.go) rebuilds the selected contiguous segments from live rows and preserves their vector IDs. With `CompactAndSave`, searches keep using the previous view while the candidate is built and saved. [`Prune`](pkg/semantic/persistence/prune.go) is a separate operation: it deletes a segment object only when no retained generation references it.
 
 ## Requirements
 
