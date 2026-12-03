@@ -48,7 +48,10 @@ func (i *Index) Compact(ctx context.Context, options ...CompactOptions) error {
 		return err
 	}
 	defer i.unlockMutations()
+	return i.compactLocked(ctx, opts)
+}
 
+func (i *Index) compactLocked(ctx context.Context, opts CompactOptions) error {
 	i.stateMu.RLock()
 	preconditions := i.candidatePreconditionsLocked()
 	locations := i.locations

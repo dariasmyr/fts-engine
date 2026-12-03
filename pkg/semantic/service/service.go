@@ -294,6 +294,16 @@ func (s *Service) Compact(ctx context.Context, options ...index.CompactOptions) 
 	return s.index.Compact(ctx, options...)
 }
 
+// RecommendCompaction estimates maintenance work on the committed index.
+func (s *Service) RecommendCompaction(ctx context.Context, policy index.CompactionPolicy) (index.CompactionRecommendation, error) {
+	return s.index.RecommendCompaction(ctx, policy)
+}
+
+// CompactIfNeeded runs one in-memory maintenance pass using policy.
+func (s *Service) CompactIfNeeded(ctx context.Context, policy index.CompactionPolicy) (index.CompactionRecommendation, error) {
+	return s.index.CompactIfNeeded(ctx, policy)
+}
+
 // Statistics returns a snapshot of index counters.
 func (s *Service) Statistics() index.Statistics {
 	return s.index.Statistics()
