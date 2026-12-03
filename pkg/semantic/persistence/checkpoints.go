@@ -7,6 +7,7 @@ import (
 type checkpoint string
 
 const (
+	checkpointIdentityProbe       checkpoint = "identity_probe"
 	checkpointWriteVectors        checkpoint = "write_vectors"
 	checkpointWriteGraph          checkpoint = "write_graph"
 	checkpointSyncSegment         checkpoint = "sync_segment"

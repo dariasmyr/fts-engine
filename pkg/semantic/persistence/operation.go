@@ -17,6 +17,7 @@ const (
 // operation owns the layout and settings for one locked filesystem operation.
 // It is valid only for the duration of the withOperation callback.
 type operation struct {
+	loading            *generationProof
 	layout             layout
 	settings           settings
 	rootCreated        bool

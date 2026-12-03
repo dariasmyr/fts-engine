@@ -19,7 +19,7 @@ func restoreIndex(ctx context.Context, operation *operation, persisted generatio
 	}
 	snapshot := index.Snapshot{Revision: metadata.Revision, Segments: make([]index.SegmentSnapshot, len(metadata.Segments))}
 	for i, ref := range persisted.manifest.Segments {
-		physical, err := operation.getSegment(ctx, ref, graphConfig)
+		physical, err := operation.getSegment(ctx, metadata.Segments[i].ID, ref, graphConfig)
 		if err != nil {
 			return nil, err
 		}
@@ -97,6 +97,7 @@ func Load(ctx context.Context, root string, options LoadOptions) (Loaded, error)
 		}
 	}
 
+	var proof *generationProof
 	loaded, err := withOperationResult(root, existing, cfg, func(operation *operation) (Loaded, error) {
 		persisted, err := operation.readCurrentGeneration(ctx)
 		if err != nil {
@@ -105,6 +106,11 @@ func Load(ctx context.Context, root string, options LoadOptions) (Loaded, error)
 		pipeline := persisted.metadata.Pipeline
 		if client != nil && (pipeline == nil || pipeline.Model != model) {
 			return Loaded{}, service.ErrModelServiceUnavailable
+		}
+		proof = options.Reuse.begin(root, persisted.metadata.ID)
+		if proof != nil {
+			proof.manifest = persisted.manifestRef
+			operation.loading = proof
 		}
 		index, err := restoreIndex(ctx, operation, persisted)
 		if err != nil {
@@ -121,6 +127,7 @@ func Load(ctx context.Context, root string, options LoadOptions) (Loaded, error)
 		return Loaded{Service: svc, Generation: generation}, nil
 	})
 	// Closing the operation can fail even if reconstruction succeeded.
+	options.Reuse.finish(proof, err)
 	// Do not return a loaded index together with that error.
 	if err != nil {
 		return Loaded{}, err

@@ -11,6 +11,7 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/internal/binio"
 	"github.com/dariasmyr/fts-engine/v2/internal/fsio"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/generationcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
@@ -59,6 +60,7 @@ func (o *operation) verifySegmentFiles(ctx context.Context, ref generationcodec.
 
 func (o *operation) getSegment(
 	ctx context.Context,
+	id index.SegmentID,
 	ref generationcodec.SegmentRef,
 	config hnsw.Config,
 ) (*hnsw.Index, error) {
@@ -116,6 +118,7 @@ func (o *operation) getSegment(
 	if err := validateSegmentLimits(index, limits); err != nil {
 		return nil, err
 	}
+	o.loading.remember(id, index, ref)
 	return index, nil
 }
 

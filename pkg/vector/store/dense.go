@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"weak"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/vecmath"
@@ -14,6 +15,17 @@ import (
 type Dense struct {
 	spec   vector.Spec
 	values []float32
+}
+
+// Identity is a comparable, process-local identity for immutable row storage.
+// It neither exposes nor keeps the backing array alive.
+type Identity struct{ rows weak.Pointer[float32] }
+
+func (m *Dense) Identity() Identity {
+	if m == nil || len(m.values) == 0 {
+		return Identity{}
+	}
+	return Identity{weak.Make(&m.values[0])}
 }
 
 // New validates, prepares, and copies vectors into contiguous memory.

@@ -2,6 +2,7 @@ package hnsw
 
 import (
 	"context"
+	"weak"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/hnswgraph"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
@@ -14,6 +15,20 @@ type Index struct {
 	matrix         *store.Dense
 	searchDefaults SearchConfig
 	workspacePool  *searchWorkspacePool
+}
+
+// Identity identifies the immutable topology and its actual row storage. It
+// remains comparable after GC without retaining either allocation.
+type Identity struct {
+	graph weak.Pointer[hnswgraph.Graph]
+	rows  store.Identity
+}
+
+func (i *Index) Identity() Identity {
+	if i == nil {
+		return Identity{}
+	}
+	return Identity{weak.Make(i.graph), i.matrix.Identity()}
 }
 
 func newIndex(graph *hnswgraph.Graph, matrix *store.Dense, config Config) (*Index, error) {

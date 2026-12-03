@@ -134,6 +134,7 @@ func runSemanticCompaction(
 		runtimeState.persistencePath,
 		runtimeState.service,
 		semanticpersist.SaveOptions{
+			Reuse:                     &runtimeState.reuse,
 			ExpectedCurrentGeneration: &runtimeState.generation,
 			Limits:                    runtimeState.persistenceLimits,
 		},

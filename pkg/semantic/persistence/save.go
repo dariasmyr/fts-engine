@@ -116,7 +116,9 @@ func saveSettings(options SaveOptions) (settings, error) {
 	if options.ExpectedCurrentGeneration == nil {
 		return settings{}, ErrExpectedGenerationRequired
 	}
-	return newSettings(options.Limits)
+	cfg, err := newSettings(options.Limits)
+	cfg.reuse = options.Reuse
+	return cfg, err
 }
 
 func commitAndSave(
@@ -215,7 +217,8 @@ func writeAndPublishGeneration(
 		}
 	}
 
-	return withOperationResult(root, prepareLayout, cfg, func(operation *operation) (Generation, error) {
+	var proof *generationProof
+	generation, err := withOperationResult(root, prepareLayout, cfg, func(operation *operation) (Generation, error) {
 		current, err := operation.readCurrentGeneration(ctx)
 		hasCurrent := err == nil
 		if err != nil && !errors.Is(err, ErrCurrentMissing) {
@@ -253,16 +256,20 @@ func writeAndPublishGeneration(
 			currentRefs[segment.ID] = i
 		}
 		segmentRefs := make([]generationcodec.SegmentRef, len(snapshot.Segments))
+		proof = cfg.reuse.begin(root, snapshot.Revision.ID)
+		previous := cfg.reuse.previous(proof, current)
 		for i, segment := range snapshot.Segments {
 			var candidate generationcodec.SegmentRef
 			if position, ok := currentRefs[segment.ID]; ok {
 				candidate = current.manifest.Segments[position]
 			}
-			ref, err := operation.putSegment(ctx, segment.Index, candidate)
+			known := previous.matches(segment.ID, segment.Index, candidate)
+			ref, err := operation.putSegment(ctx, segment.Index, candidate, known)
 			if err != nil {
 				return Generation{}, err
 			}
 			segmentRefs[i] = ref
+			proof.remember(segment.ID, segment.Index, ref)
 		}
 		manifestRef, err := operation.installGeneration(ctx, nextID, state, segmentRefs)
 		if err != nil {
@@ -274,8 +281,13 @@ func writeAndPublishGeneration(
 		}); err != nil {
 			return Generation{}, err
 		}
+		if proof != nil {
+			proof.manifest = manifestRef
+		}
 		return Generation{ID: nextID}, nil
 	})
+	cfg.reuse.finish(proof, err)
+	return generation, err
 }
 
 // prepareIndexMetadata checks the metadata and corresponding segments and

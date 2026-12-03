@@ -16,11 +16,15 @@ import (
 
 // putSegment reuses a matching ref from CURRENT or installs the segment using
 // content addressing. A zero candidate skips the identity probe.
-func (o *operation) putSegment(ctx context.Context, index *hnsw.Index, candidate generationcodec.SegmentRef) (generationcodec.SegmentRef, error) {
+func (o *operation) putSegment(ctx context.Context, index *hnsw.Index, candidate generationcodec.SegmentRef, known bool) (generationcodec.SegmentRef, error) {
 	if candidate.ObjectID != "" {
-		matches, err := o.matchesSegment(ctx, index, candidate)
-		if err != nil {
-			return generationcodec.SegmentRef{}, err
+		matches := known
+		if !known {
+			var err error
+			matches, err = o.matchesSegment(ctx, index, candidate)
+			if err != nil {
+				return generationcodec.SegmentRef{}, err
+			}
 		}
 		if matches {
 			checkpoints := o.settings.checkpoints
@@ -123,6 +127,9 @@ func (o *operation) putSegment(ctx context.Context, index *hnsw.Index, candidate
 
 // Compute the refs when no physical identity has been confirmed.
 func (o *operation) matchesSegment(ctx context.Context, index *hnsw.Index, candidate generationcodec.SegmentRef) (bool, error) {
+	if err := o.settings.checkpoints.before(ctx, checkpointIdentityProbe); err != nil {
+		return false, err
+	}
 	if index == nil || index.Vectors() == nil {
 		return false, ErrCorrupt
 	}

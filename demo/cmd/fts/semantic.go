@@ -21,6 +21,7 @@ import (
 )
 
 type semanticRuntime struct {
+	reuse             semanticpersist.ReuseCache
 	service           *service.Service
 	generation        semanticpersist.Generation
 	loadedFromDisk    bool
@@ -67,6 +68,7 @@ func buildSemanticRuntime(ctx context.Context, log *slog.Logger, cfg config.Sema
 	if cfg.Persistence.Enabled && cfg.Persistence.LoadOnStart {
 		if _, statErr := os.Stat(currentPath); statErr == nil {
 			loaded, loadErr := semanticpersist.Load(ctx, cfg.Persistence.Path, semanticpersist.LoadOptions{
+				Reuse:  &runtimeState.reuse,
 				Client: client,
 				Limits: runtimeState.persistenceLimits,
 			})
@@ -170,6 +172,7 @@ func populateSemanticDocuments(
 			persistenceStartedAt := time.Now()
 			saveStartedAt := time.Now()
 			generation, err := semanticpersist.SaveService(ctx, runtimeState.persistencePath, runtimeState.service, semanticpersist.SaveOptions{
+				Reuse:                     &runtimeState.reuse,
 				ExpectedCurrentGeneration: &runtimeState.generation,
 				Limits:                    runtimeState.persistenceLimits,
 			})

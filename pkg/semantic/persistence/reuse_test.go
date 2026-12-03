@@ -1,0 +1,165 @@
+package persistence
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
+)
+
+func TestReuseCompactionWork(t *testing.T) {
+	for _, warm := range []bool{false, true} {
+		t.Run(fmt.Sprint(warm), func(t *testing.T) {
+			ctx, root := t.Context(), t.TempDir()
+			idx := newTestIndex(t)
+			for i := range 10 {
+				addTestDocumentSegment(t, ctx, idx, fts.DocID(fmt.Sprint(i)), []float32{float32(i), 2})
+			}
+			first := saveTestGenerations(t, ctx, root, idx, 1)[0]
+			var cache *ReuseCache
+			if warm {
+				cache = new(ReuseCache)
+			}
+			loaded, err := Load(ctx, root, LoadOptions{Reuse: cache})
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts := CompactAndSaveOptions{SaveOptions: SaveOptions{ExpectedCurrentGeneration: &first, Reuse: cache}, SegmentIDs: []index.SegmentID{1, 2}}
+			cfg, err := saveSettings(opts.SaveOptions)
+			if err != nil {
+				t.Fatal(err)
+			}
+			counts := map[checkpoint]int{}
+			cfg.checkpoints.beforeStep = func(c checkpoint) error { counts[c]++; return nil }
+			next, err := compactAndSave(ctx, root, loaded.Index, opts, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			probes := 8
+			if warm {
+				probes = 0
+			}
+			if counts[checkpointIdentityProbe] != probes || counts[checkpointVerifyReusedSegment] != 8 || counts[checkpointWriteGraph] != 1 || counts[checkpointWriteVectors] != 1 {
+				t.Fatalf("unexpected segment work: %v", counts)
+			}
+			if err := loaded.Index.DeleteDocument(ctx, "1"); err != nil {
+				t.Fatal(err)
+			}
+			clear(counts)
+			_, err = commitAndSave(ctx, root, loaded.Index.Commit, nil, next, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if counts[checkpointVerifyReusedSegment] != 9 || counts[checkpointWriteVectors] != 0 || warm && counts[checkpointIdentityProbe] != 0 {
+				t.Fatalf("liveness-only work: %v", counts)
+			}
+		})
+	}
+}
+
+func TestReuseDoesNotTrustFilesOrMutableHandles(t *testing.T) {
+	ctx, root := t.Context(), t.TempDir()
+	idx, gen := setupCompactionSave(t, root)
+	cache := new(ReuseCache)
+	opts := SaveOptions{Reuse: cache, ExpectedCurrentGeneration: &gen}
+	next, err := Save(ctx, root, idx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen = next
+	snap, err := idx.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph := snap.Segments[0].Index
+	identity := graph.Identity()
+	rows := graph.Vectors()
+	replacement, err := store.New(rows.Spec().Dimensions(), rows.Spec().Metric(), [][]float32{{42, 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*rows = *replacement
+	if graph.Identity() == identity {
+		t.Fatal("row replacement preserved identity")
+	}
+	gen, err = Save(ctx, root, idx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(ctx, root, LoadOptions{Reuse: cache})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := loaded.Index.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := make([]float32, 2)
+	if err := s.Segments[0].Index.Vectors().ReadInto(ctx, 0, dst); err != nil || dst[0] != 42 {
+		t.Fatalf("stale reuse: %v, %v", dst, err)
+	}
+	ref := cache.last.Load().segments[s.Segments[0].ID].ref
+	path := filepath.Join(newLayout(root).segment(ref.ObjectID), graphFileName)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[len(data)-1] ^= 1
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Save(ctx, root, loaded.Index, opts); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("corruption: %v", err)
+	}
+}
+
+func TestReuseProofIsScopedToCurrentRootAndGeneration(t *testing.T) {
+	ctx, root := t.Context(), t.TempDir()
+	idx, first := setupCompactionSave(t, root)
+	var cache ReuseCache
+	second, err := Save(ctx, root, idx, SaveOptions{Reuse: &cache, ExpectedCurrentGeneration: &first})
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyRoot := t.TempDir()
+	if err := os.CopyFS(copyRoot, os.DirFS(root)); err != nil {
+		t.Fatal(err)
+	}
+	proof := cache.last.Load()
+	save := func(path string, generation Generation) int {
+		t.Helper()
+		cfg, err := saveSettings(SaveOptions{Reuse: &cache, ExpectedCurrentGeneration: &generation})
+		if err != nil {
+			t.Fatal(err)
+		}
+		probes := 0
+		cfg.checkpoints.beforeStep = func(c checkpoint) error {
+			if c == checkpointIdentityProbe {
+				probes++
+			}
+			return nil
+		}
+		if _, err := saveCommitted(ctx, path, idx.Snapshot, nil, generation, cfg); err != nil {
+			t.Fatal(err)
+		}
+		return probes
+	}
+	if got := save(copyRoot, second); got != 3 {
+		t.Fatalf("cross-root probes = %d", got)
+	}
+	cache.last.Store(proof) // keep the exact pre-recovery proof for the original root
+	if err := SetCurrentGeneration(ctx, root, SetCurrentGenerationOptions{Generation: first}); err != nil {
+		t.Fatal(err)
+	}
+	if got := save(root, first); got != 3 {
+		t.Fatalf("post-recovery probes = %d", got)
+	}
+	if _, err := Save(ctx, root, idx, SaveOptions{Reuse: &cache, ExpectedCurrentGeneration: &second}); !errors.Is(err, ErrStaleGeneration) || cache.last.Load() != nil {
+		t.Fatalf("stale save = %v, cache remains %t", err, cache.last.Load() != nil)
+	}
+}

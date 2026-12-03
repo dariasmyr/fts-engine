@@ -13,6 +13,8 @@ import (
 
 // SaveOptions configures one save to a storage directory.
 type SaveOptions struct {
+	// Reuse optionally skips identity re-encoding for confirmed physical objects.
+	Reuse *ReuseCache
 	// Limits bounds files and decoded data. Zero fields use DefaultLimits.
 	Limits Limits
 	// ExpectedCurrentGeneration is required. Save proceeds only if CURRENT
@@ -30,6 +32,8 @@ type SaveOptions struct {
 
 // LoadOptions configures one Load operation.
 type LoadOptions struct {
+	// Reuse optionally records verified objects for subsequent saves.
+	Reuse *ReuseCache
 	// Limits bounds files and decoded data. Zero fields use DefaultLimits.
 	Limits Limits
 	// Client requests a model-backed Service instead of the raw index.
@@ -72,6 +76,7 @@ type Limits struct {
 
 // settings carries the normalized limits and save checkpoints for one operation.
 type settings struct {
+	reuse       *ReuseCache
 	limits      Limits
 	checkpoints checkpoints
 }
