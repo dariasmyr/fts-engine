@@ -17,7 +17,7 @@ import (
 // putSegment reuses a matching ref from CURRENT or installs the segment using
 // content addressing. A zero candidate skips the identity probe.
 func (o *operation) putSegment(ctx context.Context, index *hnsw.Index, candidate generationcodec.SegmentRef, known bool) (generationcodec.SegmentRef, error) {
-	if candidate.ObjectID != "" {
+	if candidate.SegmentDirName != "" {
 		matches := known
 		if !known {
 			var err error
@@ -92,8 +92,8 @@ func (o *operation) putSegment(ctx context.Context, index *hnsw.Index, candidate
 		return generationcodec.SegmentRef{}, err
 	}
 
-	ref := generationcodec.SegmentRef{ObjectID: objectID(vectorsRef, graphRef), Vectors: vectorsRef, Graph: graphRef}
-	storedPath := layout.segment(ref.ObjectID)
+	ref := generationcodec.SegmentRef{SegmentDirName: objectID(vectorsRef, graphRef), VectorsFile: vectorsRef, GraphFile: graphRef}
+	storedPath := layout.segment(ref.SegmentDirName)
 	if err := layout.ensureContained(storedPath); err != nil {
 		return generationcodec.SegmentRef{}, err
 	}
@@ -134,14 +134,14 @@ func (o *operation) matchesSegment(ctx context.Context, index *hnsw.Index, candi
 		return false, ErrCorrupt
 	}
 	vectors, err := o.encodeVectors(ctx, io.Discard, index.Vectors())
-	if err != nil || vectors != candidate.Vectors {
+	if err != nil || vectors != candidate.VectorsFile {
 		return false, mapFormatError(err)
 	}
 	graph, err := encodeGraph(ctx, io.Discard, index, vectors)
 	if err != nil {
 		return false, mapFormatError(err)
 	}
-	return graph == candidate.Graph, nil
+	return graph == candidate.GraphFile, nil
 }
 
 func (o *operation) verifyAndSyncExistingSegment(ctx context.Context, ref generationcodec.SegmentRef) error {

@@ -105,7 +105,7 @@ func TestLoadRejectsV2VectorFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	original := manifest.Segments[0]
-	vectorsData, err := os.ReadFile(filepath.Join(l.segment(original.ObjectID), vectorsFileName))
+	vectorsData, err := os.ReadFile(filepath.Join(l.segment(original.SegmentDirName), vectorsFileName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,9 +124,9 @@ func TestLoadRejectsV2VectorFile(t *testing.T) {
 	}
 	graphRef := generationcodec.FileRef{Size: graphMetadata.Size, SHA256: graphMetadata.SHA256}
 	legacyRef := generationcodec.SegmentRef{
-		ObjectID: objectID(vectorsRef, graphRef), Vectors: vectorsRef, Graph: graphRef,
+		SegmentDirName: objectID(vectorsRef, graphRef), VectorsFile: vectorsRef, GraphFile: graphRef,
 	}
-	legacyPath := l.segment(legacyRef.ObjectID)
+	legacyPath := l.segment(legacyRef.SegmentDirName)
 	if err := os.Mkdir(legacyPath, 0o700); err != nil {
 		t.Fatal(err)
 	}

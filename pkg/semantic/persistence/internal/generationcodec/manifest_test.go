@@ -19,9 +19,9 @@ func TestManifestRoundTrip(t *testing.T) {
 	want := Manifest{
 		GenerationID: 3,
 		Segments: []SegmentRef{{
-			ObjectID: "seg-test",
-			Vectors:  FileRef{Size: 10, SHA256: sha256.Sum256([]byte("vectors"))},
-			Graph:    FileRef{Size: 20, SHA256: sha256.Sum256([]byte("graph"))},
+			SegmentDirName: "seg-test",
+			VectorsFile:    FileRef{Size: 10, SHA256: sha256.Sum256([]byte("vectors"))},
+			GraphFile:      FileRef{Size: 20, SHA256: sha256.Sum256([]byte("graph"))},
 		}},
 		MetadataRef: FileRef{Size: 30, SHA256: sha256.Sum256([]byte("state"))},
 	}
@@ -44,7 +44,7 @@ func TestManifestRejectsSegmentLimit(t *testing.T) {
 	ref := FileRef{Size: 1, SHA256: sha256.Sum256([]byte("file"))}
 	value := Manifest{
 		GenerationID: 1,
-		Segments:     []SegmentRef{{ObjectID: "one", Vectors: ref, Graph: ref}, {ObjectID: "two", Vectors: ref, Graph: ref}},
+		Segments:     []SegmentRef{{SegmentDirName: "one", VectorsFile: ref, GraphFile: ref}, {SegmentDirName: "two", VectorsFile: ref, GraphFile: ref}},
 		MetadataRef:  ref,
 	}
 	limits := Config{

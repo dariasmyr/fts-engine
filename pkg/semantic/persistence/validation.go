@@ -55,33 +55,33 @@ func (o *operation) validateReferences(ctx context.Context, generation generatio
 	if err := validateMatrixReferences(ctx, generation.metadata.IndexMetadata, generation.manifest.Segments); err != nil {
 		return err
 	}
-	return validateOpenReferences(generation.manifestRef.Size, generation.manifest, generation.metadata.Config.Dimensions, o.settings.limits)
+	return validateGenerationLoadBudget(generation.manifestRef.Size, generation.manifest, generation.metadata.Config.Dimensions, o.settings.limits)
 }
 
-func validateOpenReferences(manifestBytes uint64, value generationcodec.Manifest, dimensions int, limits Limits) error {
+// validateGenerationLoadBudget checks file sizes and the estimated memory needed
+// to load a generation, based on the manifest and vector dimensions.
+func validateGenerationLoadBudget(manifestBytes uint64, value generationcodec.Manifest, dimensions int, limits Limits) error {
 	if value.MetadataRef.Size > limits.MaxFileBytes {
 		return ErrLimitExceeded
 	}
-	estimate := manifestBytes
+	estimatedLoadBytes := manifestBytes
 	vectorsLimit, graphLimit := limits.maxVectorFileBytes(), limits.maxGraphFileBytes()
-	components := []struct{ size, multiplier uint64 }{{value.MetadataRef.Size, 16}}
-	for _, segment := range value.Segments {
-		if segment.Vectors.Size > vectorsLimit || segment.Graph.Size > graphLimit {
-			return ErrLimitExceeded
+	add := func(size, multiplier uint64) bool {
+		estimatedFileBytes, ok := binio.CheckedMultiplyUint64(size, multiplier)
+		if !ok {
+			return false
 		}
-		components = append(
-			components,
-			struct{ size, multiplier uint64 }{segment.Vectors.Size, 4},
-			struct{ size, multiplier uint64 }{segment.Graph.Size, 8},
-		)
+		estimatedLoadBytes, ok = binio.CheckedAddUint64(estimatedLoadBytes, estimatedFileBytes)
+		return ok
 	}
-	for _, component := range components {
-		weighted, ok := binio.CheckedMultiplyUint64(component.size, component.multiplier)
-		if !ok {
+	if !add(value.MetadataRef.Size, 16) {
+		return ErrLimitExceeded
+	}
+	for _, segment := range value.Segments {
+		if segment.VectorsFile.Size > vectorsLimit || segment.GraphFile.Size > graphLimit {
 			return ErrLimitExceeded
 		}
-		estimate, ok = binio.CheckedAddUint64(estimate, weighted)
-		if !ok {
+		if !add(segment.VectorsFile.Size, 4) || !add(segment.GraphFile.Size, 8) {
 			return ErrLimitExceeded
 		}
 	}
@@ -92,8 +92,8 @@ func validateOpenReferences(manifestBytes uint64, value generationcodec.Manifest
 	if !ok {
 		return ErrLimitExceeded
 	}
-	estimate, ok = binio.CheckedAddUint64(estimate, scratchBytes)
-	if !ok || estimate > limits.MaxOpenBytes {
+	estimatedLoadBytes, ok = binio.CheckedAddUint64(estimatedLoadBytes, scratchBytes)
+	if !ok || estimatedLoadBytes > limits.MaxLoadBytes {
 		return ErrLimitExceeded
 	}
 	return nil
@@ -119,7 +119,7 @@ func validateMatrixReferences(ctx context.Context, metadata index.IndexMetadata,
 			return err
 		}
 		size, err := store.FileSize(len(segment.Rows), metadata.Config.Dimensions)
-		if err != nil || size != refs[i].Vectors.Size {
+		if err != nil || size != refs[i].VectorsFile.Size {
 			return fmt.Errorf("%w: segment %d matrix size disagrees with state", ErrCorrupt, segment.ID)
 		}
 	}

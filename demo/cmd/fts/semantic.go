@@ -60,7 +60,7 @@ func buildSemanticRuntime(ctx context.Context, log *slog.Logger, cfg config.Sema
 		checkpointDocs:  cfg.CheckpointDocuments,
 		persistenceLimits: semanticpersist.Limits{
 			MaxFileBytes: cfg.Persistence.MaxFileBytes,
-			MaxOpenBytes: cfg.Persistence.MaxOpenBytes,
+			MaxLoadBytes: cfg.Persistence.MaxLoadBytes,
 		},
 		compaction: cfg.Compaction,
 	}

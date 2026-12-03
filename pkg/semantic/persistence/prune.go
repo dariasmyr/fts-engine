@@ -47,7 +47,13 @@ func pruneLocked(ctx context.Context, operation *operation, retainGenerations in
 	if err := index.ValidateMetadata(ctx, current.metadata.IndexMetadata); err != nil {
 		return result, mapDomainError(err)
 	}
-	if err := verifyPruneSegments(ctx, operation, current.manifest.Segments); err != nil {
+	// Objects are immutable while the root is locked. Only remember successful
+	// verification (including sync), and never carry it across operations.
+	var verified map[generationcodec.SegmentRef]struct{}
+	if retainGenerations > 1 {
+		verified = make(map[generationcodec.SegmentRef]struct{})
+	}
+	if err := verifyPruneSegments(ctx, operation, current.manifest.Segments, verified); err != nil {
 		return result, corruptMissingReference(err)
 	}
 
@@ -78,7 +84,7 @@ func pruneLocked(ctx context.Context, operation *operation, retainGenerations in
 			openErr = mapDomainError(index.ValidateMetadata(ctx, persisted.metadata.IndexMetadata))
 		}
 		if openErr == nil {
-			openErr = verifyPruneSegments(ctx, operation, persisted.manifest.Segments)
+			openErr = verifyPruneSegments(ctx, operation, persisted.manifest.Segments, verified)
 		}
 		if openErr == nil {
 			retained[id] = struct{}{}
@@ -99,19 +105,23 @@ func pruneLocked(ctx context.Context, operation *operation, retainGenerations in
 
 func addReachable(reachable map[string]struct{}, manifest generationcodec.Manifest) {
 	for _, segment := range manifest.Segments {
-		reachable[segment.ObjectID] = struct{}{}
+		reachable[segment.SegmentDirName] = struct{}{}
 	}
 }
 
-func verifyPruneSegments(ctx context.Context, operation *operation, refs []generationcodec.SegmentRef) error {
-	for i, ref := range refs {
-		if i%16 == 0 {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
+func verifyPruneSegments(ctx context.Context, operation *operation, refs []generationcodec.SegmentRef, verified map[generationcodec.SegmentRef]struct{}) error {
+	for _, ref := range refs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if _, ok := verified[ref]; ok {
+			continue
 		}
 		if err := operation.verifyAndSyncSegmentFiles(ctx, ref); err != nil {
 			return err
+		}
+		if verified != nil {
+			verified[ref] = struct{}{}
 		}
 	}
 	return nil

@@ -17,7 +17,7 @@ func BenchmarkPersistenceCorpus(b *testing.B) {
 		b.Fatal("FTS_PERSISTENCE_BENCH_ROOT must be an absolute path")
 	}
 	// These are the demo's explicit large-corpus limits, not new defaults.
-	limits := Limits{MaxFileBytes: 1 << 30, MaxOpenBytes: 8 << 30}
+	limits := Limits{MaxFileBytes: 1 << 30, MaxLoadBytes: 8 << 30}
 	b.Run("Load", func(b *testing.B) {
 		for b.Loop() {
 			if _, err := Load(b.Context(), source, LoadOptions{Limits: limits}); err != nil {

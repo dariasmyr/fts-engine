@@ -62,7 +62,7 @@ type Limits struct {
 	MaxVectorBytes       uint64
 	MaxGraphBytes        uint64
 	MaxGraphLinks        uint64
-	MaxOpenBytes         uint64
+	MaxLoadBytes         uint64
 	MaxEfSearch          int
 	MaxVisitLimit        int
 	MaxDimensions        int
@@ -101,7 +101,7 @@ func DefaultLimits() Limits {
 	}
 	return Limits{
 		MaxFileBytes: 512 << 20, MaxVectorBytes: math.MaxUint64 - store.FileOverhead, MaxGraphBytes: 512 << 20,
-		MaxGraphLinks: math.MaxUint64, MaxOpenBytes: 1 << 30, MaxEfSearch: maxWireInt,
+		MaxGraphLinks: math.MaxUint64, MaxLoadBytes: 1 << 30, MaxEfSearch: maxWireInt,
 		MaxVisitLimit: maxWireInt, MaxDimensions: maxWireInt, MaxVectors: maxVectorCount,
 		MaxDocuments: maxWireInt, MaxStringBytes: maxWireInt,
 		MaxChunksPerDocument: maxWireInt, MaxQueryChunks: maxWireInt, MaxK: maxWireInt,
@@ -121,7 +121,7 @@ func (c Limits) normalized() (Limits, error) {
 	c.MaxVectorBytes = defaultIfZero(c.MaxVectorBytes, defaults.MaxVectorBytes)
 	c.MaxGraphBytes = defaultIfZero(c.MaxGraphBytes, defaults.MaxGraphBytes)
 	c.MaxGraphLinks = defaultIfZero(c.MaxGraphLinks, defaults.MaxGraphLinks)
-	c.MaxOpenBytes = defaultIfZero(c.MaxOpenBytes, defaults.MaxOpenBytes)
+	c.MaxLoadBytes = defaultIfZero(c.MaxLoadBytes, defaults.MaxLoadBytes)
 	c.MaxEfSearch = defaultIfZero(c.MaxEfSearch, defaults.MaxEfSearch)
 	c.MaxVisitLimit = defaultIfZero(c.MaxVisitLimit, defaults.MaxVisitLimit)
 	c.MaxDimensions = defaultIfZero(c.MaxDimensions, defaults.MaxDimensions)
@@ -149,7 +149,7 @@ func validateLimits(limits Limits) error {
 	if limits.MaxFileBytes == 0 || limits.MaxFileBytes >= math.MaxInt64 ||
 		limits.MaxVectorBytes == 0 || limits.MaxVectorBytes > math.MaxUint64-store.FileOverhead ||
 		limits.MaxGraphBytes == 0 || limits.MaxGraphBytes >= math.MaxInt64 || limits.MaxGraphLinks == 0 ||
-		limits.MaxOpenBytes < limits.MaxFileBytes || limits.MaxOpenBytes >= math.MaxInt64 ||
+		limits.MaxLoadBytes < limits.MaxFileBytes || limits.MaxLoadBytes >= math.MaxInt64 ||
 		limits.MaxEfSearch <= 0 || limits.MaxVisitLimit <= 0 || limits.MaxDimensions <= 0 ||
 		limits.MaxVectors <= 0 || limits.MaxDocuments <= 0 || limits.MaxStringBytes <= 0 ||
 		limits.MaxChunksPerDocument <= 0 || limits.MaxQueryChunks <= 0 || limits.MaxK <= 0 ||

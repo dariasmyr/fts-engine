@@ -95,7 +95,7 @@ func TestValidateConfigAppliesFallbacksFromDefaultConfig(t *testing.T) {
 	cfg.Semantic.Ollama = SemanticOllamaConfig{}
 	cfg.Semantic.Persistence.Path = ""
 	cfg.Semantic.Persistence.MaxFileBytes = 0
-	cfg.Semantic.Persistence.MaxOpenBytes = 0
+	cfg.Semantic.Persistence.MaxLoadBytes = 0
 	cfg.Mode.Type = ""
 
 	if err := validateConfig(&cfg); err != nil {
@@ -214,10 +214,10 @@ func TestValidateConfigAllowsSemanticCompaction(t *testing.T) {
 func TestValidateConfigRejectsSemanticPersistenceOpenLimitBelowFileLimit(t *testing.T) {
 	cfg := defaultConfig()
 	cfg.Semantic.Persistence.MaxFileBytes = 2 << 30
-	cfg.Semantic.Persistence.MaxOpenBytes = 1 << 30
+	cfg.Semantic.Persistence.MaxLoadBytes = 1 << 30
 
 	err := validateConfig(&cfg)
-	if err == nil || !strings.Contains(err.Error(), "max_open_bytes must be at least max_file_bytes") {
+	if err == nil || !strings.Contains(err.Error(), "max_load_bytes must be at least max_file_bytes") {
 		t.Fatalf("validateConfig() error = %v, want semantic persistence limit error", err)
 	}
 }

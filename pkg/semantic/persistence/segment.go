@@ -37,7 +37,7 @@ func (o *operation) verifySegmentFiles(ctx context.Context, ref generationcodec.
 	if err := verifyReferencedFile(
 		ctx,
 		filepath.Join(path, storedVectorsFileName),
-		ref.Vectors,
+		ref.VectorsFile,
 		limits.maxVectorFileBytes(),
 		mode,
 	); err != nil {
@@ -46,7 +46,7 @@ func (o *operation) verifySegmentFiles(ctx context.Context, ref generationcodec.
 	if err := verifyReferencedFile(
 		ctx,
 		filepath.Join(path, storedGraphFileName),
-		ref.Graph,
+		ref.GraphFile,
 		limits.maxGraphFileBytes(),
 		mode,
 	); err != nil {
@@ -72,15 +72,15 @@ func (o *operation) getSegment(
 	var binding hnsw.FileRef
 	vectors, err := readFile(
 		filepath.Join(path, storedVectorsFileName),
-		ref.Vectors,
+		ref.VectorsFile,
 		limits.maxVectorFileBytes(),
 		func(reader io.Reader) (*store.Dense, error) {
-			vectors, metadata, err := store.Read(ctx, reader, ref.Vectors.Size, limits.matrixFormatConfig())
+			vectors, metadata, err := store.Read(ctx, reader, ref.VectorsFile.Size, limits.matrixFormatConfig())
 			if err != nil {
 				return nil, err
 			}
 			binding = metadata.FileRef
-			if binding != ref.Vectors {
+			if binding != ref.VectorsFile {
 				return nil, ErrCorrupt
 			}
 			return vectors, nil
@@ -99,14 +99,14 @@ func (o *operation) getSegment(
 	}
 	index, err := readFile(
 		filepath.Join(path, storedGraphFileName),
-		ref.Graph,
+		ref.GraphFile,
 		graphLimit,
 		func(reader io.Reader) (*hnsw.Index, error) {
-			index, metadata, err := hnsw.ReadGraph(ctx, reader, ref.Graph.Size, vectors, binding, graphLimits, config)
+			index, metadata, err := hnsw.ReadGraph(ctx, reader, ref.GraphFile.Size, vectors, binding, graphLimits, config)
 			if err != nil {
 				return nil, err
 			}
-			if metadata.FileRef != ref.Graph {
+			if metadata.FileRef != ref.GraphFile {
 				return nil, ErrCorrupt
 			}
 			return index, nil
@@ -188,14 +188,14 @@ func validObjectID(id string) bool {
 }
 
 func validSegmentRef(ref generationcodec.SegmentRef) bool {
-	return validObjectID(ref.ObjectID) && ref.ObjectID == objectID(ref.Vectors, ref.Graph)
+	return validObjectID(ref.SegmentDirName) && ref.SegmentDirName == objectID(ref.VectorsFile, ref.GraphFile)
 }
 
 func (o *operation) existingObjectPath(ref generationcodec.SegmentRef) (string, error) {
 	if !validSegmentRef(ref) {
 		return "", ErrCorrupt
 	}
-	path := o.layout.segment(ref.ObjectID)
+	path := o.layout.segment(ref.SegmentDirName)
 	if err := o.layout.ensureContained(path); err != nil {
 		return "", err
 	}

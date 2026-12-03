@@ -72,7 +72,7 @@ semantic:
     load_on_start: true
     save_on_build: true
     max_file_bytes: 1073741824 # 1 GiB; compacted 244k x 768 vectors.bin is about 715 MiB
-    max_open_bytes: 8589934592 # 8 GiB safety budget for loading a generation
+    max_load_bytes: 8589934592 # 8 GiB safety budget for loading a generation
   compaction:
     enabled: true
     prune: true

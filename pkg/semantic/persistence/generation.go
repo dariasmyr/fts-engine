@@ -69,7 +69,7 @@ func (o *operation) installGeneration(
 	if err != nil {
 		return generationcodec.FileRef{}, mapFormatError(err)
 	}
-	if err := validateOpenReferences(uint64(len(manifestData)), manifest, metadata.Config.Dimensions, limits); err != nil {
+	if err := validateGenerationLoadBudget(uint64(len(manifestData)), manifest, metadata.Config.Dimensions, limits); err != nil {
 		return generationcodec.FileRef{}, err
 	}
 	if err := fsio.WriteExclusiveFile(filepath.Join(generationTemp, storedManifestFileName), 0o600, func(writer io.Writer) error {
@@ -132,7 +132,7 @@ func (o *operation) syncGeneration(manifest generationcodec.Manifest) error {
 	paths := []string{l.metadata(manifest.GenerationID), l.manifest(manifest.GenerationID)}
 	directories := []string{l.generation(manifest.GenerationID)}
 	for _, segment := range manifest.Segments {
-		path := l.segment(segment.ObjectID)
+		path := l.segment(segment.SegmentDirName)
 		paths = append(paths, filepath.Join(path, storedVectorsFileName), filepath.Join(path, storedGraphFileName))
 		directories = append(directories, path)
 	}
@@ -203,7 +203,7 @@ func (o *operation) readGeneration(ctx context.Context, id uint64, expectedHash 
 	if err := validateSegmentRefs(manifest.Segments); err != nil {
 		return generationDescriptor{}, err
 	}
-	if err := validateOpenReferences(uint64(len(manifestData)), manifest, 0, limits); err != nil {
+	if err := validateGenerationLoadBudget(uint64(len(manifestData)), manifest, 0, limits); err != nil {
 		return generationDescriptor{}, err
 	}
 	metadata, err := readFile(layout.metadata(id), manifest.MetadataRef, limits.MaxFileBytes, func(reader io.Reader) (statecodec.IndexMetadata, error) {

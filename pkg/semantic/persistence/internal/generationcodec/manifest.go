@@ -19,9 +19,9 @@ const (
 
 // SegmentRef references the immutable files that make up one persisted segment.
 type SegmentRef struct {
-	ObjectID string
-	Vectors  FileRef
-	Graph    FileRef
+	SegmentDirName string  // Content-addressed directory name under objects/segments.
+	VectorsFile    FileRef // Byte size and SHA-256 of vectors.bin.
+	GraphFile      FileRef // Byte size and SHA-256 of graph.bin.
 }
 
 // Manifest lists the segment files and metadata file of one generation.
@@ -44,17 +44,17 @@ func EncodeManifest(value Manifest, limits Config) ([]byte, FileRef, error) {
 
 	expectedSize := uint64(manifestFixedEncodedSize)
 	for i, segment := range value.Segments {
-		if segment.ObjectID == "" || !utf8.ValidString(segment.ObjectID) {
+		if segment.SegmentDirName == "" || !utf8.ValidString(segment.SegmentDirName) {
 			return nil, FileRef{}, record.CodecErrorf(record.ErrCorrupt, "manifest segment %d has invalid object ID", i)
 		}
-		if len(segment.ObjectID) > limits.MaxStringBytes {
+		if len(segment.SegmentDirName) > limits.MaxStringBytes {
 			return nil, FileRef{}, record.ErrLimitExceeded
 		}
-		if !segment.Vectors.Valid() || !segment.Graph.Valid() {
+		if !segment.VectorsFile.Valid() || !segment.GraphFile.Valid() {
 			return nil, FileRef{}, record.CodecErrorf(record.ErrCorrupt, "manifest segment %d has invalid file reference", i)
 		}
 		if !record.AccumulateEncodedSize(&expectedSize, manifestSegmentFixedSize) ||
-			!record.AccumulateEncodedSize(&expectedSize, uint64(len(segment.ObjectID))) {
+			!record.AccumulateEncodedSize(&expectedSize, uint64(len(segment.SegmentDirName))) {
 			return nil, FileRef{}, record.ErrLimitExceeded
 		}
 	}
@@ -67,9 +67,9 @@ func EncodeManifest(value Manifest, limits Config) ([]byte, FileRef, error) {
 	e.WriteUint64(value.GenerationID)
 	e.WriteUint32(uint32(len(value.Segments)))
 	for _, segment := range value.Segments {
-		e.WriteString(segment.ObjectID, limits.MaxStringBytes)
-		encodeFileRef(e, segment.Vectors)
-		encodeFileRef(e, segment.Graph)
+		e.WriteString(segment.SegmentDirName, limits.MaxStringBytes)
+		encodeFileRef(e, segment.VectorsFile)
+		encodeFileRef(e, segment.GraphFile)
 	}
 	encodeFileRef(e, value.MetadataRef)
 	ref, err := e.Finish()
@@ -103,14 +103,14 @@ func DecodeManifest(data []byte, limits Config) (Manifest, error) {
 	value.Segments = make([]SegmentRef, int(countValue))
 	for i := range value.Segments {
 		segment := SegmentRef{
-			ObjectID: d.ReadString(),
-			Vectors:  decodeFileRef(d),
-			Graph:    decodeFileRef(d),
+			SegmentDirName: d.ReadString(),
+			VectorsFile:    decodeFileRef(d),
+			GraphFile:      decodeFileRef(d),
 		}
 		if err := d.Err(); err != nil {
 			return Manifest{}, err
 		}
-		if segment.ObjectID == "" || !segment.Vectors.Valid() || !segment.Graph.Valid() {
+		if segment.SegmentDirName == "" || !segment.VectorsFile.Valid() || !segment.GraphFile.Valid() {
 			return Manifest{}, record.ErrCorrupt
 		}
 		value.Segments[i] = segment

@@ -49,7 +49,7 @@ type SemanticPersistenceConfig struct {
 	LoadOnStart  bool   `yaml:"load_on_start"`
 	SaveOnBuild  bool   `yaml:"save_on_build"`
 	MaxFileBytes uint64 `yaml:"max_file_bytes"`
-	MaxOpenBytes uint64 `yaml:"max_open_bytes"`
+	MaxLoadBytes uint64 `yaml:"max_load_bytes"`
 }
 
 type SemanticCompactionConfig struct {
@@ -244,7 +244,7 @@ func defaultConfig() Config {
 				LoadOnStart:  true,
 				SaveOnBuild:  true,
 				MaxFileBytes: 1 << 30,
-				MaxOpenBytes: 8 << 30,
+				MaxLoadBytes: 8 << 30,
 			},
 		},
 		Mode: ModeConfig{Type: "prod"},
@@ -359,11 +359,11 @@ func validateConfig(cfg *Config) error {
 	if cfg.Semantic.Persistence.MaxFileBytes == 0 {
 		cfg.Semantic.Persistence.MaxFileBytes = defaults.Semantic.Persistence.MaxFileBytes
 	}
-	if cfg.Semantic.Persistence.MaxOpenBytes == 0 {
-		cfg.Semantic.Persistence.MaxOpenBytes = defaults.Semantic.Persistence.MaxOpenBytes
+	if cfg.Semantic.Persistence.MaxLoadBytes == 0 {
+		cfg.Semantic.Persistence.MaxLoadBytes = defaults.Semantic.Persistence.MaxLoadBytes
 	}
-	if cfg.Semantic.Persistence.MaxOpenBytes < cfg.Semantic.Persistence.MaxFileBytes {
-		return fmt.Errorf("semantic persistence max_open_bytes must be at least max_file_bytes")
+	if cfg.Semantic.Persistence.MaxLoadBytes < cfg.Semantic.Persistence.MaxFileBytes {
+		return fmt.Errorf("semantic persistence max_load_bytes must be at least max_file_bytes")
 	}
 	if cfg.Semantic.Compaction.Enabled {
 		if !cfg.Semantic.Enabled {

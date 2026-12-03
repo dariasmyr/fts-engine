@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
@@ -104,7 +105,7 @@ func TestReuseDoesNotTrustFilesOrMutableHandles(t *testing.T) {
 		t.Fatalf("stale reuse: %v, %v", dst, err)
 	}
 	ref := cache.last.Load().segments[s.Segments[0].ID].ref
-	path := filepath.Join(newLayout(root).segment(ref.ObjectID), graphFileName)
+	path := filepath.Join(newLayout(root).segment(ref.SegmentDirName), graphFileName)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -161,5 +162,78 @@ func TestReuseProofIsScopedToCurrentRootAndGeneration(t *testing.T) {
 	}
 	if _, err := Save(ctx, root, idx, SaveOptions{Reuse: &cache, ExpectedCurrentGeneration: &second}); !errors.Is(err, ErrStaleGeneration) || cache.last.Load() != nil {
 		t.Fatalf("stale save = %v, cache remains %t", err, cache.last.Load() != nil)
+	}
+}
+
+func BenchmarkConfirmedSaveReuse(b *testing.B) {
+	source := os.Getenv("FTS_PERSISTENCE_BENCH_ROOT")
+	if source == "" {
+		b.Skip("requires persisted corpus")
+	}
+	root := copyBenchmarkCorpus(b, source)
+	ctx := b.Context()
+	cache := new(ReuseCache)
+	limits := Limits{MaxFileBytes: 1 << 30, MaxLoadBytes: 8 << 30}
+	loaded, err := Load(ctx, root, LoadOptions{Reuse: cache, Limits: limits})
+	if err != nil {
+		b.Fatal(err)
+	}
+	info, err := ReadCurrentMetadata(ctx, root, limits)
+	if err != nil {
+		b.Fatal(err)
+	}
+	opts := SaveOptions{ExpectedCurrentGeneration: &loaded.Generation, Reuse: cache, Limits: limits}
+	if info.HasPipeline {
+		opts.Pipeline = &info.Pipeline
+	}
+	for b.Loop() {
+		loaded.Generation, err = Save(ctx, root, loaded.Index, opts)
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// Measure retained process heap separately from timing. Each repetition loads
+// a fresh corpus, performs four new generations, then drops the index while
+// keeping only the caller's cache alive.
+func BenchmarkReuseRetention(b *testing.B) {
+	source := os.Getenv("FTS_PERSISTENCE_BENCH_ROOT")
+	if source == "" {
+		b.Skip("requires persisted corpus")
+	}
+	for range b.N {
+		root := copyBenchmarkCorpus(b, source)
+		ctx := b.Context()
+		limits := Limits{MaxFileBytes: 1 << 30, MaxLoadBytes: 8 << 30}
+		var m runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&m)
+		base := m.HeapAlloc
+		cache := new(ReuseCache)
+		func() {
+			loaded, err := Load(ctx, root, LoadOptions{Reuse: cache, Limits: limits})
+			if err != nil {
+				b.Fatal(err)
+			}
+			info, err := ReadCurrentMetadata(ctx, root, limits)
+			if err != nil {
+				b.Fatal(err)
+			}
+			opts := SaveOptions{Reuse: cache, ExpectedCurrentGeneration: &loaded.Generation, Limits: limits}
+			if info.HasPipeline {
+				opts.Pipeline = &info.Pipeline
+			}
+			for range 4 {
+				loaded.Generation, err = Save(ctx, root, loaded.Index, opts)
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+		}()
+		runtime.GC()
+		runtime.ReadMemStats(&m)
+		b.ReportMetric(float64(m.HeapAlloc)-float64(base), "retained-process-delta-B")
+		runtime.KeepAlive(cache)
 	}
 }

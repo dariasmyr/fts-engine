@@ -44,8 +44,8 @@ func FuzzDecodeManifest(f *testing.F) {
 	seed, _, err := EncodeManifest(Manifest{
 		GenerationID: 1,
 		Segments: []SegmentRef{{
-			ObjectID: "segment", Vectors: FileRef{Size: 10, SHA256: vectorHash},
-			Graph: FileRef{Size: 20, SHA256: graphHash},
+			SegmentDirName: "segment", VectorsFile: FileRef{Size: 10, SHA256: vectorHash},
+			GraphFile: FileRef{Size: 20, SHA256: graphHash},
 		}},
 		MetadataRef: FileRef{Size: 30, SHA256: sstaHash},
 	}, limits)
