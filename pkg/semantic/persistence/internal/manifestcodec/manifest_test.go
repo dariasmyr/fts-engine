@@ -1,4 +1,4 @@
-package generationcodec
+package manifestcodec
 
 import (
 	"crypto/sha256"
@@ -25,11 +25,11 @@ func TestManifestRoundTrip(t *testing.T) {
 		}},
 		MetadataRef: FileRef{Size: 30, SHA256: sha256.Sum256([]byte("state"))},
 	}
-	data, _, err := EncodeManifest(want, limits)
+	data, _, err := Encode(want, limits)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := DecodeManifest(data, limits)
+	got, err := Decode(data, limits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestManifestRejectsSegmentLimit(t *testing.T) {
 		Limits:      record.Limits{MaxFileBytes: 4096, MaxStringBytes: 128},
 		MaxSegments: 1,
 	}
-	if _, _, err := EncodeManifest(value, limits); !errors.Is(err, record.ErrLimitExceeded) {
-		t.Fatalf("EncodeManifest() error = %v, want record.ErrLimitExceeded", err)
+	if _, _, err := Encode(value, limits); !errors.Is(err, record.ErrLimitExceeded) {
+		t.Fatalf("Encode() error = %v, want record.ErrLimitExceeded", err)
 	}
 }

@@ -163,7 +163,7 @@ var architectureRules = []architectureRule{
 			rootModule + "/pkg/semantic/persistence",
 		},
 		rule: "semantic index domain must remain below encoding, service, and persistence",
-		hint: "move input adaptation to semantic/encoding, orchestration to semantic/service, or disk I/O to semanticpersist",
+		hint: "move input adaptation to semantic/encoding, orchestration to semantic/service, or disk I/O to semantic/persistence",
 	},
 	{
 		owner:                     rootModule + "/pkg/semantic/service",
@@ -179,7 +179,7 @@ var architectureRules = []architectureRule{
 		},
 		forbiddenImports: []string{rootModule + "/pkg/semantic/persistence"},
 		rule:             "semantic service may orchestrate encoding and index operations but must not depend on persistence",
-		hint:             "keep generation storage and filesystem lifecycle in semanticpersist",
+		hint:             "keep generation storage and filesystem lifecycle in semantic/persistence",
 	},
 	{
 		owner:                     rootModule + "/pkg/semantic/encoding",
@@ -197,7 +197,7 @@ var architectureRules = []architectureRule{
 			rootModule + "/pkg/semantic/persistence",
 		},
 		rule: "semantic encoding is an input adapter below service and persistence",
-		hint: "keep orchestration in semantic/service and disk I/O in semanticpersist",
+		hint: "keep orchestration in semantic/service and disk I/O in semantic/persistence",
 	},
 	repositoryRule(
 		rootModule+"/pkg/semantic/persistence",
@@ -205,7 +205,8 @@ var architectureRules = []architectureRule{
 		rootModule+"/pkg/embedding",
 		rootModule+"/pkg/semantic/index",
 		rootModule+"/pkg/semantic/service",
-		rootModule+"/pkg/semantic/persistence/internal/generationcodec",
+		rootModule+"/pkg/semantic/persistence/internal/currentcodec",
+		rootModule+"/pkg/semantic/persistence/internal/manifestcodec",
 		rootModule+"/pkg/semantic/persistence/internal/statecodec",
 		rootModule+"/internal/binio/record",
 		rootModule+"/internal/fsio",
@@ -214,8 +215,9 @@ var architectureRules = []architectureRule{
 		rootModule+"/pkg/vector/store",
 	),
 	wireRule(rootModule+"/internal/binio/record", nil, rootModule+"/internal/binio"),
+	wireRule(rootModule+"/pkg/semantic/persistence/internal/currentcodec", nil, rootModule+"/internal/binio/record"),
 	wireRule(
-		rootModule+"/pkg/semantic/persistence/internal/generationcodec",
+		rootModule+"/pkg/semantic/persistence/internal/manifestcodec",
 		nil,
 		rootModule+"/internal/binio",
 		rootModule+"/internal/binio/record",

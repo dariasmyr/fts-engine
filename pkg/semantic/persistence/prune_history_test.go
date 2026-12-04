@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/generationcodec"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/manifestcodec"
 )
 
 func TestPruneAfterRepeatedPartialCompaction(t *testing.T) {
@@ -72,7 +72,7 @@ func TestGenerationLoadBudgetBoundaries(t *testing.T) {
 			l := DefaultLimits()
 			l.MaxFileBytes = math.MaxUint64
 			l.MaxLoadBytes = tc.budget
-			m := generationcodec.Manifest{MetadataRef: generationcodec.FileRef{Size: tc.metadata}, Segments: []generationcodec.SegmentRef{{VectorsFile: generationcodec.FileRef{Size: tc.vectors}, GraphFile: generationcodec.FileRef{Size: tc.graph}}}}
+			m := manifestcodec.Manifest{MetadataRef: manifestcodec.FileRef{Size: tc.metadata}, Segments: []manifestcodec.SegmentRef{{VectorsFile: manifestcodec.FileRef{Size: tc.vectors}, GraphFile: manifestcodec.FileRef{Size: tc.graph}}}}
 			if err := validateGenerationLoadBudget(tc.manifest, m, tc.dimensions, l); !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}

@@ -22,7 +22,7 @@ func TestSetCurrentGenerationMakesValidatedGenerationCurrent(t *testing.T) {
 	if err := SetCurrentGeneration(ctx, root, SetCurrentGenerationOptions{Generation: Generation{ID: generations[0].ID}}); err != nil {
 		t.Fatal(err)
 	}
-	head, err := readTestCurrentHead(ctx, root, cfg)
+	head, err := readTestCurrent(ctx, root, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestSetCurrentGenerationRejectsDifferentIndexLineage(t *testing.T) {
 	if !errors.Is(err, ErrIndexIdentityMismatch) {
 		t.Fatalf("SetCurrentGeneration() error = %v, want ErrIndexIdentityMismatch", err)
 	}
-	head, err := readTestCurrentHead(ctx, root, cfg)
+	head, err := readTestCurrent(ctx, root, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

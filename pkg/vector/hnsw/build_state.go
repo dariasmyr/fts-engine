@@ -12,7 +12,7 @@ import (
 type buildState struct {
 	config    BuildConfig
 	spec      vector.Spec
-	matrix    *store.Dense
+	vectors   *store.Dense
 	graph     mutableGraph
 	rng       levelRNG
 	workspace buildWorkspace
@@ -21,13 +21,13 @@ type buildState struct {
 func newBuildState(
 	config BuildConfig,
 	spec vector.Spec,
-	matrix *store.Dense,
+	vectors *store.Dense,
 	vectorCount int,
 ) *buildState {
 	return &buildState{
-		config: config,
-		spec:   spec,
-		matrix: matrix,
+		config:  config,
+		spec:    spec,
+		vectors: vectors,
 		graph: mutableGraph{
 			nodes: make([]mutableNode, 0, vectorCount),
 		},
@@ -38,7 +38,7 @@ func newBuildState(
 	}
 }
 
-// addNextNode registers the next already validated matrix row.
+// addNextNode registers the next already validated vector row.
 func (b *buildState) addNextNode(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -86,7 +86,7 @@ func (b *buildState) finish(ctx context.Context, config Config) (*Index, error) 
 	if err != nil {
 		return nil, err
 	}
-	return newIndex(graph, b.matrix, config)
+	return newIndex(graph, b.vectors, config)
 }
 
 func (b *buildState) insert(ctx context.Context, newNode nodeOrdinal) error {

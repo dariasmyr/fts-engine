@@ -1,4 +1,4 @@
-package generationcodec
+package manifestcodec
 
 import "github.com/dariasmyr/fts-engine/v2/internal/binio/record"
 

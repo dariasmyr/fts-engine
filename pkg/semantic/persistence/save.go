@@ -8,7 +8,8 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/generationcodec"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/currentcodec"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/manifestcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/statecodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
@@ -255,11 +256,11 @@ func writeAndPublishGeneration(
 			}
 			currentRefs[segment.ID] = i
 		}
-		segmentRefs := make([]generationcodec.SegmentRef, len(snapshot.Segments))
+		segmentRefs := make([]manifestcodec.SegmentRef, len(snapshot.Segments))
 		proof = cfg.reuse.begin(root, snapshot.Revision.ID)
 		previous := cfg.reuse.previous(proof, current)
 		for i, segment := range snapshot.Segments {
-			var candidate generationcodec.SegmentRef
+			var candidate manifestcodec.SegmentRef
 			if position, ok := currentRefs[segment.ID]; ok {
 				candidate = current.manifest.Segments[position]
 			}
@@ -275,7 +276,7 @@ func writeAndPublishGeneration(
 		if err != nil {
 			return Generation{}, err
 		}
-		if err := operation.publishCurrent(ctx, generationcodec.Head{
+		if err := operation.publishCurrent(ctx, currentcodec.Current{
 			GenerationID: nextID,
 			ManifestHash: manifestRef.SHA256,
 		}); err != nil {

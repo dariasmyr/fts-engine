@@ -11,7 +11,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
-// Write writes one canonical SVEC matrix file and returns its identity.
+// Write writes one canonical SVEC vector file and returns its identity.
 func Write(
 	ctx context.Context,
 	writer io.Writer,
@@ -28,27 +28,27 @@ func Write(
 		return FileMetadata{}, err
 	}
 	if writer == nil || source == nil {
-		return FileMetadata{}, matrixFileErrorf(ErrCorruptMatrixFile, "matrix source is invalid")
+		return FileMetadata{}, fileErrorf(ErrCorruptFile, "matrix source is invalid")
 	}
 	spec := source.Spec()
 	dimensions := spec.Dimensions()
 	if dimensions <= 0 {
-		return FileMetadata{}, matrixFileErrorf(ErrCorruptMatrixFile, "matrix source is invalid")
+		return FileMetadata{}, fileErrorf(ErrCorruptFile, "matrix source is invalid")
 	}
 	if dimensions > limits.MaxDimensions || source.Len() > limits.MaxVectors {
-		return FileMetadata{}, ErrMatrixFileLimitExceeded
+		return FileMetadata{}, ErrLimitExceeded
 	}
 	if uint64(dimensions) > math.MaxUint32 || uint64(source.Len()) >= math.MaxUint32 {
-		return FileMetadata{}, ErrMatrixFileLimitExceeded
+		return FileMetadata{}, ErrLimitExceeded
 	}
 
 	components, ok := binio.CheckedMultiplyUint64(uint64(source.Len()), uint64(dimensions))
 	if !ok || components > uint64(math.MaxInt) {
-		return FileMetadata{}, ErrMatrixFileLimitExceeded
+		return FileMetadata{}, ErrLimitExceeded
 	}
 	vectorBytes, ok := binio.CheckedMultiplyUint64(components, float32ByteSize)
 	if !ok || vectorBytes > limits.MaxVectorBytes {
-		return FileMetadata{}, ErrMatrixFileLimitExceeded
+		return FileMetadata{}, ErrLimitExceeded
 	}
 
 	header := make([]byte, vectorHeaderSize)
@@ -67,7 +67,7 @@ func Write(
 	}
 
 	// Components need not be split at row boundaries: SVEC stores the same
-	// contiguous row-major order as Matrix. Only encoded bytes leave Matrix.
+	// contiguous row-major order as Dense. Only encoded bytes leave the store.
 	const blockComponents = (64 << 10) / float32ByteSize
 	values := source.values[:int(components)]
 	encoded := make([]byte, 0, min(len(values), blockComponents)*float32ByteSize)
@@ -93,7 +93,7 @@ func Write(
 
 	_, ok = binio.CheckedAddUint64(FileOverhead, vectorBytes)
 	if !ok {
-		return FileMetadata{}, ErrMatrixFileLimitExceeded
+		return FileMetadata{}, ErrLimitExceeded
 	}
 	return FileMetadata{FileRef: ref, CRC32: checksum}, nil
 }

@@ -9,11 +9,11 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
-// Build constructs an immutable HNSW index over matrix rows in stable ordinal
-// order 0..matrix.Len()-1. The index retains matrix for searching.
+// Build constructs an immutable HNSW index over vector rows in stable ordinal
+// order 0..vectors.Len()-1. The index retains vectors for searching.
 func Build(
 	ctx context.Context,
-	matrix *store.Dense,
+	vectors *store.Dense,
 	config Config,
 ) (*Index, error) {
 	if ctx == nil {
@@ -22,19 +22,19 @@ func Build(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if matrix == nil {
+	if vectors == nil {
 		return nil, ErrInvalidSource
 	}
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
 
-	spec := matrix.Spec()
+	spec := vectors.Spec()
 	if spec.Dimensions() <= 0 {
 		return nil, ErrInvalidSource
 	}
 
-	vectorCount := matrix.Len()
+	vectorCount := vectors.Len()
 	if uint64(vectorCount) >= math.MaxUint32 {
 		return nil, ErrInvalidSource
 	}
@@ -43,14 +43,14 @@ func Build(
 		return nil, ErrInvalidSource
 	}
 
-	buildState := newBuildState(config.Build, spec, matrix, vectorCount)
+	buildState := newBuildState(config.Build, spec, vectors, vectorCount)
 
 	for row := range vectorCount {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		if err := buildState.addNextNode(ctx); err != nil {
-			return nil, fmt.Errorf("vector/hnsw: add matrix row %d: %w", row, err)
+			return nil, fmt.Errorf("vector/hnsw: add vector row %d: %w", row, err)
 		}
 	}
 

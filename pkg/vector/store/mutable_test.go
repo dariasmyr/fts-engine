@@ -11,18 +11,18 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
-func TestMatrixBuilderBuildsRawRows(t *testing.T) {
-	builder, err := store.NewMutable(2, vector.MetricCosine, 2)
+func TestMutableAppendsRawRows(t *testing.T) {
+	mutable, err := store.NewMutable(2, vector.MetricCosine, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := builder.Append([]float32{3, 4}); err != nil {
+	if err := mutable.Append([]float32{3, 4}); err != nil {
 		t.Fatal(err)
 	}
-	if err := builder.Append([]float32{0, 2}); err != nil {
+	if err := mutable.Append([]float32{0, 2}); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := builder.Seal()
+	rows, err := mutable.Seal()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,12 +34,12 @@ func TestMatrixBuilderBuildsRawRows(t *testing.T) {
 	if !slices.Equal(got, []float32{0.6, 0.8}) {
 		t.Fatalf("row = %v, want [0.6 0.8]", got)
 	}
-	if _, err := builder.Seal(); !errors.Is(err, store.ErrMatrixBuilderFinalized) {
-		t.Fatalf("second Build() error = %v, want ErrMatrixBuilderFinalized", err)
+	if _, err := mutable.Seal(); !errors.Is(err, store.ErrSealed) {
+		t.Fatalf("second Seal() error = %v, want ErrSealed", err)
 	}
 }
 
-func TestMatrixBuilderValidatesCanonicalRows(t *testing.T) {
+func TestMutableValidatesCanonicalRows(t *testing.T) {
 	tests := []struct {
 		name   string
 		metric vector.Metric
@@ -52,18 +52,18 @@ func TestMatrixBuilderValidatesCanonicalRows(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			builder, err := store.NewMutable(2, test.metric, 1)
+			mutable, err := store.NewMutable(2, test.metric, 1)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := builder.AppendCanonical(test.value); err == nil {
-				t.Fatal("AddCanonical() accepted an invalid canonical row")
+			if err := mutable.AppendCanonical(test.value); err == nil {
+				t.Fatal("AppendCanonical() accepted an invalid canonical row")
 			}
 		})
 	}
 }
 
-func TestMatrixBuilderAddsValuesAndRows(t *testing.T) {
+func TestMutableAppendsValuesAndRows(t *testing.T) {
 	spec, err := vector.NewSpec(2, vector.MetricCosine)
 	if err != nil {
 		t.Fatal(err)
@@ -72,26 +72,26 @@ func TestMatrixBuilderAddsValuesAndRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	builder, err := store.NewMutable(2, vector.MetricCosine, 1)
+	mutable, err := store.NewMutable(2, vector.MetricCosine, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := builder.AppendValue(value); err != nil {
+	if err := mutable.AppendValue(value); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := builder.Seal()
+	rows, err := mutable.Seal()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	copyBuilder, err := store.NewMutable(2, vector.MetricCosine, 1)
+	dest, err := store.NewMutable(2, vector.MetricCosine, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := copyBuilder.AppendRow(rows, 0); err != nil {
+	if err := dest.AppendRow(rows, 0); err != nil {
 		t.Fatal(err)
 	}
-	copied, err := copyBuilder.Seal()
+	copied, err := dest.Seal()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,19 +104,19 @@ func TestMatrixBuilderAddsValuesAndRows(t *testing.T) {
 	}
 }
 
-func newCanonicalTestMatrix(dimensions int, metric vector.Metric, values []float32) (*store.Dense, error) {
+func newCanonicalTestDense(dimensions int, metric vector.Metric, values []float32) (*store.Dense, error) {
 	if dimensions <= 0 || len(values)%dimensions != 0 {
 		return nil, vector.ErrDimensionMismatch
 	}
-	builder, err := store.NewMutable(dimensions, metric, len(values)/dimensions)
+	mutable, err := store.NewMutable(dimensions, metric, len(values)/dimensions)
 	if err != nil {
 		return nil, err
 	}
 	for row := range len(values) / dimensions {
 		start := row * dimensions
-		if err := builder.AppendCanonical(values[start : start+dimensions]); err != nil {
+		if err := mutable.AppendCanonical(values[start : start+dimensions]); err != nil {
 			return nil, fmt.Errorf("row %d: %w", row, err)
 		}
 	}
-	return builder.Seal()
+	return mutable.Seal()
 }

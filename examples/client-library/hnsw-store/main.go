@@ -9,7 +9,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
-// This example uses HNSW directly with its in-memory vector matrix.
+// This example builds an HNSW index over an immutable store.Dense.
 func main() {
 	ctx := context.Background()
 	// store.New prepares the rows and copies them into immutable dense storage.

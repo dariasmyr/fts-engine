@@ -30,16 +30,16 @@ func (m *Dense) Identity() Identity {
 
 // New validates, prepares, and copies vectors into contiguous memory.
 func New(dimensions int, metric vector.Metric, vectors [][]float32) (*Dense, error) {
-	builder, err := NewMutable(dimensions, metric, len(vectors))
+	mutable, err := NewMutable(dimensions, metric, len(vectors))
 	if err != nil {
 		return nil, err
 	}
 	for row, value := range vectors {
-		if err := builder.Append(value); err != nil {
+		if err := mutable.Append(value); err != nil {
 			return nil, fmt.Errorf("vector: prepare row %d: %w", row, err)
 		}
 	}
-	return builder.Seal()
+	return mutable.Seal()
 }
 
 func newDense(spec vector.Spec, values []float32) *Dense {

@@ -5,7 +5,7 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/internal/binio/record"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/generationcodec"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/manifestcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/statecodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
@@ -166,10 +166,10 @@ func (limits Limits) recordLimits() record.Limits {
 	return record.Limits{MaxFileBytes: limits.MaxFileBytes, MaxStringBytes: limits.MaxStringBytes}
 }
 
-func (limits Limits) manifestConfig() generationcodec.Config {
+func (limits Limits) manifestConfig() manifestcodec.Config {
 	// Every persisted segment contains at least one vector, so MaxVectors is a
 	// conservative upper bound for the number of segments without expanding the public API.
-	return generationcodec.Config{
+	return manifestcodec.Config{
 		Limits:      limits.recordLimits(),
 		MaxSegments: limits.MaxVectors,
 	}
@@ -186,7 +186,7 @@ func (limits Limits) stateConfig() statecodec.Config {
 	}
 }
 
-func (limits Limits) matrixFormatConfig() store.FileLimits {
+func (limits Limits) vectorFileLimits() store.FileLimits {
 	return store.FileLimits{
 		MaxVectorBytes: limits.MaxVectorBytes, MaxVectors: limits.MaxVectors,
 		MaxDimensions: limits.MaxDimensions,

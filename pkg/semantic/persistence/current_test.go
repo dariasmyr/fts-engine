@@ -9,7 +9,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/generationcodec"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/currentcodec"
 )
 
 func TestReadCurrentMetadataFollowsCurrent(t *testing.T) {
@@ -93,7 +93,7 @@ func TestReadCurrentMetadataCurrentErrorClassification(t *testing.T) {
 			name: "wrong manifest hash",
 			mutate: func(t *testing.T, l layout, generation Generation, cfg settings) {
 				t.Helper()
-				head := generationcodec.Head{GenerationID: generation.ID, ManifestHash: sha256.Sum256([]byte("wrong manifest"))}
+				head := currentcodec.Current{GenerationID: generation.ID, ManifestHash: sha256.Sum256([]byte("wrong manifest"))}
 				if err := replaceTestCurrent(t.Context(), l.root, cfg, head); err != nil {
 					t.Fatal(err)
 				}
@@ -217,14 +217,14 @@ func TestSetCurrentGenerationAllowsMissingCurrent(t *testing.T) {
 	}
 }
 
-func replaceTestCurrent(ctx context.Context, root string, cfg settings, head generationcodec.Head) error {
+func replaceTestCurrent(ctx context.Context, root string, cfg settings, head currentcodec.Current) error {
 	return withOperation(root, existing, cfg, func(op *operation) error {
 		return op.replaceCurrent(ctx, head)
 	})
 }
 
-func readTestCurrentHead(ctx context.Context, root string, cfg settings) (generationcodec.Head, error) {
-	return withOperationResult(root, existing, cfg, func(op *operation) (generationcodec.Head, error) {
-		return op.readCurrentHead(ctx)
+func readTestCurrent(ctx context.Context, root string, cfg settings) (currentcodec.Current, error) {
+	return withOperationResult(root, existing, cfg, func(op *operation) (currentcodec.Current, error) {
+		return op.readCurrent(ctx)
 	})
 }

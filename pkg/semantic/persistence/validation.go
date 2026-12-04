@@ -7,7 +7,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/binio"
 	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/generationcodec"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/manifestcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/statecodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
@@ -60,7 +60,7 @@ func (o *operation) validateReferences(ctx context.Context, generation generatio
 
 // validateGenerationLoadBudget checks file sizes and the estimated memory needed
 // to load a generation, based on the manifest and vector dimensions.
-func validateGenerationLoadBudget(manifestBytes uint64, value generationcodec.Manifest, dimensions int, limits Limits) error {
+func validateGenerationLoadBudget(manifestBytes uint64, value manifestcodec.Manifest, dimensions int, limits Limits) error {
 	if value.MetadataRef.Size > limits.MaxFileBytes {
 		return ErrLimitExceeded
 	}
@@ -99,7 +99,7 @@ func validateGenerationLoadBudget(manifestBytes uint64, value generationcodec.Ma
 	return nil
 }
 
-func validateSegmentRefs(refs []generationcodec.SegmentRef) error {
+func validateSegmentRefs(refs []manifestcodec.SegmentRef) error {
 	for _, ref := range refs {
 		if !validSegmentRef(ref) {
 			return ErrCorrupt
@@ -110,7 +110,7 @@ func validateSegmentRefs(refs []generationcodec.SegmentRef) error {
 
 // This checks SVEC shape metadata
 // without opening a file; Load still checks spec, graph binding and topology.
-func validateMatrixReferences(ctx context.Context, metadata index.IndexMetadata, refs []generationcodec.SegmentRef) error {
+func validateMatrixReferences(ctx context.Context, metadata index.IndexMetadata, refs []manifestcodec.SegmentRef) error {
 	if len(metadata.Segments) != len(refs) {
 		return ErrCorrupt
 	}

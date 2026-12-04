@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/generationcodec"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/currentcodec"
 )
 
 func newCheckpoints(before, after func(checkpoint) error) checkpoints {
@@ -137,7 +137,7 @@ func TestReplaceCurrentDoesNotRunSaveCheckpoints(t *testing.T) {
 		return nil
 	}
 	settings.checkpoints = newCheckpoints(fail, fail)
-	head := generationcodec.Head{GenerationID: 1, ManifestHash: [32]byte{1}}
+	head := currentcodec.Current{GenerationID: 1, ManifestHash: [32]byte{1}}
 	err = withOperation(filepath.Join(t.TempDir(), "store"), prepareLayout, settings, func(op *operation) error {
 		if err := op.replaceCurrent(ctx, head); err != nil {
 			return err
@@ -145,7 +145,7 @@ func TestReplaceCurrentDoesNotRunSaveCheckpoints(t *testing.T) {
 		if !op.publishedToStorage {
 			t.Fatal("successful replace did not mark the operation as published")
 		}
-		got, err := op.readCurrentHead(ctx)
+		got, err := op.readCurrent(ctx)
 		if err == nil && got != head {
 			t.Fatalf("CURRENT head = %+v, want %+v", got, head)
 		}

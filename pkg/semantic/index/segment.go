@@ -89,8 +89,8 @@ func ValidateSegmentCompatibility(index *hnsw.Index, config Config, rowCount int
 }
 
 func validateSegmentCompatibility(index *hnsw.Index, spec vector.Spec, build hnsw.BuildConfig, rowCount int) error {
-	matrix := index.Vectors()
-	if matrix == nil || matrix.Len() != rowCount || index.Len() != rowCount || matrix.Spec() != spec {
+	vectors := index.Vectors()
+	if vectors == nil || vectors.Len() != rowCount || index.Len() != rowCount || vectors.Spec() != spec {
 		return ErrInvalidSegment
 	}
 	info := index.BuildInfo()

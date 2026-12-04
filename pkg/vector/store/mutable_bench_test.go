@@ -6,9 +6,9 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
-var matrixBuilderBenchmarkResult *Dense
+var mutableBenchmarkResult *Dense
 
-func BenchmarkMatrixBuilderBulk(b *testing.B) {
+func BenchmarkMutableAppend(b *testing.B) {
 	const (
 		rows       = 256
 		dimensions = 768
@@ -39,58 +39,58 @@ func BenchmarkMatrixBuilderBulk(b *testing.B) {
 		b.Fatal(err)
 	}
 
-	b.Run("AddCanonical", func(b *testing.B) {
+	b.Run("AppendCanonical", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			builder, err := NewMutable(dimensions, vector.MetricL2Squared, rows)
+			mutable, err := NewMutable(dimensions, vector.MetricL2Squared, rows)
 			if err != nil {
 				b.Fatal(err)
 			}
 			for row := range rows {
 				start := row * dimensions
-				if err := builder.AppendCanonical(flat[start : start+dimensions]); err != nil {
+				if err := mutable.AppendCanonical(flat[start : start+dimensions]); err != nil {
 					b.Fatal(err)
 				}
 			}
-			matrixBuilderBenchmarkResult, err = builder.Seal()
+			mutableBenchmarkResult, err = mutable.Seal()
 			if err != nil {
 				b.Fatal(err)
 			}
 		}
 	})
 
-	b.Run("AddValue", func(b *testing.B) {
+	b.Run("AppendValue", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			builder, err := NewMutable(dimensions, vector.MetricL2Squared, rows)
+			mutable, err := NewMutable(dimensions, vector.MetricL2Squared, rows)
 			if err != nil {
 				b.Fatal(err)
 			}
 			for row := range rows {
-				if err := builder.AppendValue(values[row]); err != nil {
+				if err := mutable.AppendValue(values[row]); err != nil {
 					b.Fatal(err)
 				}
 			}
-			matrixBuilderBenchmarkResult, err = builder.Seal()
+			mutableBenchmarkResult, err = mutable.Seal()
 			if err != nil {
 				b.Fatal(err)
 			}
 		}
 	})
 
-	b.Run("AddRow", func(b *testing.B) {
+	b.Run("AppendRow", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			builder, err := NewMutable(dimensions, vector.MetricL2Squared, rows)
+			mutable, err := NewMutable(dimensions, vector.MetricL2Squared, rows)
 			if err != nil {
 				b.Fatal(err)
 			}
 			for row := range rows {
-				if err := builder.AppendRow(source, vector.Ordinal(row)); err != nil {
+				if err := mutable.AppendRow(source, vector.Ordinal(row)); err != nil {
 					b.Fatal(err)
 				}
 			}
-			matrixBuilderBenchmarkResult, err = builder.Seal()
+			mutableBenchmarkResult, err = mutable.Seal()
 			if err != nil {
 				b.Fatal(err)
 			}

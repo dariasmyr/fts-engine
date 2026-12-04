@@ -134,7 +134,7 @@ func TestIncrementalSaveRejectsReuseFailureBeforePublication(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			before, err := readTestCurrentHead(ctx, root, cfg)
+			before, err := readTestCurrent(ctx, root, cfg)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -159,7 +159,7 @@ func TestIncrementalSaveRejectsReuseFailureBeforePublication(t *testing.T) {
 			if next, err := saveCommitted(ctx, root, idx.Snapshot, nil, current, cfg); !errors.Is(err, tt.want) || next != (Generation{}) {
 				t.Fatalf("save = %+v, %v; want %v", next, err, tt.want)
 			}
-			after, err := readTestCurrentHead(ctx, root, cfg)
+			after, err := readTestCurrent(ctx, root, cfg)
 			if err != nil || after != before {
 				t.Fatalf("failed reuse changed CURRENT: %+v, %v", after, err)
 			}

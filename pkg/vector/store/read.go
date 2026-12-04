@@ -13,7 +13,7 @@ import (
 
 // 32 rows at 768 dimensions. Larger blocks saved less than 0.6% in corpus
 // Load measurements relative to this size and increase per-segment scratch.
-const matrixReadBlockBytes = 96 << 10
+const readBlockBytes = 96 << 10
 
 // Read decodes one complete SVEC file from a reader positioned at its start.
 // Size is the complete, independently known length including the CRC footer.
@@ -29,7 +29,7 @@ func Read(ctx context.Context, reader io.Reader, size uint64, limits FileLimits)
 		return nil, FileMetadata{}, err
 	}
 	if reader == nil || size < FileOverhead {
-		return nil, FileMetadata{}, ErrCorruptMatrixFile
+		return nil, FileMetadata{}, ErrCorruptFile
 	}
 	frame := binio.NewReadFrame(ctx, reader, size)
 	var header [vectorHeaderSize]byte
@@ -40,11 +40,11 @@ func Read(ctx context.Context, reader io.Reader, size uint64, limits FileLimits)
 	var store *Dense
 	var decodeErr error
 	if headerErr == nil {
-		store, decodeErr = readMatrix(ctx, frame, header[:], size, limits)
+		store, decodeErr = readDense(ctx, frame, header[:], size, limits)
 	}
 	ref, checksum, err := frame.Finish()
 	if err == binio.ErrReadSize {
-		return nil, FileMetadata{}, ErrCorruptMatrixFile
+		return nil, FileMetadata{}, ErrCorruptFile
 	}
 	if err != nil && err != binio.ErrChecksum {
 		return nil, FileMetadata{}, err
@@ -53,7 +53,7 @@ func Read(ctx context.Context, reader io.Reader, size uint64, limits FileLimits)
 		return nil, FileMetadata{}, headerErr
 	}
 	if err == binio.ErrChecksum {
-		return nil, FileMetadata{}, ErrCorruptMatrixFile
+		return nil, FileMetadata{}, ErrCorruptFile
 	}
 	if decodeErr != nil {
 		return nil, FileMetadata{}, decodeErr
@@ -63,24 +63,24 @@ func Read(ctx context.Context, reader io.Reader, size uint64, limits FileLimits)
 
 func validateReadHeader(data []byte) error {
 	if string(data[vectorHeaderMagicOffset:vectorHeaderVersionOffset]) != vectorMagic {
-		return ErrCorruptMatrixFile
+		return ErrCorruptFile
 	}
 	version := binary.LittleEndian.Uint16(data[vectorHeaderVersionOffset:vectorHeaderSizeOffset])
 	if version != vectorVersion {
-		return ErrUnsupportedMatrixFileVersion
+		return ErrUnsupportedVersion
 	}
 	if binary.LittleEndian.Uint16(data[vectorHeaderSizeOffset:vectorHeaderDimensionsOffset]) != vectorHeaderSize ||
 		data[vectorHeaderReservedOffset] != 0 || data[vectorHeaderReservedOffset+1] != 0 ||
 		binary.LittleEndian.Uint64(data[vectorHeaderTailOffset:vectorHeaderSize]) != 0 {
-		return ErrCorruptMatrixFile
+		return ErrCorruptFile
 	}
 	if binary.LittleEndian.Uint32(data[vectorHeaderReservedPolicyOffset:vectorHeaderVectorBytesOffset]) != 0 {
-		return ErrCorruptMatrixFile
+		return ErrCorruptFile
 	}
 	return nil
 }
 
-func readMatrix(ctx context.Context, reader io.Reader, data []byte, size uint64, limits FileLimits) (*Dense, error) {
+func readDense(ctx context.Context, reader io.Reader, data []byte, size uint64, limits FileLimits) (*Dense, error) {
 	dimensions := int(binary.LittleEndian.Uint32(data[vectorHeaderDimensionsOffset:vectorHeaderMetricOffset]))
 	metric := vector.Metric(data[vectorHeaderMetricOffset])
 	normalization := vector.Normalization(data[vectorHeaderNormalizationOffset])
@@ -89,56 +89,56 @@ func readMatrix(ctx context.Context, reader io.Reader, data []byte, size uint64,
 	if dimensions <= 0 || dimensions > limits.MaxDimensions ||
 		count > uint64(limits.MaxVectors) ||
 		vectorBytes > limits.MaxVectorBytes {
-		return nil, ErrMatrixFileLimitExceeded
+		return nil, ErrLimitExceeded
 	}
 
 	expectedComponents, ok := binio.CheckedMultiplyUint64(count, uint64(dimensions))
 	if !ok || expectedComponents > uint64(math.MaxInt) {
-		return nil, ErrMatrixFileLimitExceeded
+		return nil, ErrLimitExceeded
 	}
 	expectedBytes, ok := binio.CheckedMultiplyUint64(expectedComponents, float32ByteSize)
 	if !ok || expectedBytes > uint64(math.MaxInt) {
-		return nil, ErrMatrixFileLimitExceeded
+		return nil, ErrLimitExceeded
 	}
 	if expectedBytes != vectorBytes {
-		return nil, ErrCorruptMatrixFile
+		return nil, ErrCorruptFile
 	}
 	expectedSize, ok := binio.CheckedAddUint64(FileOverhead, vectorBytes)
 	if !ok {
-		return nil, ErrMatrixFileLimitExceeded
+		return nil, ErrLimitExceeded
 	}
 	if expectedSize != size {
-		return nil, ErrCorruptMatrixFile
+		return nil, ErrCorruptFile
 	}
 
 	spec, err := vector.NewSpec(dimensions, metric)
 	if err != nil || spec.Normalization() != normalization {
-		return nil, ErrCorruptMatrixFile
+		return nil, ErrCorruptFile
 	}
 
-	builder, err := NewMutable(dimensions, metric, int(count))
+	mutable, err := NewMutable(dimensions, metric, int(count))
 	if err != nil {
-		return nil, ErrCorruptMatrixFile
+		return nil, ErrCorruptFile
 	}
 	if count != 0 {
-		if err := readMatrixRows(ctx, reader, builder, int(count), dimensions); err != nil {
+		if err := readRows(ctx, reader, mutable, int(count), dimensions); err != nil {
 			return nil, err
 		}
 	}
-	store, err := builder.Seal()
+	store, err := mutable.Seal()
 	if err != nil {
-		return nil, matrixFileErrorf(ErrCorruptMatrixFile, "matrix is invalid: %v", err)
+		return nil, fileErrorf(ErrCorruptFile, "matrix is invalid: %v", err)
 	}
 	return store, nil
 }
 
-func readMatrixRows(ctx context.Context, reader io.Reader, builder *Mutable, count, dimensions int) error {
+func readRows(ctx context.Context, reader io.Reader, mutable *Mutable, count, dimensions int) error {
 	rowBytes := dimensions * float32ByteSize
-	batchRows := min(count, matrixReadBlockBytes/rowBytes)
+	batchRows := min(count, readBlockBytes/rowBytes)
 	if batchRows == 0 {
 		// A wide row is itself larger than the scratch budget. Decode it
-		// into unpublished builder storage and apply the same validation.
-		return readWideRows(reader, builder, count)
+		// into unpublished mutable storage and apply the same validation.
+		return readWideRows(reader, mutable, count)
 	}
 	block := make([]byte, batchRows*rowBytes)
 	row := make([]float32, dimensions)
@@ -152,8 +152,8 @@ func readMatrixRows(ctx context.Context, reader io.Reader, builder *Mutable, cou
 				return err
 			}
 			decodeFloats(row, block[i*rowBytes:(i+1)*rowBytes])
-			if err := builder.AppendCanonical(row); err != nil {
-				return matrixFileErrorf(ErrCorruptMatrixFile, "matrix row %d is invalid: %v", start+i, err)
+			if err := mutable.AppendCanonical(row); err != nil {
+				return fileErrorf(ErrCorruptFile, "matrix row %d is invalid: %v", start+i, err)
 			}
 		}
 		start += n
@@ -161,10 +161,10 @@ func readMatrixRows(ctx context.Context, reader io.Reader, builder *Mutable, cou
 	return nil
 }
 
-func readWideRows(reader io.Reader, builder *Mutable, count int) error {
-	block := make([]byte, matrixReadBlockBytes)
+func readWideRows(reader io.Reader, mutable *Mutable, count int) error {
+	block := make([]byte, readBlockBytes)
 	for i := range count {
-		row := builder.state.appendRow()
+		row := mutable.state.appendRow()
 		for start := 0; start < len(row); {
 			n := min(len(block)/float32ByteSize, len(row)-start)
 			if _, err := io.ReadFull(reader, block[:n*float32ByteSize]); err != nil {
@@ -173,8 +173,8 @@ func readWideRows(reader io.Reader, builder *Mutable, count int) error {
 			decodeFloats(row[start:start+n], block)
 			start += n
 		}
-		if err := copyCanonical(builder.state.spec, row, row); err != nil {
-			return matrixFileErrorf(ErrCorruptMatrixFile, "matrix row %d is invalid: %v", i, err)
+		if err := copyCanonical(mutable.state.spec, row, row); err != nil {
+			return fileErrorf(ErrCorruptFile, "matrix row %d is invalid: %v", i, err)
 		}
 	}
 	return nil

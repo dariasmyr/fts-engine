@@ -229,7 +229,7 @@ func compactView(
 
 func materializeLiveRows(ctx context.Context, plan compactionPlan) (*store.Dense, []VectorRow, error) {
 	spec := plan.base.spec
-	builder, err := store.NewMutable(spec.Dimensions(), spec.Metric(), plan.live)
+	mutable, err := store.NewMutable(spec.Dimensions(), spec.Metric(), plan.live)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -245,7 +245,7 @@ func materializeLiveRows(ctx context.Context, plan compactionPlan) (*store.Dense
 			if !item.liveness.Allows(vector.Ordinal(ordinal)) {
 				continue
 			}
-			if err := builder.AppendRow(item.segment.index.Vectors(), vector.Ordinal(ordinal)); err != nil {
+			if err := mutable.AppendRow(item.segment.index.Vectors(), vector.Ordinal(ordinal)); err != nil {
 				return nil, nil, err
 			}
 			liveRows = append(liveRows, row)
@@ -254,7 +254,7 @@ func materializeLiveRows(ctx context.Context, plan compactionPlan) (*store.Dense
 	if len(liveRows) != plan.live {
 		return nil, nil, ErrInternalState
 	}
-	store, err := builder.Seal()
+	store, err := mutable.Seal()
 	if err != nil {
 		return nil, nil, err
 	}

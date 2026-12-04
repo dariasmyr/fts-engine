@@ -5,7 +5,7 @@ import (
 	"sync/atomic"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/generationcodec"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/manifestcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
@@ -20,13 +20,13 @@ type ReuseCache struct {
 type generationProof struct {
 	root     os.FileInfo
 	lineage  index.IndexID
-	manifest generationcodec.FileRef
+	manifest manifestcodec.FileRef
 	segments map[index.SegmentID]segmentProof
 }
 
 type segmentProof struct {
 	identity hnsw.Identity
-	ref      generationcodec.SegmentRef
+	ref      manifestcodec.SegmentRef
 }
 
 func (c *ReuseCache) begin(root string, id index.IndexID) *generationProof {
@@ -52,7 +52,7 @@ func (c *ReuseCache) previous(next *generationProof, current generationDescripto
 	return p
 }
 
-func (p *generationProof) matches(id index.SegmentID, graph *hnsw.Index, ref generationcodec.SegmentRef) bool {
+func (p *generationProof) matches(id index.SegmentID, graph *hnsw.Index, ref manifestcodec.SegmentRef) bool {
 	if p == nil {
 		return false
 	}
@@ -60,7 +60,7 @@ func (p *generationProof) matches(id index.SegmentID, graph *hnsw.Index, ref gen
 	return ok && proof.ref == ref && proof.identity == graph.Identity()
 }
 
-func (p *generationProof) remember(id index.SegmentID, graph *hnsw.Index, ref generationcodec.SegmentRef) {
+func (p *generationProof) remember(id index.SegmentID, graph *hnsw.Index, ref manifestcodec.SegmentRef) {
 	if p != nil {
 		p.segments[id] = segmentProof{graph.Identity(), ref}
 	}

@@ -9,7 +9,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
-func BenchmarkMatrixDistances(b *testing.B) {
+func BenchmarkDenseDistances(b *testing.B) {
 	for _, dimensions := range []int{13, 768} {
 		for _, metric := range []vector.Metric{vector.MetricCosine, vector.MetricL2Squared} {
 			b.Run(fmt.Sprintf("%s/dimensions=%d", metric, dimensions), func(b *testing.B) {

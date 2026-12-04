@@ -1,4 +1,6 @@
-package generationcodec
+// Package manifestcodec encodes and decodes manifest.bin (SMAN), which binds
+// a generation to its metadata and immutable segment files. It does not open files.
+package manifestcodec
 
 import (
 	"bytes"
@@ -31,7 +33,7 @@ type Manifest struct {
 	MetadataRef  FileRef
 }
 
-func EncodeManifest(value Manifest, limits Config) ([]byte, FileRef, error) {
+func Encode(value Manifest, limits Config) ([]byte, FileRef, error) {
 	if err := limits.validateManifest(); err != nil {
 		return nil, FileRef{}, err
 	}
@@ -79,7 +81,7 @@ func EncodeManifest(value Manifest, limits Config) ([]byte, FileRef, error) {
 	return data.Bytes(), ref, nil
 }
 
-func DecodeManifest(data []byte, limits Config) (Manifest, error) {
+func Decode(data []byte, limits Config) (Manifest, error) {
 	if err := limits.validateManifest(); err != nil {
 		return Manifest{}, err
 	}

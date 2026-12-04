@@ -12,7 +12,8 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/generationcodec"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/currentcodec"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/manifestcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
@@ -100,7 +101,7 @@ func TestLoadRejectsV2VectorFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest, err := generationcodec.DecodeManifest(manifestData, settings.limits.manifestConfig())
+	manifest, err := manifestcodec.Decode(manifestData, settings.limits.manifestConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +114,7 @@ func TestLoadRejectsV2VectorFile(t *testing.T) {
 	binary.LittleEndian.PutUint32(vectorsData[20:24], 16)
 	body := vectorsData[:len(vectorsData)-4]
 	binary.LittleEndian.PutUint32(vectorsData[len(body):], crc32.ChecksumIEEE(body))
-	vectorsRef := generationcodec.FileRef{Size: uint64(len(vectorsData)), SHA256: sha256.Sum256(vectorsData)}
+	vectorsRef := manifestcodec.FileRef{Size: uint64(len(vectorsData)), SHA256: sha256.Sum256(vectorsData)}
 
 	var graphData bytes.Buffer
 	graphMetadata, err := snapshot.Segments[0].Index.WriteGraph(ctx, &graphData, hnsw.FileRef{
@@ -122,8 +123,8 @@ func TestLoadRejectsV2VectorFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	graphRef := generationcodec.FileRef{Size: graphMetadata.Size, SHA256: graphMetadata.SHA256}
-	legacyRef := generationcodec.SegmentRef{
+	graphRef := manifestcodec.FileRef{Size: graphMetadata.Size, SHA256: graphMetadata.SHA256}
+	legacyRef := manifestcodec.SegmentRef{
 		SegmentDirName: objectID(vectorsRef, graphRef), VectorsFile: vectorsRef, GraphFile: graphRef,
 	}
 	legacyPath := l.segment(legacyRef.SegmentDirName)
@@ -138,14 +139,14 @@ func TestLoadRejectsV2VectorFile(t *testing.T) {
 	}
 
 	manifest.Segments[0] = legacyRef
-	manifestData, manifestRef, err := generationcodec.EncodeManifest(manifest, settings.limits.manifestConfig())
+	manifestData, manifestRef, err := manifestcodec.Encode(manifest, settings.limits.manifestConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(l.manifest(generation.ID), manifestData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := replaceTestCurrent(ctx, root, settings, generationcodec.Head{
+	if err := replaceTestCurrent(ctx, root, settings, currentcodec.Current{
 		GenerationID: generation.ID, ManifestHash: manifestRef.SHA256,
 	}); err != nil {
 		t.Fatal(err)

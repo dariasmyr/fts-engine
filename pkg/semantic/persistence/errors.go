@@ -12,11 +12,11 @@ import (
 )
 
 var (
-	ErrExpectedGenerationRequired = errors.New("semanticpersist: expected generation is required")
-	ErrStaleGeneration            = errors.New("semanticpersist: expected generation does not match CURRENT")
-	ErrIndexIdentityMismatch      = errors.New("semanticpersist: index identity does not match persisted lineage")
-	ErrImmutableConfigMismatch    = errors.New("semanticpersist: immutable configuration does not match persisted lineage")
-	ErrPersistenceModeMismatch    = errors.New("semanticpersist: persistence mode does not match persisted lineage")
+	ErrExpectedGenerationRequired = errors.New("semantic/persistence: expected generation is required")
+	ErrStaleGeneration            = errors.New("semantic/persistence: expected generation does not match CURRENT")
+	ErrIndexIdentityMismatch      = errors.New("semantic/persistence: index identity does not match persisted lineage")
+	ErrImmutableConfigMismatch    = errors.New("semantic/persistence: immutable configuration does not match persisted lineage")
+	ErrPersistenceModeMismatch    = errors.New("semantic/persistence: persistence mode does not match persisted lineage")
 )
 
 // mapDomainError classifies invalid index state without masking cancellation.
@@ -31,17 +31,17 @@ func mapDomainError(err error) error {
 }
 
 var (
-	ErrCorrupt             = errors.New("semanticpersist: corrupt data")
-	ErrUnsupportedVersion  = errors.New("semanticpersist: unsupported version")
-	ErrLimitExceeded       = errors.New("semanticpersist: configured limit exceeded")
-	ErrPathEscape          = errors.New("semanticpersist: path escapes persistence root")
-	ErrGenerationExists    = errors.New("semanticpersist: generation already exists")
-	ErrGenerationExhausted = errors.New("semanticpersist: generation ID exhausted")
-	ErrSymlink             = errors.New("semanticpersist: symlink is not allowed")
-	ErrCurrentMissing      = errors.New("semanticpersist: CURRENT is missing")
-	ErrIndeterminate       = errors.New("semanticpersist: save outcome is indeterminate")
-	ErrLocked              = errors.New("semanticpersist: persistence operation is locked")
-	ErrLockUnsupported     = errors.New("semanticpersist: operation locking is unsupported on this platform")
+	ErrCorrupt             = errors.New("semantic/persistence: corrupt data")
+	ErrUnsupportedVersion  = errors.New("semantic/persistence: unsupported version")
+	ErrLimitExceeded       = errors.New("semantic/persistence: configured limit exceeded")
+	ErrPathEscape          = errors.New("semantic/persistence: path escapes persistence root")
+	ErrGenerationExists    = errors.New("semantic/persistence: generation already exists")
+	ErrGenerationExhausted = errors.New("semantic/persistence: generation ID exhausted")
+	ErrSymlink             = errors.New("semantic/persistence: symlink is not allowed")
+	ErrCurrentMissing      = errors.New("semantic/persistence: CURRENT is missing")
+	ErrIndeterminate       = errors.New("semantic/persistence: save outcome is indeterminate")
+	ErrLocked              = errors.New("semantic/persistence: persistence operation is locked")
+	ErrLockUnsupported     = errors.New("semantic/persistence: operation locking is unsupported on this platform")
 )
 
 func indeterminateError(err error) error {
@@ -57,28 +57,28 @@ func mapFormatError(err error) error {
 	}
 	switch {
 	case errors.Is(err, record.ErrCorrupt),
-		errors.Is(err, store.ErrCorruptMatrixFile),
+		errors.Is(err, store.ErrCorruptFile),
 		errors.Is(err, hnsw.ErrCorruptGraph):
 		if err == record.ErrCorrupt ||
-			err == store.ErrCorruptMatrixFile ||
+			err == store.ErrCorruptFile ||
 			err == hnsw.ErrCorruptGraph {
 			return ErrCorrupt
 		}
 		return fmt.Errorf("%w: %w", ErrCorrupt, err)
 	case errors.Is(err, record.ErrUnsupportedVersion),
-		errors.Is(err, store.ErrUnsupportedMatrixFileVersion),
+		errors.Is(err, store.ErrUnsupportedVersion),
 		errors.Is(err, hnsw.ErrUnsupportedGraphVersion):
 		if err == record.ErrUnsupportedVersion ||
-			err == store.ErrUnsupportedMatrixFileVersion ||
+			err == store.ErrUnsupportedVersion ||
 			err == hnsw.ErrUnsupportedGraphVersion {
 			return ErrUnsupportedVersion
 		}
 		return fmt.Errorf("%w: %w", ErrUnsupportedVersion, err)
 	case errors.Is(err, record.ErrLimitExceeded),
-		errors.Is(err, store.ErrMatrixFileLimitExceeded),
+		errors.Is(err, store.ErrLimitExceeded),
 		errors.Is(err, hnsw.ErrGraphLimitExceeded):
 		if err == record.ErrLimitExceeded ||
-			err == store.ErrMatrixFileLimitExceeded ||
+			err == store.ErrLimitExceeded ||
 			err == hnsw.ErrGraphLimitExceeded {
 			return ErrLimitExceeded
 		}

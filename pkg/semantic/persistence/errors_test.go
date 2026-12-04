@@ -20,9 +20,9 @@ func TestMapFormatErrorTranslatesHNSWErrors(t *testing.T) {
 		{name: "corrupt", source: hnsw.ErrCorruptGraph, want: ErrCorrupt},
 		{name: "unsupported version", source: hnsw.ErrUnsupportedGraphVersion, want: ErrUnsupportedVersion},
 		{name: "limit exceeded", source: hnsw.ErrGraphLimitExceeded, want: ErrLimitExceeded},
-		{name: "matrix corrupt", source: store.ErrCorruptMatrixFile, want: ErrCorrupt},
-		{name: "matrix unsupported version", source: store.ErrUnsupportedMatrixFileVersion, want: ErrUnsupportedVersion},
-		{name: "matrix limit exceeded", source: store.ErrMatrixFileLimitExceeded, want: ErrLimitExceeded},
+		{name: "matrix corrupt", source: store.ErrCorruptFile, want: ErrCorrupt},
+		{name: "matrix unsupported version", source: store.ErrUnsupportedVersion, want: ErrUnsupportedVersion},
+		{name: "matrix limit exceeded", source: store.ErrLimitExceeded, want: ErrLimitExceeded},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

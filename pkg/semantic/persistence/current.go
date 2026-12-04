@@ -10,7 +10,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/binio"
 	"github.com/dariasmyr/fts-engine/v2/internal/fsio"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/generationcodec"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/currentcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -61,7 +61,7 @@ func SetCurrentGeneration(
 		if err := operation.syncGeneration(candidate.manifest); err != nil {
 			return err
 		}
-		return operation.replaceCurrent(ctx, generationcodec.Head{
+		return operation.replaceCurrent(ctx, currentcodec.Current{
 			GenerationID: options.Generation.ID,
 			ManifestHash: candidate.manifestRef.SHA256,
 		})
@@ -70,48 +70,48 @@ func SetCurrentGeneration(
 
 // readCurrentGeneration follows CURRENT without scanning rows for domain validation.
 func (o *operation) readCurrentGeneration(ctx context.Context) (generationDescriptor, error) {
-	head, err := o.readCurrentHead(ctx)
+	current, err := o.readCurrent(ctx)
 	if err != nil {
 		return generationDescriptor{}, err
 	}
-	persisted, err := o.readGeneration(ctx, head.GenerationID, &head.ManifestHash)
+	persisted, err := o.readGeneration(ctx, current.GenerationID, &current.ManifestHash)
 	return persisted, corruptMissingReference(err)
 }
 
-func (o *operation) readCurrentHead(ctx context.Context) (generationcodec.Head, error) {
+func (o *operation) readCurrent(ctx context.Context) (currentcodec.Current, error) {
 	if err := ctx.Err(); err != nil {
-		return generationcodec.Head{}, err
+		return currentcodec.Current{}, err
 	}
 	data, err := fsio.ReadRegularFile(o.layout.current, o.settings.limits.MaxFileBytes)
 	if errors.Is(err, os.ErrNotExist) {
-		return generationcodec.Head{}, ErrCurrentMissing
+		return currentcodec.Current{}, ErrCurrentMissing
 	}
 	if err != nil {
-		return generationcodec.Head{}, mapPersistFSError(err)
+		return currentcodec.Current{}, mapPersistFSError(err)
 	}
-	head, err := generationcodec.DecodeHead(data, o.settings.limits.recordLimits())
+	current, err := currentcodec.Decode(data, o.settings.limits.recordLimits())
 	if err != nil {
-		return generationcodec.Head{}, mapFormatError(err)
+		return currentcodec.Current{}, mapFormatError(err)
 	}
-	return head, nil
+	return current, nil
 }
 
-func (o *operation) publishCurrent(ctx context.Context, head generationcodec.Head) error {
-	return o.writeCurrent(ctx, head, ".tmp-current-", o.settings.checkpoints)
+func (o *operation) publishCurrent(ctx context.Context, current currentcodec.Current) error {
+	return o.writeCurrent(ctx, current, ".tmp-current-", o.settings.checkpoints)
 }
 
 // replaceCurrent is the recovery path. It shares the commit point and sync protocol
 // with save but does not run the save fault checkpoints.
-func (o *operation) replaceCurrent(ctx context.Context, head generationcodec.Head) error {
-	return o.writeCurrent(ctx, head, ".tmp-current-replace-", checkpoints{})
+func (o *operation) replaceCurrent(ctx context.Context, current currentcodec.Current) error {
+	return o.writeCurrent(ctx, current, ".tmp-current-replace-", checkpoints{})
 }
 
-func (o *operation) writeCurrent(ctx context.Context, head generationcodec.Head, tempPrefix string, checkpoints checkpoints) error {
+func (o *operation) writeCurrent(ctx context.Context, current currentcodec.Current, tempPrefix string, checkpoints checkpoints) error {
 	layout := o.layout
 	if err := checkpoints.before(ctx, checkpointWriteCurrent); err != nil {
 		return err
 	}
-	data, err := generationcodec.EncodeHead(head, o.settings.limits.recordLimits())
+	data, err := currentcodec.Encode(current, o.settings.limits.recordLimits())
 	if err != nil {
 		return mapFormatError(err)
 	}
@@ -131,7 +131,7 @@ func (o *operation) writeCurrent(ctx context.Context, head generationcodec.Head,
 	// An operation can only be opened on platforms where we support locking
 	// and same-directory atomic rename: Linux, macOS, and FreeBSD.
 	if err := os.Rename(name, layout.current); err != nil {
-		return fmt.Errorf("semanticpersist: replace CURRENT: %w", err)
+		return fmt.Errorf("semantic/persistence: replace CURRENT: %w", err)
 	}
 	o.publishedToStorage = true
 	if err := checkpoints.after(checkpointReplaceCurrent); err != nil {

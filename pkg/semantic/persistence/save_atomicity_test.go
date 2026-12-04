@@ -137,7 +137,7 @@ func TestSaveFailureBeforeCurrentReplacementKeepsPreviousGeneration(t *testing.T
 				t.Fatalf("saveCommitted() error = %v, want injected failure", err)
 			}
 
-			head, err := readTestCurrentHead(ctx, root, cfg)
+			head, err := readTestCurrent(ctx, root, cfg)
 			if err != nil {
 				t.Fatal(err)
 			}

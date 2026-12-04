@@ -18,7 +18,7 @@ type candidate struct {
 	verified bool
 }
 
-type searchExecution struct {
+type searchState struct {
 	ctx        context.Context
 	index      *Index
 	query      vector.Value
@@ -28,7 +28,7 @@ type searchExecution struct {
 	stats      SearchStats
 }
 
-type request struct {
+type searchRequest struct {
 	k                  int
 	configuredEfSearch int
 	appliedEfSearch    int
@@ -37,12 +37,12 @@ type request struct {
 	filter             vector.ResultFilter
 }
 
-func resolveSearchRequest(defaults SearchConfig, vectorCount, k int, config QueryConfig) (request, error) {
+func resolveSearchRequest(defaults SearchConfig, vectorCount, k int, config QueryConfig) (searchRequest, error) {
 	if k <= 0 {
-		return request{}, ErrInvalidK
+		return searchRequest{}, ErrInvalidK
 	}
 	if err := config.Validate(); err != nil {
-		return request{}, err
+		return searchRequest{}, err
 	}
 
 	configuredEfSearch := config.EfSearch
@@ -67,37 +67,37 @@ func resolveSearchRequest(defaults SearchConfig, vectorCount, k int, config Quer
 	allowedCount := vectorCount
 	if config.ResultFilter != nil {
 		if config.ResultFilter.TotalOrdinalCount() != uint32(vectorCount) {
-			return request{}, fmt.Errorf("%w: got %d, want %d", ErrFilterSizeMismatch, config.ResultFilter.TotalOrdinalCount(), vectorCount)
+			return searchRequest{}, fmt.Errorf("%w: got %d, want %d", ErrFilterSizeMismatch, config.ResultFilter.TotalOrdinalCount(), vectorCount)
 		}
 		allowedCount = config.ResultFilter.AllowedOrdinalCount()
 		if allowedCount < 0 || allowedCount > vectorCount {
-			return request{}, ErrInvalidQueryConfig
+			return searchRequest{}, ErrInvalidQueryConfig
 		}
 	}
-	return request{
+	return searchRequest{
 		k: k, configuredEfSearch: configuredEfSearch, appliedEfSearch: appliedEfSearch,
 		visitLimit: visitLimit, allowedCount: allowedCount, filter: config.ResultFilter,
 	}, nil
 }
 
-func search(ctx context.Context, reader *Index, query []float32, value *vector.Value, k int, config QueryConfig) (SearchResult, error) {
+func search(ctx context.Context, idx *Index, query []float32, value *vector.Value, k int, config QueryConfig) (SearchResult, error) {
 	if ctx == nil {
 		return SearchResult{}, vector.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
 		return SearchResult{}, err
 	}
-	if reader == nil {
+	if idx == nil {
 		return SearchResult{}, errInvalidGraph
 	}
-	spec := reader.matrix.Spec()
-	vectorCount := reader.Len()
-	request, err := resolveSearchRequest(reader.searchDefaults, vectorCount, k, config)
+	spec := idx.vectors.Spec()
+	vectorCount := idx.Len()
+	request, err := resolveSearchRequest(idx.searchDefaults, vectorCount, k, config)
 	if err != nil {
 		return SearchResult{}, err
 	}
-	workspace := reader.workspacePool.acquire()
-	defer reader.workspacePool.release(workspace)
+	workspace := idx.workspacePool.acquire()
+	defer idx.workspacePool.release(workspace)
 	var queryValue vector.Value
 	if value == nil {
 		workspace.prepareQuery(spec.Dimensions())
@@ -122,40 +122,40 @@ func search(ctx context.Context, reader *Index, query []float32, value *vector.V
 		return complete, nil
 	}
 	workspace.resetSearch(vectorCount, 0, request.visitLimit, request.appliedEfSearch)
-	entry, ok := reader.graph.Entry()
-	maxLevel := int(reader.graph.MaxLevel())
+	entry, ok := idx.graph.Entry()
+	maxLevel := int(idx.graph.MaxLevel())
 	if !ok || maxLevel < 0 || maxLevel > maxLevelLimit || uint64(entry) >= uint64(vectorCount) {
 		return SearchResult{}, errInvalidGraph
 	}
-	execution := searchExecution{
-		ctx: ctx, index: reader, query: queryValue, filter: request.filter,
+	state := searchState{
+		ctx: ctx, index: idx, query: queryValue, filter: request.filter,
 		visitLimit: request.visitLimit,
 		workspace:  workspace,
 		stats:      stats,
 	}
-	entryCandidate, err := execution.candidateForNode(entry)
+	entryCandidate, err := state.scoreNode(entry)
 	if err != nil {
-		return finishSearch(execution, resultHeap{}, request.k, err)
+		return finishSearch(state, resultHeap{}, request.k, err)
 	}
 	// Sparse upper levels choose one local minimum; level 0 then widens into a beam.
-	entryCandidate, err = greedySearch(&execution, entryCandidate, maxLevel)
+	entryCandidate, err = greedySearch(&state, entryCandidate, maxLevel)
 	if err != nil {
-		return finishSearch(execution, execution.acceptedResults(min(request.appliedEfSearch, request.allowedCount)), request.k, err)
+		return finishSearch(state, state.acceptedResults(min(request.appliedEfSearch, request.allowedCount)), request.k, err)
 	}
 	workspace.stopTrackingScored()
-	results, err := levelSearch(&execution, entryCandidate, request.appliedEfSearch, request.allowedCount)
-	return finishSearch(execution, results, request.k, err)
+	results, err := searchLevelZero(&state, entryCandidate, request.appliedEfSearch, request.allowedCount)
+	return finishSearch(state, results, request.k, err)
 }
 
-func greedySearch(execution *searchExecution, currentCandidate candidate, maxLevel int) (candidate, error) {
+func greedySearch(state *searchState, currentCandidate candidate, maxLevel int) (candidate, error) {
 	for level := maxLevel; level > 0; level-- {
 		for {
-			if err := execution.ctx.Err(); err != nil {
+			if err := state.ctx.Err(); err != nil {
 				return candidate{}, err
 			}
-			execution.stats.ExpandedNodes++
+			state.stats.ExpandedNodes++
 			best := currentCandidate
-			neighbors, ok := execution.index.graph.Neighbors(currentCandidate.node, level)
+			neighbors, ok := state.index.graph.Neighbors(currentCandidate.node, level)
 			if !ok {
 				return candidate{}, errInvalidGraph
 			}
@@ -163,12 +163,12 @@ func greedySearch(execution *searchExecution, currentCandidate candidate, maxLev
 				count := min(4, neighbors.Len()-start)
 				var nodes [4]nodeOrdinal
 				for i := range count {
-					if err := periodicContextError(execution.ctx, start+i); err != nil {
+					if err := periodicContextError(state.ctx, start+i); err != nil {
 						return candidate{}, err
 					}
 					nodes[i] = neighbors.At(start + i)
 				}
-				candidateBatch, _, err := execution.candidatesForNodes(nodes, count)
+				candidateBatch, _, err := state.scoreNodes(nodes, count)
 				if err != nil {
 					return candidate{}, err
 				}
@@ -188,8 +188,8 @@ func greedySearch(execution *searchExecution, currentCandidate candidate, maxLev
 	return currentCandidate, nil
 }
 
-func levelSearch(
-	execution *searchExecution,
+func searchLevelZero(
+	state *searchState,
 	entry candidate,
 	efSearch, allowedCount int,
 ) (results resultHeap, err error) {
@@ -197,19 +197,19 @@ func levelSearch(
 
 	results = newResultHeapWithBuffer(
 		resultCapacity,
-		execution.workspace.results,
+		state.workspace.results,
 	)
 
 	candidates := candidateHeap{
-		items: execution.workspace.frontier,
+		items: state.workspace.frontier,
 	}
 
 	defer func() {
-		execution.workspace.results = results.items[:0]
-		execution.workspace.frontier = candidates.items[:0]
+		state.workspace.results = results.items[:0]
+		state.workspace.frontier = candidates.items[:0]
 	}()
 
-	execution.workspace.markSeen(entry.node)
+	state.workspace.markSeen(entry.node)
 	candidates.Push(entry)
 
 	if entry.accepted {
@@ -217,7 +217,7 @@ func levelSearch(
 	}
 
 	for candidates.Len() > 0 {
-		if err := execution.ctx.Err(); err != nil {
+		if err := state.ctx.Err(); err != nil {
 			return results, err
 		}
 
@@ -237,9 +237,9 @@ func levelSearch(
 			}
 		}
 
-		execution.stats.ExpandedNodes++
+		state.stats.ExpandedNodes++
 
-		neighbors, ok := execution.index.graph.Neighbors(
+		neighbors, ok := state.index.graph.Neighbors(
 			candidate.node,
 			0,
 		)
@@ -251,21 +251,21 @@ func levelSearch(
 		batchCount := 0
 		for i := range neighbors.Len() {
 			neighbor := neighbors.At(i)
-			if err := periodicContextError(execution.ctx, i); err != nil {
+			if err := periodicContextError(state.ctx, i); err != nil {
 				return results, err
 			}
 
-			if uint64(neighbor) >= uint64(execution.index.Len()) {
+			if uint64(neighbor) >= uint64(state.index.Len()) {
 				return results, errInvalidGraph
 			}
 
-			if !execution.workspace.markSeen(neighbor) {
+			if !state.workspace.markSeen(neighbor) {
 				continue
 			}
 			neighborBatch[batchCount] = neighbor
 			batchCount++
 			if batchCount == len(neighborBatch) {
-				discovered, validCount, candidateErr := execution.candidatesForNodes(neighborBatch, batchCount)
+				discovered, validCount, candidateErr := state.scoreNodes(neighborBatch, batchCount)
 				for j := range validCount {
 					addDiscoveredCandidate(discovered[j], efSearch, allowedCount, &results, &candidates)
 				}
@@ -276,7 +276,7 @@ func levelSearch(
 			}
 		}
 		if batchCount > 0 {
-			discovered, validCount, candidateErr := execution.candidatesForNodes(neighborBatch, batchCount)
+			discovered, validCount, candidateErr := state.scoreNodes(neighborBatch, batchCount)
 			for i := range validCount {
 				addDiscoveredCandidate(discovered[i], efSearch, allowedCount, &results, &candidates)
 			}
@@ -309,7 +309,7 @@ func addDiscoveredCandidate(
 	}
 }
 
-func (e *searchExecution) candidateForNode(node nodeOrdinal) (candidate, error) {
+func (e *searchState) scoreNode(node nodeOrdinal) (candidate, error) {
 	if uint64(node) >= uint64(e.index.Len()) {
 		return candidate{}, errInvalidGraph
 	}
@@ -325,7 +325,7 @@ func (e *searchExecution) candidateForNode(node nodeOrdinal) (candidate, error) 
 	if err := e.ctx.Err(); err != nil {
 		return candidate{}, err
 	}
-	distance, err := e.index.matrix.Distance(e.query, ordinal)
+	distance, err := e.index.vectors.Distance(e.query, ordinal)
 	if err != nil {
 		return candidate{}, fmt.Errorf("%w: calculate distance to vector row %d: %v", errInvalidGraph, ordinal, err)
 	}
@@ -343,7 +343,7 @@ func (e *searchExecution) candidateForNode(node nodeOrdinal) (candidate, error) 
 	return candidate, nil
 }
 
-func (e *searchExecution) candidatesForNodes(nodes [4]nodeOrdinal, count int) ([4]candidate, int, error) {
+func (e *searchState) scoreNodes(nodes [4]nodeOrdinal, count int) ([4]candidate, int, error) {
 	if count < 1 || count > len(nodes) {
 		return [4]candidate{}, 0, errInvalidGraph
 	}
@@ -377,7 +377,7 @@ func (e *searchExecution) candidatesForNodes(nodes [4]nodeOrdinal, count int) ([
 	if missingCount > e.visitLimit-e.stats.VisitedNodes {
 		var result [4]candidate
 		for i := range count {
-			candidate, err := e.candidateForNode(nodes[i])
+			candidate, err := e.scoreNode(nodes[i])
 			if err != nil {
 				return result, i, err
 			}
@@ -389,7 +389,7 @@ func (e *searchExecution) candidatesForNodes(nodes [4]nodeOrdinal, count int) ([
 		if err := e.ctx.Err(); err != nil {
 			return [4]candidate{}, 0, err
 		}
-		distances, err := e.index.matrix.DistanceBatch(e.query, ordinals, missingCount)
+		distances, err := e.index.vectors.DistanceBatch(e.query, ordinals, missingCount)
 		if err != nil {
 			return [4]candidate{}, 0, fmt.Errorf("%w: calculate distances to vector batch: %v", errInvalidGraph, err)
 		}
@@ -421,7 +421,7 @@ func (e *searchExecution) candidatesForNodes(nodes [4]nodeOrdinal, count int) ([
 	return result, count, nil
 }
 
-func (e *searchExecution) acceptedResults(capacity int) resultHeap {
+func (e *searchState) acceptedResults(capacity int) resultHeap {
 	results := newResultHeapWithBuffer(capacity, e.workspace.results)
 	for _, node := range e.workspace.scoredNodes {
 		candidate, _ := e.workspace.candidate(node)
@@ -440,14 +440,14 @@ func periodicContextError(ctx context.Context, iteration int) error {
 	return ctx.Err()
 }
 
-func finishSearch(execution searchExecution, results resultHeap, k int, err error) (SearchResult, error) {
+func finishSearch(state searchState, results resultHeap, k int, err error) (SearchResult, error) {
 	if err != nil && !errors.Is(err, errVisitLimit) {
 		return SearchResult{}, err
 	}
-	if contextErr := execution.ctx.Err(); contextErr != nil {
+	if contextErr := state.ctx.Err(); contextErr != nil {
 		return SearchResult{}, contextErr
 	}
-	result := SearchResult{Hits: results.Hits(k), Stats: execution.stats}
+	result := SearchResult{Hits: results.Hits(k), Stats: state.stats}
 	if errors.Is(err, errVisitLimit) {
 		result.Incomplete = true
 		result.Stats.Termination = TerminationVisitLimit

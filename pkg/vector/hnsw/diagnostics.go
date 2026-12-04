@@ -3,7 +3,7 @@ package hnsw
 // Diagnostics returns aggregate topology and storage information without
 // exposing the packed graph representation.
 func (i *Index) Diagnostics() Diagnostics {
-	if i == nil || i.graph == nil || i.matrix == nil {
+	if i == nil || i.graph == nil || i.vectors == nil {
 		return Diagnostics{MaxLevel: -1}
 	}
 	graph := i.graph

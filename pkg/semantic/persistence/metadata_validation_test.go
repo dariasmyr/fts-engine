@@ -11,7 +11,8 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/generationcodec"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/currentcodec"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/manifestcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/statecodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 )
@@ -288,12 +289,12 @@ func rewriteGenerationState(
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest, err := generationcodec.DecodeManifest(manifestData, config)
+	manifest, err := manifestcodec.Decode(manifestData, config)
 	if err != nil {
 		t.Fatal(err)
 	}
 	manifest.MetadataRef = sstaRef
-	manifestData, _, err = generationcodec.EncodeManifest(manifest, config)
+	manifestData, _, err = manifestcodec.Encode(manifest, config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +304,7 @@ func rewriteGenerationState(
 	if !updateCurrent {
 		return
 	}
-	headData, err := generationcodec.EncodeHead(generationcodec.Head{
+	headData, err := currentcodec.Encode(currentcodec.Current{
 		GenerationID: version.ID,
 		ManifestHash: sha256.Sum256(manifestData),
 	}, settings.limits.recordLimits())

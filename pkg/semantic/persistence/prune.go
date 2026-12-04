@@ -11,7 +11,7 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/internal/fsio"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/generationcodec"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/manifestcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -49,9 +49,9 @@ func pruneLocked(ctx context.Context, operation *operation, retainGenerations in
 	}
 	// Objects are immutable while the root is locked. Only remember successful
 	// verification (including sync), and never carry it across operations.
-	var verified map[generationcodec.SegmentRef]struct{}
+	var verified map[manifestcodec.SegmentRef]struct{}
 	if retainGenerations > 1 {
-		verified = make(map[generationcodec.SegmentRef]struct{})
+		verified = make(map[manifestcodec.SegmentRef]struct{})
 	}
 	if err := verifyPruneSegments(ctx, operation, current.manifest.Segments, verified); err != nil {
 		return result, corruptMissingReference(err)
@@ -103,13 +103,13 @@ func pruneLocked(ctx context.Context, operation *operation, retainGenerations in
 	return removed, err
 }
 
-func addReachable(reachable map[string]struct{}, manifest generationcodec.Manifest) {
+func addReachable(reachable map[string]struct{}, manifest manifestcodec.Manifest) {
 	for _, segment := range manifest.Segments {
 		reachable[segment.SegmentDirName] = struct{}{}
 	}
 }
 
-func verifyPruneSegments(ctx context.Context, operation *operation, refs []generationcodec.SegmentRef, verified map[generationcodec.SegmentRef]struct{}) error {
+func verifyPruneSegments(ctx context.Context, operation *operation, refs []manifestcodec.SegmentRef, verified map[manifestcodec.SegmentRef]struct{}) error {
 	for _, ref := range refs {
 		if err := ctx.Err(); err != nil {
 			return err

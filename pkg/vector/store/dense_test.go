@@ -63,7 +63,7 @@ func TestDistanceInputValidation(t *testing.T) {
 	}
 }
 
-func TestMatrixDistanceDoesNotAllocate(t *testing.T) {
+func TestDenseDistanceDoesNotAllocate(t *testing.T) {
 	for _, metric := range []vector.Metric{vector.MetricCosine, vector.MetricL2Squared} {
 		t.Run(metric.String(), func(t *testing.T) {
 			m, err := store.New(2, metric, [][]float32{{1, 0}, {0, 1}})
@@ -89,7 +89,7 @@ func TestMatrixDistanceDoesNotAllocate(t *testing.T) {
 	}
 }
 
-func TestMatrixStoresCanonicalRowsWithoutAliasing(t *testing.T) {
+func TestDenseStoresCanonicalRowsWithoutAliasing(t *testing.T) {
 	spec, err := vector.NewSpec(2, vector.MetricCosine)
 	if err != nil {
 		t.Fatal(err)
@@ -117,7 +117,7 @@ func TestMatrixStoresCanonicalRowsWithoutAliasing(t *testing.T) {
 	}
 }
 
-func TestMatrixDistanceRowsBatchMatchesScalar(t *testing.T) {
+func TestDenseDistanceRowsBatchMatchesScalar(t *testing.T) {
 	const dimensions = 13
 	vectors := make([][]float32, 5)
 	for row := range vectors {
@@ -152,7 +152,7 @@ func TestMatrixDistanceRowsBatchMatchesScalar(t *testing.T) {
 	}
 }
 
-func TestMatrixDistanceBatchMatchesScalar(t *testing.T) {
+func TestDenseDistanceBatchMatchesScalar(t *testing.T) {
 	const dimensions = 13
 	vectors := make([][]float32, 4)
 	for row := range vectors {
@@ -199,7 +199,7 @@ func TestMatrixDistanceBatchMatchesScalar(t *testing.T) {
 	}
 }
 
-func TestMatrixDistanceScalarAndBatchReference(t *testing.T) {
+func TestDenseDistanceScalarAndBatchReference(t *testing.T) {
 	for _, metric := range []vector.Metric{vector.MetricCosine, vector.MetricL2Squared} {
 		for _, dimensions := range []int{2, 7, 8, 9, 13, 17} {
 			t.Run(fmt.Sprintf("%s/dimensions=%d", metric, dimensions), func(t *testing.T) {
@@ -235,9 +235,9 @@ func TestMatrixDistanceScalarAndBatchReference(t *testing.T) {
 					got, err := m.Spec().Distance(query, rows[i])
 					assert("Spec.Distance", got, err, want[i])
 					got, err = m.Distance(prepared, vector.Ordinal(i))
-					assert("Matrix.Distance", got, err, want[i])
+					assert("Dense.Distance", got, err, want[i])
 					got, err = m.DistanceRows(0, vector.Ordinal(i))
-					assert("Matrix.DistanceRows", got, err, want[i])
+					assert("Dense.DistanceRows", got, err, want[i])
 				}
 				// Keep all four interesting distances in active lanes even for
 				// narrow batches; unused lanes must not resolve their ordinals.
@@ -264,7 +264,7 @@ func TestMatrixDistanceScalarAndBatchReference(t *testing.T) {
 	}
 }
 
-func TestMatrixCopiesInput(t *testing.T) {
+func TestDenseCopiesInput(t *testing.T) {
 	spec, err := vector.NewSpec(2, vector.MetricL2Squared)
 	if err != nil {
 		t.Fatal(err)

@@ -54,7 +54,7 @@ semantic/persistence ─► semantic/service ─► semantic/encoding ─► emb
                                    vector/hnsw ─► vector/store
 ```
 
-Full-text search uses lexical indexes and has no HNSW dependency. Semantic search shares the FTS document contract, but owns its own index lifecycle. `semantic/index` pairs each segment's rows and visibility mask with an immutable HNSW index. On disk, `statecodec` owns semantic metadata and `generationcodec` owns the manifest and `CURRENT`. Both use `internal/binio`; `internal/fsio` owns filesystem operations and knows nothing about either engine.
+Full-text search uses lexical indexes and has no HNSW dependency. Semantic search shares the FTS document contract, but owns its own index lifecycle. `semantic/index` pairs each segment's rows and visibility mask with an immutable HNSW index. On disk, `statecodec` owns semantic metadata and `manifestcodec` owns the generation manifest (SMAN), and `currentcodec` owns the `CURRENT` pointer (SCUR). All three use `internal/binio`; `internal/fsio` owns filesystem operations and knows nothing about either engine.
 
 **Follow a semantic operation:**
 
@@ -622,7 +622,7 @@ config := hnsw.Config{
 	},
 }
 
-index, err := hnsw.Build(ctx, matrix, config)
+index, err := hnsw.Build(ctx, vectors, config) // vectors is a *store.Dense
 if err != nil {
 	return err
 }

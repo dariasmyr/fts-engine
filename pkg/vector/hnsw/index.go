@@ -9,10 +9,10 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
-// Index is an immutable HNSW graph paired with its authoritative vector matrix.
+// Index is an immutable HNSW graph paired with its authoritative vector store.
 type Index struct {
 	graph          *hnswgraph.Graph
-	matrix         *store.Dense
+	vectors        *store.Dense
 	searchDefaults SearchConfig
 	workspacePool  *searchWorkspacePool
 }
@@ -28,11 +28,11 @@ func (i *Index) Identity() Identity {
 	if i == nil {
 		return Identity{}
 	}
-	return Identity{weak.Make(i.graph), i.matrix.Identity()}
+	return Identity{weak.Make(i.graph), i.vectors.Identity()}
 }
 
-func newIndex(graph *hnswgraph.Graph, matrix *store.Dense, config Config) (*Index, error) {
-	if graph == nil || matrix == nil || matrix.Len() != graph.Len() || matrix.Spec() != graph.Spec() {
+func newIndex(graph *hnswgraph.Graph, vectors *store.Dense, config Config) (*Index, error) {
+	if graph == nil || vectors == nil || vectors.Len() != graph.Len() || vectors.Spec() != graph.Spec() {
 		return nil, ErrInvalidSource
 	}
 	if err := config.Validate(); err != nil {
@@ -40,7 +40,7 @@ func newIndex(graph *hnswgraph.Graph, matrix *store.Dense, config Config) (*Inde
 	}
 	return &Index{
 		graph:          graph,
-		matrix:         matrix,
+		vectors:        vectors,
 		searchDefaults: config.Search,
 		workspacePool:  newSearchWorkspacePool(),
 	}, nil
@@ -62,12 +62,12 @@ func (i *Index) BuildInfo() BuildInfo {
 	return buildInfoFromInternal(i.graph.BuildInfo())
 }
 
-// Vectors returns the immutable in-memory vector matrix retained by the index.
+// Vectors returns the immutable in-memory vector store retained by the index.
 func (i *Index) Vectors() *store.Dense {
 	if i == nil {
 		return nil
 	}
-	return i.matrix
+	return i.vectors
 }
 
 func (i *Index) Search(ctx context.Context, query []float32, k int, config QueryConfig) (SearchResult, error) {
@@ -78,7 +78,7 @@ func (i *Index) PrepareQuery(query []float32) (vector.Value, error) {
 	if i == nil {
 		return vector.Value{}, errInvalidGraph
 	}
-	return i.matrix.Spec().Prepare(query)
+	return i.vectors.Spec().Prepare(query)
 }
 
 func (i *Index) SearchValue(ctx context.Context, query vector.Value, k int, config QueryConfig) (SearchResult, error) {
@@ -96,19 +96,19 @@ func (i *Index) Dimensions() int {
 	if i == nil {
 		return 0
 	}
-	return i.matrix.Spec().Dimensions()
+	return i.vectors.Spec().Dimensions()
 }
 
 func (i *Index) Metric() vector.Metric {
 	if i == nil {
 		return 0
 	}
-	return i.matrix.Spec().Metric()
+	return i.vectors.Spec().Metric()
 }
 
 func (i *Index) Normalization() vector.Normalization {
 	if i == nil {
 		return 0
 	}
-	return i.matrix.Spec().Normalization()
+	return i.vectors.Spec().Normalization()
 }

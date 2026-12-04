@@ -108,7 +108,7 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 				rootModule + "/internal/contextcheck",
 				rootModule + "/pkg/embedding",
 				rootModule + "/pkg/semantic/index",
-				rootModule + "/pkg/semantic/persistence/internal/generationcodec",
+				rootModule + "/pkg/semantic/persistence/internal/manifestcodec",
 				rootModule + "/internal/binio",
 				rootModule + "/internal/fsio",
 				rootModule + "/pkg/semantic/service",
@@ -119,7 +119,7 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 			},
 		},
 		{
-			ImportPath: rootModule + "/pkg/semantic/persistence/internal/generationcodec",
+			ImportPath: rootModule + "/pkg/semantic/persistence/internal/manifestcodec",
 			Imports: []string{
 				"bytes",
 				"io",
@@ -226,13 +226,13 @@ func TestArchitectureRulesRejectForbiddenEdges(t *testing.T) {
 			rule: "pkg/semantic/persistence",
 		},
 		{
-			name: "vector to matrix",
+			name: "vector to store",
 			from: rootModule + "/pkg/vector",
 			to:   rootModule + "/pkg/vector/store",
 			rule: "pkg/vector",
 		},
 		{
-			name: "matrix to dot kernel",
+			name: "store to dot kernel",
 			from: rootModule + "/pkg/vector/store",
 			to:   rootModule + "/pkg/vector/internal/dot",
 			rule: "pkg/vector/store",
@@ -259,10 +259,22 @@ func TestArchitectureRulesRejectForbiddenEdges(t *testing.T) {
 			rule: "exact search is independent of HNSW",
 		},
 		{
-			name: "generation format to persistence",
-			from: rootModule + "/pkg/semantic/persistence/internal/generationcodec",
+			name: "current codec to manifest codec",
+			from: rootModule + "/pkg/semantic/persistence/internal/currentcodec",
+			to:   rootModule + "/pkg/semantic/persistence/internal/manifestcodec",
+			rule: "currentcodec",
+		},
+		{
+			name: "manifest codec to current codec",
+			from: rootModule + "/pkg/semantic/persistence/internal/manifestcodec",
+			to:   rootModule + "/pkg/semantic/persistence/internal/currentcodec",
+			rule: "manifestcodec",
+		},
+		{
+			name: "manifest codec to persistence",
+			from: rootModule + "/pkg/semantic/persistence/internal/manifestcodec",
 			to:   rootModule + "/pkg/semantic/persistence",
-			rule: "generationcodec",
+			rule: "manifestcodec",
 		},
 		{
 			name: "semantic persistence to fts persistence",
@@ -271,21 +283,21 @@ func TestArchitectureRulesRejectForbiddenEdges(t *testing.T) {
 			rule: "pkg/semantic/persistence",
 		},
 		{
-			name: "generation format to statecodec",
-			from: rootModule + "/pkg/semantic/persistence/internal/generationcodec",
+			name: "manifest codec to statecodec",
+			from: rootModule + "/pkg/semantic/persistence/internal/manifestcodec",
 			to:   rootModule + "/pkg/semantic/persistence/internal/statecodec",
-			rule: "generationcodec",
+			rule: "manifestcodec",
 		},
 		{
-			name: "statecodec to generation format",
+			name: "statecodec to manifest codec",
 			from: rootModule + "/pkg/semantic/persistence/internal/statecodec",
-			to:   rootModule + "/pkg/semantic/persistence/internal/generationcodec",
+			to:   rootModule + "/pkg/semantic/persistence/internal/manifestcodec",
 			rule: "statecodec",
 		},
 		{
-			name: "record codec to generation format",
+			name: "record codec to manifest codec",
 			from: rootModule + "/internal/binio/record",
-			to:   rootModule + "/pkg/semantic/persistence/internal/generationcodec",
+			to:   rootModule + "/pkg/semantic/persistence/internal/manifestcodec",
 			rule: "record",
 		},
 		{
@@ -295,16 +307,16 @@ func TestArchitectureRulesRejectForbiddenEdges(t *testing.T) {
 			rule: "record",
 		},
 		{
-			name: "generation format to filesystem",
-			from: rootModule + "/pkg/semantic/persistence/internal/generationcodec",
+			name: "manifest codec to filesystem",
+			from: rootModule + "/pkg/semantic/persistence/internal/manifestcodec",
 			to:   "os",
-			rule: "generationcodec",
+			rule: "manifestcodec",
 		},
 		{
-			name: "generation format to semantic encoding",
-			from: rootModule + "/pkg/semantic/persistence/internal/generationcodec",
+			name: "manifest codec to semantic encoding",
+			from: rootModule + "/pkg/semantic/persistence/internal/manifestcodec",
 			to:   rootModule + "/pkg/semantic/encoding",
-			rule: "generationcodec",
+			rule: "manifestcodec",
 		},
 	}
 

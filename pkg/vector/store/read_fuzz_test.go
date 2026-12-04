@@ -7,9 +7,9 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
-func FuzzDecodeMatrixFile(f *testing.F) {
+func FuzzDecodeVectorFile(f *testing.F) {
 	matrix := testMatrix(f, 2, vector.MetricL2Squared, [][]float32{{1, 2}, {3, 4}})
-	seed, _ := encodeTestMatrix(f, matrix)
+	seed, _ := encodeTestDense(f, matrix)
 	limits := testMatrixLimits(matrix)
 	f.Add(seed)
 	f.Add([]byte("SVEC"))

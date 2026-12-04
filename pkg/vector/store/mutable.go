@@ -9,7 +9,8 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
-var ErrMatrixBuilderFinalized = errors.New("vector: matrix builder is finalized")
+// ErrSealed indicates an attempt to append or seal after ownership was transferred to Dense.
+var ErrSealed = errors.New("vector/store: mutable store is sealed")
 
 // Mutable incrementally constructs one immutable Dense. It owns its
 // backing storage and validates raw or canonical input at the boundary where it
@@ -21,12 +22,12 @@ type Mutable struct {
 }
 
 type mutableState struct {
-	spec      vector.Spec
-	values    []float32
-	finalized bool
+	spec   vector.Spec
+	values []float32
+	sealed bool
 }
 
-// NewMutable creates an empty builder with capacity for rowCapacity rows.
+// NewMutable creates an empty mutable store with capacity for rowCapacity rows.
 func NewMutable(dimensions int, metric vector.Metric, rowCapacity int) (*Mutable, error) {
 	spec, err := vector.NewSpec(dimensions, metric)
 	if err != nil {
@@ -47,13 +48,13 @@ func NewMutable(dimensions int, metric vector.Metric, rowCapacity int) (*Mutable
 }
 
 // Append validates, prepares, and appends one raw vector.
-func (b *Mutable) Append(value []float32) error {
-	if err := b.ready(); err != nil {
+func (m *Mutable) Append(value []float32) error {
+	if err := m.ready(); err != nil {
 		return err
 	}
-	row := b.state.appendRow()
-	if _, err := b.state.spec.PrepareInto(row, value); err != nil {
-		b.state.values = b.state.values[:len(b.state.values)-b.state.spec.Dimensions()]
+	row := m.state.appendRow()
+	if _, err := m.state.spec.PrepareInto(row, value); err != nil {
+		m.state.values = m.state.values[:len(m.state.values)-m.state.spec.Dimensions()]
 		return err
 	}
 	return nil
@@ -61,13 +62,13 @@ func (b *Mutable) Append(value []float32) error {
 
 // AppendCanonical validates and appends one canonical stored vector. It is for
 // untrusted imported representations that claim to already be canonical.
-func (b *Mutable) AppendCanonical(value []float32) error {
-	if err := b.ready(); err != nil {
+func (m *Mutable) AppendCanonical(value []float32) error {
+	if err := m.ready(); err != nil {
 		return err
 	}
-	row := b.state.appendRow()
-	if err := copyCanonical(b.state.spec, row, value); err != nil {
-		b.state.values = b.state.values[:len(b.state.values)-b.state.spec.Dimensions()]
+	row := m.state.appendRow()
+	if err := copyCanonical(m.state.spec, row, value); err != nil {
+		m.state.values = m.state.values[:len(m.state.values)-m.state.spec.Dimensions()]
 		return err
 	}
 	return nil
@@ -75,72 +76,72 @@ func (b *Mutable) AppendCanonical(value []float32) error {
 
 // AppendValue appends a vector previously produced for the same vector spec.
 // Compatibility is checked from opaque provenance without rescanning components.
-func (b *Mutable) AppendValue(value vector.Value) error {
-	if err := b.ready(); err != nil {
+func (m *Mutable) AppendValue(value vector.Value) error {
+	if err := m.ready(); err != nil {
 		return err
 	}
-	if err := b.state.spec.ValidateValue(value); err != nil {
+	if err := m.state.spec.ValidateValue(value); err != nil {
 		return err
 	}
-	copy(b.state.appendRow(), components(value))
+	copy(m.state.appendRow(), components(value))
 	return nil
 }
 
 // AppendRow copies one trusted row from compatible immutable storage
 // without rescanning its components.
-func (b *Mutable) AppendRow(matrix *Dense, ordinal vector.Ordinal) error {
-	if err := b.ready(); err != nil {
+func (m *Mutable) AppendRow(source *Dense, ordinal vector.Ordinal) error {
+	if err := m.ready(); err != nil {
 		return err
 	}
-	if matrix == nil || matrix.spec != b.state.spec {
+	if source == nil || source.spec != m.state.spec {
 		return vector.ErrDimensionMismatch
 	}
-	row, err := matrix.row(ordinal)
+	row, err := source.row(ordinal)
 	if err != nil {
 		return err
 	}
-	copy(b.state.appendRow(), row)
+	copy(m.state.appendRow(), row)
 	return nil
 }
 
 // Len returns the number of appended rows.
-func (b *Mutable) Len() int {
-	if b == nil || b.state == nil {
+func (m *Mutable) Len() int {
+	if m == nil || m.state == nil {
 		return 0
 	}
-	return len(b.state.values) / b.state.spec.Dimensions()
+	return len(m.state.values) / m.state.spec.Dimensions()
 }
 
 // Seal transfers the backing storage to a Dense. Further appends and seals
-// return ErrMatrixBuilderFinalized.
-func (b *Mutable) Seal() (*Dense, error) {
-	if err := b.ready(); err != nil {
+// return ErrSealed.
+func (m *Mutable) Seal() (*Dense, error) {
+	if err := m.ready(); err != nil {
 		return nil, err
 	}
-	values := b.state.values[:len(b.state.values):len(b.state.values)]
-	matrix := newDense(b.state.spec, values)
-	b.state.values = nil
-	b.state.finalized = true
-	return matrix, nil
+	values := m.state.values[:len(m.state.values):len(m.state.values)]
+	dense := newDense(m.state.spec, values)
+	m.state.values = nil
+	m.state.sealed = true
+	return dense, nil
 }
 
-func (b *Mutable) ready() error {
-	if b == nil || b.state == nil {
+func (m *Mutable) ready() error {
+	if m == nil || m.state == nil {
 		return vector.ErrInvalidDimensions
 	}
-	if b.state.finalized {
-		return ErrMatrixBuilderFinalized
+	if m.state.sealed {
+		return ErrSealed
 	}
 	return nil
 }
 
-func (b *mutableState) appendRow() []float32 {
-	dimensions := b.spec.Dimensions()
-	start := len(b.values)
-	b.values = slices.Grow(b.values, dimensions)
-	b.values = b.values[:start+dimensions]
-	clear(b.values[start:])
-	return b.values[start:]
+func (m *mutableState) appendRow() []float32 {
+	dimensions := m.spec.Dimensions()
+	start := len(m.values)
+	m.values = slices.Grow(m.values, dimensions)
+	m.values = m.values[:start+dimensions]
+	clear(m.values[start:])
+	return m.values[start:]
 }
 
 // copyCanonical validates and copies a canonical stored vector in one component

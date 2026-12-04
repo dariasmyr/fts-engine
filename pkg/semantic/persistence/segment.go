@@ -12,7 +12,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/binio"
 	"github.com/dariasmyr/fts-engine/v2/internal/fsio"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/generationcodec"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/manifestcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
@@ -24,11 +24,11 @@ const (
 	verifyAndSync segmentVerification = true
 )
 
-func (o *operation) verifyAndSyncSegmentFiles(ctx context.Context, ref generationcodec.SegmentRef) error {
+func (o *operation) verifyAndSyncSegmentFiles(ctx context.Context, ref manifestcodec.SegmentRef) error {
 	return o.verifySegmentFiles(ctx, ref, verifyAndSync)
 }
 
-func (o *operation) verifySegmentFiles(ctx context.Context, ref generationcodec.SegmentRef, mode segmentVerification) error {
+func (o *operation) verifySegmentFiles(ctx context.Context, ref manifestcodec.SegmentRef, mode segmentVerification) error {
 	path, err := o.existingObjectPath(ref)
 	if err != nil {
 		return err
@@ -61,7 +61,7 @@ func (o *operation) verifySegmentFiles(ctx context.Context, ref generationcodec.
 func (o *operation) getSegment(
 	ctx context.Context,
 	id index.SegmentID,
-	ref generationcodec.SegmentRef,
+	ref manifestcodec.SegmentRef,
 	config hnsw.Config,
 ) (*hnsw.Index, error) {
 	path, err := o.existingObjectPath(ref)
@@ -75,7 +75,7 @@ func (o *operation) getSegment(
 		ref.VectorsFile,
 		limits.maxVectorFileBytes(),
 		func(reader io.Reader) (*store.Dense, error) {
-			vectors, metadata, err := store.Read(ctx, reader, ref.VectorsFile.Size, limits.matrixFormatConfig())
+			vectors, metadata, err := store.Read(ctx, reader, ref.VectorsFile.Size, limits.vectorFileLimits())
 			if err != nil {
 				return nil, err
 			}
@@ -141,8 +141,8 @@ func validateSegmentLimits(index *hnsw.Index, limits Limits) error {
 	if !ok || vectorBytes > limits.MaxVectorBytes {
 		return ErrLimitExceeded
 	}
-	matrixFileBytes, err := store.FileSize(length, dimensions)
-	if err != nil || matrixFileBytes > limits.MaxFileBytes {
+	vectorFileBytes, err := store.FileSize(length, dimensions)
+	if err != nil || vectorFileBytes > limits.MaxFileBytes {
 		return ErrLimitExceeded
 	}
 	directedLinks, ok := binio.CheckedAddUint64(uint64(graphStats.Level0LinkCount), uint64(graphStats.UpperLinkCount))
@@ -158,12 +158,12 @@ func validateSegmentLimits(index *hnsw.Index, limits Limits) error {
 
 const segmentObjectIdentityDomain = "semantic-segment-object-v1"
 
-func objectID(vectors, graph generationcodec.FileRef) string {
+func objectID(vectors, graph manifestcodec.FileRef) string {
 	hash := sha256.New()
 	_, _ = hash.Write([]byte(segmentObjectIdentityDomain))
 
 	var size [8]byte
-	for _, ref := range []generationcodec.FileRef{vectors, graph} {
+	for _, ref := range []manifestcodec.FileRef{vectors, graph} {
 		binary.LittleEndian.PutUint64(size[:], ref.Size)
 		_, _ = hash.Write(size[:])
 		_, _ = hash.Write(ref.SHA256[:])
@@ -187,11 +187,11 @@ func validObjectID(id string) bool {
 	return err == nil && len(decoded) == sha256.Size && id == strings.ToLower(id)
 }
 
-func validSegmentRef(ref generationcodec.SegmentRef) bool {
+func validSegmentRef(ref manifestcodec.SegmentRef) bool {
 	return validObjectID(ref.SegmentDirName) && ref.SegmentDirName == objectID(ref.VectorsFile, ref.GraphFile)
 }
 
-func (o *operation) existingObjectPath(ref generationcodec.SegmentRef) (string, error) {
+func (o *operation) existingObjectPath(ref manifestcodec.SegmentRef) (string, error) {
 	if !validSegmentRef(ref) {
 		return "", ErrCorrupt
 	}

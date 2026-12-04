@@ -12,7 +12,7 @@ import (
 func BenchmarkSVEC(b *testing.B) {
 	const rows, dimensions = 25_000, 768
 	limits := store.FileLimits{MaxVectors: rows, MaxDimensions: dimensions, MaxVectorBytes: rows * dimensions * 4}
-	builder, err := store.NewMutable(dimensions, vector.MetricL2Squared, rows)
+	mutable, err := store.NewMutable(dimensions, vector.MetricL2Squared, rows)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -21,11 +21,11 @@ func BenchmarkSVEC(b *testing.B) {
 		for j := range row {
 			row[j] = float32((i+1)*(j+3)%1009) / 1009
 		}
-		if err := builder.Append(row); err != nil {
+		if err := mutable.Append(row); err != nil {
 			b.Fatal(err)
 		}
 	}
-	m, err := builder.Seal()
+	m, err := mutable.Seal()
 	if err != nil {
 		b.Fatal(err)
 	}

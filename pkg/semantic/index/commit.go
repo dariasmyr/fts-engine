@@ -214,7 +214,7 @@ func buildPendingSegment(
 	if len(pending) == 0 {
 		return nil, nil
 	}
-	builder, err := store.NewMutable(spec.Dimensions(), spec.Metric(), len(pending))
+	mutable, err := store.NewMutable(spec.Dimensions(), spec.Metric(), len(pending))
 	if err != nil {
 		return nil, err
 	}
@@ -223,12 +223,12 @@ func buildPendingSegment(
 		if err := contextcheck.PeriodicError(ctx, n); err != nil {
 			return nil, err
 		}
-		if err := builder.AppendValue(item.vector); err != nil {
+		if err := mutable.AppendValue(item.vector); err != nil {
 			return nil, err
 		}
 		rows[n] = item.row
 	}
-	store, err := builder.Seal()
+	store, err := mutable.Seal()
 	if err != nil {
 		return nil, err
 	}

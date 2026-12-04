@@ -17,7 +17,7 @@ type neighborSelection struct {
 }
 
 func (b *buildState) distanceNodes(a, c nodeOrdinal) float64 {
-	distance, err := b.matrix.DistanceRows(vector.Ordinal(a), vector.Ordinal(c))
+	distance, err := b.vectors.DistanceRows(vector.Ordinal(a), vector.Ordinal(c))
 	if err != nil {
 		panic("vector/hnsw: build state referenced an invalid matrix row")
 	}
@@ -35,7 +35,7 @@ func (b *buildState) distanceNodesBatch(
 		vector.Ordinal(nodes[2]),
 		vector.Ordinal(nodes[3]),
 	}
-	distances, err := b.matrix.DistanceRowsBatch(vector.Ordinal(target), ordinals, count)
+	distances, err := b.vectors.DistanceRowsBatch(vector.Ordinal(target), ordinals, count)
 	if err != nil {
 		panic("vector/hnsw: build state referenced an invalid matrix row")
 	}

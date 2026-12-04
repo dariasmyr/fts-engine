@@ -1,3 +1,4 @@
-// Package store provides immutable, in-memory dense vector matrices and their
-// builder. Read and Write stream the SVEC wire format. No matrix keeps a reference to its source file.
+// Package store provides in-memory vector storage. Mutable appends rows and
+// seals them into an immutable Dense. Read and Write stream the SVEC format;
+// a Dense does not retain its source file.
 package store

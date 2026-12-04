@@ -18,7 +18,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
-func TestMatrixFileRoundTrip(t *testing.T) {
+func TestVectorFileRoundTrip(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -34,7 +34,7 @@ func TestMatrixFileRoundTrip(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			source := testMatrix(t, test.dimensions, test.metric, test.rows)
-			data, metadata := encodeTestMatrix(t, source)
+			data, metadata := encodeTestDense(t, source)
 			decoded, decodedMetadata, err := decodeTestFile(t.Context(), data, testMatrixLimits(source))
 			if err != nil {
 				t.Fatal(err)
@@ -59,22 +59,22 @@ func TestMatrixFileRoundTrip(t *testing.T) {
 	}
 }
 
-func TestMatrixFileLayoutIsReproducibleAndPolicyIndependent(t *testing.T) {
+func TestVectorFileLayoutIsReproducibleAndPolicyIndependent(t *testing.T) {
 	t.Parallel()
 
 	source := testMatrix(t, 2, vector.MetricL2Squared, [][]float32{{0, 0}, {0, 0}, {0, 0}, {0, 0}})
-	first, _ := encodeTestMatrix(t, source)
-	second, _ := encodeTestMatrix(t, source)
+	first, _ := encodeTestDense(t, source)
+	second, _ := encodeTestDense(t, source)
 	const wantSize = 76
 	const wantHash = "6027eeed8c01eb858abe76184bdb72ba2cd18562fa79e72f1ea2d547f1f36c1b"
 	if len(first) != wantSize {
-		t.Fatalf("matrix file size = %d, want %d", len(first), wantSize)
+		t.Fatalf("vector file size = %d, want %d", len(first), wantSize)
 	}
 	if !bytes.Equal(first, second) {
 		t.Fatal("identical matrices produced different files")
 	}
 	if got := fmt.Sprintf("%x", sha256.Sum256(first)); got != wantHash {
-		t.Fatalf("matrix file SHA-256 = %s, want %s", got, wantHash)
+		t.Fatalf("vector file SHA-256 = %s, want %s", got, wantHash)
 	}
 	if version := binary.LittleEndian.Uint16(first[vectorHeaderVersionOffset:vectorHeaderSizeOffset]); version != vectorVersion {
 		t.Fatalf("matrix version = %d, want %d", version, vectorVersion)
@@ -84,59 +84,59 @@ func TestMatrixFileLayoutIsReproducibleAndPolicyIndependent(t *testing.T) {
 	}
 }
 
-func TestDecodeMatrixFileRejectsV2(t *testing.T) {
+func TestDecodeVectorFileRejectsV2(t *testing.T) {
 	t.Parallel()
 
 	source := testMatrix(t, 2, vector.MetricL2Squared, [][]float32{{1, 2}, {3, 4}})
-	v3, _ := encodeTestMatrix(t, source)
+	v3, _ := encodeTestDense(t, source)
 	v2 := append([]byte(nil), v3...)
 	binary.LittleEndian.PutUint16(v2[vectorHeaderVersionOffset:vectorHeaderSizeOffset], 2)
 	binary.LittleEndian.PutUint32(v2[vectorHeaderReservedPolicyOffset:vectorHeaderVectorBytesOffset], 128)
 	rewriteMatrixChecksum(v2)
 
-	if _, _, err := decodeTestFile(t.Context(), v2, testMatrixLimits(source)); !errors.Is(err, ErrUnsupportedMatrixFileVersion) {
-		t.Fatalf("SVEC v2 error = %v, want ErrUnsupportedMatrixFileVersion", err)
+	if _, _, err := decodeTestFile(t.Context(), v2, testMatrixLimits(source)); !errors.Is(err, ErrUnsupportedVersion) {
+		t.Fatalf("SVEC v2 error = %v, want ErrUnsupportedVersion", err)
 	}
 }
 
-func TestDecodeMatrixFileRejectsMalformedData(t *testing.T) {
+func TestDecodeVectorFileRejectsMalformedData(t *testing.T) {
 	t.Parallel()
 
 	source := testMatrix(t, 2, vector.MetricL2Squared, [][]float32{{1, 2}})
-	valid, _ := encodeTestMatrix(t, source)
+	valid, _ := encodeTestDense(t, source)
 	tests := []struct {
 		name    string
 		data    func() []byte
 		limits  func(FileLimits) FileLimits
 		wantErr error
 	}{
-		{name: "short", data: func() []byte { return []byte("SVEC") }, wantErr: ErrCorruptMatrixFile},
+		{name: "short", data: func() []byte { return []byte("SVEC") }, wantErr: ErrCorruptFile},
 		{name: "unsupported version", data: func() []byte {
 			data := append([]byte(nil), valid...)
 			binary.LittleEndian.PutUint16(data[vectorHeaderVersionOffset:vectorHeaderSizeOffset], 99)
 			return data
-		}, wantErr: ErrUnsupportedMatrixFileVersion},
+		}, wantErr: ErrUnsupportedVersion},
 		{name: "checksum", data: func() []byte {
 			data := append([]byte(nil), valid...)
 			data[vectorHeaderSize] ^= 1
 			return data
-		}, wantErr: ErrCorruptMatrixFile},
+		}, wantErr: ErrCorruptFile},
 		{name: "v3 policy field", data: func() []byte {
 			data := append([]byte(nil), valid...)
 			binary.LittleEndian.PutUint32(data[vectorHeaderReservedPolicyOffset:vectorHeaderVectorBytesOffset], 1)
 			rewriteMatrixChecksum(data)
 			return data
-		}, wantErr: ErrCorruptMatrixFile},
+		}, wantErr: ErrCorruptFile},
 		{name: "vector byte limit", data: func() []byte { return valid }, limits: func(l FileLimits) FileLimits {
 			l.MaxVectorBytes--
 			return l
-		}, wantErr: ErrMatrixFileLimitExceeded},
+		}, wantErr: ErrLimitExceeded},
 		{name: "non-canonical float", data: func() []byte {
 			data := append([]byte(nil), valid...)
 			binary.LittleEndian.PutUint32(data[vectorHeaderSize:], math.Float32bits(float32(math.NaN())))
 			rewriteMatrixChecksum(data)
 			return data
-		}, wantErr: ErrCorruptMatrixFile},
+		}, wantErr: ErrCorruptFile},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -155,10 +155,10 @@ func TestDecodeMatrixFileRejectsMalformedData(t *testing.T) {
 	}
 }
 
-func TestReadMatrixFileExactLengthAndIntegrityPriority(t *testing.T) {
+func TestReadVectorFileExactLengthAndIntegrityPriority(t *testing.T) {
 	t.Parallel()
 	source := testMatrix(t, 2, vector.MetricL2Squared, [][]float32{{1, 2}})
-	valid, meta := encodeTestMatrix(t, source)
+	valid, meta := encodeTestDense(t, source)
 	limits := testMatrixLimits(source)
 	read := func(data []byte, limits FileLimits) (*Dense, FileMetadata, error) {
 		return Read(t.Context(), iotest.OneByteReader(bytes.NewReader(data)), meta.Size, limits)
@@ -167,35 +167,35 @@ func TestReadMatrixFileExactLengthAndIntegrityPriority(t *testing.T) {
 		t.Fatalf("Read() = %v, %+v, %v", got, info, err)
 	}
 	for _, n := range []int{1, vectorHeaderSize, len(valid) - 1} {
-		if _, _, err := read(valid[:n], limits); !errors.Is(err, ErrCorruptMatrixFile) {
+		if _, _, err := read(valid[:n], limits); !errors.Is(err, ErrCorruptFile) {
 			t.Fatalf("truncated at %d: unexpected error %v", n, err)
 		}
 	}
-	if _, _, err := read(append(slices.Clone(valid), 0), limits); !errors.Is(err, ErrCorruptMatrixFile) {
+	if _, _, err := read(append(slices.Clone(valid), 0), limits); !errors.Is(err, ErrCorruptFile) {
 		t.Fatalf("tail: unexpected error %v", err)
 	}
 	limits.MaxVectorBytes--
 	badCRC := slices.Clone(valid)
 	badCRC[len(badCRC)-1] ^= 1
-	if _, _, err := read(badCRC, limits); err != ErrCorruptMatrixFile {
+	if _, _, err := read(badCRC, limits); err != ErrCorruptFile {
 		t.Fatalf("CRC should take priority over limits: %v", err)
 	}
 }
 
-func TestReadMatrixFileWideRow(t *testing.T) {
+func TestReadVectorFileWideRow(t *testing.T) {
 	t.Parallel()
 	dim := (768<<10)/float32ByteSize + 1
 	row := make([]float32, dim)
 	row[dim-1] = 7
 	source := testMatrix(t, dim, vector.MetricL2Squared, [][]float32{row})
-	data, metadata := encodeTestMatrix(t, source)
+	data, metadata := encodeTestDense(t, source)
 	got, gotMeta, err := Read(t.Context(), bytes.NewReader(data), metadata.Size, testMatrixLimits(source))
 	if err != nil || gotMeta != metadata || !slices.Equal(got.values, row) {
 		t.Fatalf("wide row did not round trip: %+v, %v", gotMeta, err)
 	}
 }
 
-func TestWriteMatrixFileRejectsInvalidInputAndShortWrites(t *testing.T) {
+func TestWriteVectorFileRejectsInvalidInputAndShortWrites(t *testing.T) {
 	t.Parallel()
 
 	matrix := testMatrix(t, 2, vector.MetricL2Squared, [][]float32{{1, 2}})
@@ -211,8 +211,8 @@ func TestWriteMatrixFileRejectsInvalidInputAndShortWrites(t *testing.T) {
 	}{
 		{name: "nil context", writer: io.Discard, matrix: matrix, wantErr: vector.ErrNilContext},
 		{name: "canceled", ctx: ctx, writer: io.Discard, matrix: matrix, wantErr: context.Canceled},
-		{name: "nil writer", ctx: t.Context(), matrix: matrix, wantErr: ErrCorruptMatrixFile},
-		{name: "nil matrix", ctx: t.Context(), writer: io.Discard, wantErr: ErrCorruptMatrixFile},
+		{name: "nil writer", ctx: t.Context(), matrix: matrix, wantErr: ErrCorruptFile},
+		{name: "nil matrix", ctx: t.Context(), writer: io.Discard, wantErr: ErrCorruptFile},
 		{name: "short writer", ctx: t.Context(), writer: zeroWriter{}, matrix: matrix, wantErr: io.ErrShortWrite},
 	}
 	for _, test := range tests {
@@ -224,7 +224,7 @@ func TestWriteMatrixFileRejectsInvalidInputAndShortWrites(t *testing.T) {
 	}
 }
 
-func TestWriteMatrixFileBlocksPreserveBitsAndCancel(t *testing.T) {
+func TestWriteVectorFileBlocksPreserveBitsAndCancel(t *testing.T) {
 	t.Parallel()
 	const dimensions, rows = 768, 257 // Blocks cut through rows; the last block is partial.
 	spec, err := vector.NewSpec(dimensions, vector.MetricL2Squared)
@@ -236,7 +236,7 @@ func TestWriteMatrixFileBlocksPreserveBitsAndCancel(t *testing.T) {
 		values[i] = math.Float32frombits(uint32(i) | 0x80000000) // includes -0 and subnormals
 	}
 	source := newDense(spec, values)
-	data, ref := encodeTestMatrix(t, source)
+	data, ref := encodeTestDense(t, source)
 	body := data[:len(data)-vectorFooterSize]
 	for i, value := range values {
 		if got := binary.LittleEndian.Uint32(body[vectorHeaderSize+4*i:]); got != math.Float32bits(value) {
@@ -268,20 +268,20 @@ type matrixWriterFunc func([]byte) (int, error)
 
 func (write matrixWriterFunc) Write(p []byte) (int, error) { return write(p) }
 
-func TestMatrixFileSize(t *testing.T) {
+func TestVectorFileSize(t *testing.T) {
 	t.Parallel()
 
 	if got, err := FileSize(4, 2); err != nil || got != 76 {
 		t.Fatalf("FileSize(4, 2) = %d, %v; want 76, nil", got, err)
 	}
-	if _, err := FileSize(-1, 2); !errors.Is(err, ErrMatrixFileLimitExceeded) {
-		t.Fatalf("FileSize(-1, 2) error = %v, want ErrMatrixFileLimitExceeded", err)
+	if _, err := FileSize(-1, 2); !errors.Is(err, ErrLimitExceeded) {
+		t.Fatalf("FileSize(-1, 2) error = %v, want ErrLimitExceeded", err)
 	}
 }
 
-func TestDecodeMatrixFileCancellation(t *testing.T) {
+func TestDecodeVectorFileCancellation(t *testing.T) {
 	source := testMatrix(t, 64, vector.MetricL2Squared, make([][]float32, 1024))
-	data, _ := encodeTestMatrix(t, source)
+	data, _ := encodeTestDense(t, source)
 	limits := testMatrixLimits(source)
 
 	t.Run("nil context", func(t *testing.T) {
@@ -306,7 +306,7 @@ func TestDecodeMatrixFileCancellation(t *testing.T) {
 
 func testMatrix(t testing.TB, dimensions int, metric vector.Metric, rows [][]float32) *Dense {
 	t.Helper()
-	builder, err := NewMutable(dimensions, metric, len(rows))
+	mutable, err := NewMutable(dimensions, metric, len(rows))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,18 +314,18 @@ func testMatrix(t testing.TB, dimensions int, metric vector.Metric, rows [][]flo
 		if row == nil {
 			row = make([]float32, dimensions)
 		}
-		if err := builder.AppendCanonical(row); err != nil {
+		if err := mutable.AppendCanonical(row); err != nil {
 			t.Fatal(err)
 		}
 	}
-	matrix, err := builder.Seal()
+	matrix, err := mutable.Seal()
 	if err != nil {
 		t.Fatal(err)
 	}
 	return matrix
 }
 
-func encodeTestMatrix(t testing.TB, matrix *Dense) ([]byte, FileMetadata) {
+func encodeTestDense(t testing.TB, matrix *Dense) ([]byte, FileMetadata) {
 	t.Helper()
 	var output bytes.Buffer
 	metadata, err := Write(context.Background(), &output, matrix, testMatrixLimits(matrix))
