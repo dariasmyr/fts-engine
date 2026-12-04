@@ -3,7 +3,7 @@ package hnsw
 import "errors"
 
 var (
-	ErrInvalidSource      = errors.New("vector/hnsw: invalid vector matrix")
+	ErrInvalidSource      = errors.New("vector/hnsw: invalid vector storage")
 	ErrInvalidQueryConfig = errors.New("vector/hnsw: invalid query configuration")
 	ErrInvalidK           = errors.New("vector/hnsw: k must be positive")
 	ErrFilterSizeMismatch = errors.New("vector/hnsw: result filter size does not match vector count")

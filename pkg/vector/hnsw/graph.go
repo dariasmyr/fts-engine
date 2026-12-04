@@ -4,8 +4,8 @@ import (
 	"context"
 	"math"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/hnswgraph"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/hnswgraph"
 )
 
 // nodeOrdinal is always equal to the corresponding vector.Ordinal.

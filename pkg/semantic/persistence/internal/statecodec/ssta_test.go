@@ -13,11 +13,13 @@ import (
 	"testing"
 	"testing/iotest"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/internal/binio"
 	"github.com/dariasmyr/fts-engine/v2/internal/binio/record"
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
@@ -72,7 +74,7 @@ func TestReadStateShortReadsAndIntegrityPriority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	read := func(data []byte, ref binio.FileRef) (IndexMetadata, error) {
+	read := func(data []byte, ref binio.FileRef) (State, error) {
 		return ReadState(t.Context(), iotest.OneByteReader(bytes.NewReader(data)), ref, limits)
 	}
 	if got, err := read(valid, ref); err != nil || !reflect.DeepEqual(got, state) {
@@ -181,21 +183,21 @@ func TestStateVersionAndLifecycleLimitsRoundTrip(t *testing.T) {
 func TestStateChecksWireShapeAndPhysicalBudgets(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		mutate func(*IndexMetadata, *Config)
+		mutate func(*State, *Config)
 		want   error
 	}{
-		{name: "trailing liveness bits", mutate: func(state *IndexMetadata, _ *Config) {
+		{name: "trailing liveness bits", mutate: func(state *State, _ *Config) {
 			state.Segments[0].LivenessWords[0] |= 4
 		}, want: record.ErrCorrupt},
-		{name: "invalid UTF-8", mutate: func(state *IndexMetadata, _ *Config) {
+		{name: "invalid UTF-8", mutate: func(state *State, _ *Config) {
 			state.Segments[0].Rows[0].Chunk.Field = "\xff"
 		}, want: record.ErrLimitExceeded},
-		{name: "stale chunks count toward the physical budget", mutate: func(state *IndexMetadata, limits *Config) {
+		{name: "stale chunks count toward the physical budget", mutate: func(state *State, limits *Config) {
 			state.Config.Operational.Ingestion.MaxChunksPerDocument = 1
 			state.Segments[0].LivenessWords[0] = 1
 			limits.MaxChunksPerDocument = 1
 		}, want: record.ErrLimitExceeded},
-		{name: "stale documents count toward the physical budget", mutate: func(state *IndexMetadata, limits *Config) {
+		{name: "stale documents count toward the physical budget", mutate: func(state *State, limits *Config) {
 			state.Segments[0].Rows[1].Chunk.DocID = "stale-doc"
 			state.Segments[0].LivenessWords[0] = 1
 			limits.MaxDocuments = 1
@@ -268,48 +270,48 @@ func TestStatePreservesEncodingBehaviorVersion(t *testing.T) {
 func TestStateGenerationConfigLimitsValidation(t *testing.T) {
 	tests := []struct {
 		name   string
-		mutate func(*IndexMetadata)
+		mutate func(*State)
 	}{
 		{
 			name: "physical vectors",
-			mutate: func(value *IndexMetadata) {
+			mutate: func(value *State) {
 				value.Config.Operational.Capacity.MaxLiveVectors = 100
 				value.Config.Operational.Capacity.MaxStaleVectors = 100
 			},
 		},
 		{
 			name: "segments",
-			mutate: func(value *IndexMetadata) {
+			mutate: func(value *State) {
 				value.Config.Operational.Capacity.MaxSegments = 17
 			},
 		},
 		{
 			name: "dimensions",
-			mutate: func(value *IndexMetadata) {
+			mutate: func(value *State) {
 				value.Config.Dimensions = 129
 			},
 		},
 		{
 			name: "query chunks",
-			mutate: func(value *IndexMetadata) {
+			mutate: func(value *State) {
 				value.Config.Operational.Search.MaxQueryChunks = 17
 			},
 		},
 		{
 			name: "search results",
-			mutate: func(value *IndexMetadata) {
+			mutate: func(value *State) {
 				value.Config.Operational.Search.MaxResults = 129
 			},
 		},
 		{
 			name: "ef search",
-			mutate: func(value *IndexMetadata) {
+			mutate: func(value *State) {
 				value.Config.Operational.Search.MaxEfSearch = 129
 			},
 		},
 		{
 			name: "visit limit",
-			mutate: func(value *IndexMetadata) {
+			mutate: func(value *State) {
 				value.Config.Operational.Search.MaxVisitLimit = 129
 			},
 		},
@@ -341,9 +343,9 @@ func TestDecodeStateRejectsSegmentLimit(t *testing.T) {
 	}
 }
 
-func testIndexState(tb testing.TB) IndexMetadata {
+func testIndexState(tb testing.TB) State {
 	tb.Helper()
-	return IndexMetadata{
+	return State{
 		Pipeline: &service.PipelineConfig{
 			Model: embedding.Model{
 				ID: "model", Revision: "v1", Dimensions: 2, ContextTokens: 16,
@@ -374,8 +376,8 @@ func testIndexState(tb testing.TB) IndexMetadata {
 			Segments: []index.SegmentMetadata{{
 				ID: 1,
 				Rows: []index.VectorRow{
-					{VectorID: 1, Chunk: index.Ref{ID: "chunk-1", DocID: fts.DocID("doc-1"), Field: "title", Ordinal: 0, StartByte: 0, EndByte: 5}},
-					{VectorID: 2, Chunk: index.Ref{ID: "chunk-2", DocID: fts.DocID("doc-1"), Field: "body", Ordinal: 1, StartByte: 6, EndByte: 12}},
+					{VectorID: 1, Chunk: index.Ref{ID: "chunk-1", DocID: document.ID("doc-1"), Field: "title", Ordinal: 0, StartByte: 0, EndByte: 5}},
+					{VectorID: 2, Chunk: index.Ref{ID: "chunk-2", DocID: document.ID("doc-1"), Field: "body", Ordinal: 1, StartByte: 6, EndByte: 12}},
 				},
 				LivenessWords: []uint64{3},
 			}},

@@ -8,9 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
@@ -46,6 +48,43 @@ func (invalidPersistenceClient) Model() embedding.Model { return embedding.Model
 
 func (invalidPersistenceClient) Embed(context.Context, []string) ([][]float32, error) {
 	return nil, nil
+}
+
+func TestCompactAndSaveServiceRestoresModel(t *testing.T) {
+	ctx, root := t.Context(), t.TempDir()
+	client := persistentTestClient(t, "v1")
+	svc, err := service.New(client, persistentTestConfig(t, client))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gen semanticpersist.Generation
+	for _, id := range []string{"alpha", "beta"} {
+		if err := svc.AddDocument(ctx, testDocument(id, id)); err != nil {
+			t.Fatal(err)
+		}
+		gen, err = semanticpersist.CommitAndSaveService(ctx, root, svc, semanticpersist.SaveOptions{ExpectedCurrentGeneration: &gen})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	opts := semanticpersist.CompactAndSaveOptions{SaveOptions: semanticpersist.SaveOptions{ExpectedCurrentGeneration: &gen}, Policy: &index.CompactionPolicy{MergeSegmentThreshold: 2}}
+	next, err := semanticpersist.CompactAndSaveService(ctx, root, svc, opts)
+	if err != nil || next.ID != gen.ID+1 {
+		t.Fatalf("compact: %+v %v", next, err)
+	}
+	loaded, err := semanticpersist.Load(ctx, root, semanticpersist.LoadOptions{Client: client})
+	if err != nil || loaded.Service == nil || loaded.Service.Index() != nil || loaded.Service.Statistics().Segments != 1 || loaded.Generation != next {
+		t.Fatalf("reload: %+v %v", loaded, err)
+	}
+	assertSearchHit(t, loaded.Service, "alpha", "alpha")
+	skip, err := semanticpersist.CompactAndSaveService(ctx, root, svc, opts)
+	if err != nil || skip.ID != 0 {
+		t.Fatalf("policy no-op: %+v %v", skip, err)
+	}
+	opts.Pipeline = &service.PipelineConfig{}
+	if _, err := semanticpersist.CompactAndSaveService(ctx, root, svc, opts); !errors.Is(err, semanticpersist.ErrImmutableConfigMismatch) {
+		t.Fatal(err)
+	}
 }
 
 func TestCommitAndSaveServiceLoadRoundTrip(t *testing.T) {
@@ -252,13 +291,13 @@ func TestServiceLoadRoundTripsUnicodeMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	document := fts.Document{
+	doc := document.Document{
 		ID: "документ",
-		Fields: map[string]fts.FieldData{
+		Fields: map[string]document.FieldData{
 			"заголовок": {Text: "привет"},
 		},
 	}
-	if err := semanticService.AddDocument(ctx, document); err != nil {
+	if err := semanticService.AddDocument(ctx, doc); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := semanticpersist.CommitAndSaveService(
@@ -286,7 +325,7 @@ func TestServiceLoadRoundTripsUnicodeMetadata(t *testing.T) {
 		t.Fatalf("loaded rows = %d, want 1", len(indexMetadata.Segments[0].Rows))
 	}
 	ref := indexMetadata.Segments[0].Rows[0].Chunk
-	if ref.DocID != document.ID || ref.Field != "заголовок" || ref.ID != "заголовок/chunk-000000" {
+	if ref.DocID != doc.ID || ref.Field != "заголовок" || ref.ID != "заголовок/chunk-000000" {
 		t.Fatalf("loaded ref = %+v", ref)
 	}
 }
@@ -487,18 +526,18 @@ func restoredServiceIndex(
 	return index
 }
 
-func testDocument(id, text string) fts.Document {
-	return fts.Document{
-		ID: fts.DocID(id),
-		Fields: map[string]fts.FieldData{
-			fts.DefaultField: {Text: text},
+func testDocument(id, text string) document.Document {
+	return document.Document{
+		ID: document.ID(id),
+		Fields: map[string]document.FieldData{
+			document.DefaultField: {Text: text},
 		},
 	}
 }
 
-func assertSearchHit(t *testing.T, semanticService *service.Service, query string, want fts.DocID) {
+func assertSearchHit(t *testing.T, semanticService *service.Service, query string, want document.ID) {
 	t.Helper()
-	result, err := semanticService.Search(t.Context(), query, 1)
+	result, err := semanticService.Search(t.Context(), query, 1, index.QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}

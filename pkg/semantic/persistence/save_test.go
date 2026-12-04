@@ -11,11 +11,31 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 )
+
+func testSnapshot(t *testing.T, ctx context.Context, idx *index.Index) index.Snapshot {
+	t.Helper()
+	snapshot, err := idx.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
+}
+
+func commitWithCheckpoints(ctx context.Context, root string, idx *index.Index, expected Generation, cfg settings) (Generation, error) {
+	change, err := idx.PrepareCommit(ctx)
+	if err != nil {
+		return Generation{}, err
+	}
+	defer change.Close()
+	return saveAndPublish(ctx, root, change, nil, expected, cfg)
+}
 
 func TestSaveRejectsPendingMutations(t *testing.T) {
 	t.Parallel()
@@ -146,8 +166,8 @@ func TestCommitAndSaveFailureBeforeCurrentKeepsMutationPending(t *testing.T) {
 		}
 		return nil
 	}}
-	if _, err := commitAndSave(ctx, root, idx.Commit, nil, previous, cfg); !errors.Is(err, failed) {
-		t.Fatalf("commitAndSave() error = %v, want injected failure", err)
+	if _, err := commitWithCheckpoints(ctx, root, idx, previous, cfg); !errors.Is(err, failed) {
+		t.Fatalf("commitWithCheckpoints() error = %v, want injected failure", err)
 	}
 	if _, err := idx.Snapshot(ctx); !errors.Is(err, index.ErrPendingMutations) {
 		t.Fatalf("Snapshot() error = %v, want ErrPendingMutations", err)
@@ -201,9 +221,9 @@ func TestCommitAndSaveIndeterminatePublishesCandidate(t *testing.T) {
 		}
 		return nil
 	}}
-	generation, err := commitAndSave(ctx, root, idx.Commit, nil, Generation{}, cfg)
+	generation, err := commitWithCheckpoints(ctx, root, idx, Generation{}, cfg)
 	if !errors.Is(err, ErrIndeterminate) || generation != (Generation{}) {
-		t.Fatalf("commitAndSave() = (%+v, %v), want zero generation and ErrIndeterminate", generation, err)
+		t.Fatalf("commitWithCheckpoints() = (%+v, %v), want zero generation and ErrIndeterminate", generation, err)
 	}
 	loaded, err := Load(ctx, root, LoadOptions{})
 	if err != nil {
@@ -448,7 +468,7 @@ func TestCommitAndSaveBlocksMutationUntilPersistenceCompletes(t *testing.T) {
 
 	saveDone := make(chan error, 1)
 	go func() {
-		_, err := commitAndSave(ctx, root, idx.Commit, nil, Generation{}, cfg)
+		_, err := commitWithCheckpoints(ctx, root, idx, Generation{}, cfg)
 		saveDone <- err
 	}()
 	<-writeStarted
@@ -573,7 +593,7 @@ func TestSaveFailureAfterExplicitCommitKeepsPreviousCurrent(t *testing.T) {
 	if !errors.Is(err, ErrStaleGeneration) {
 		t.Fatalf("Save() error = %v, want ErrStaleGeneration", err)
 	}
-	result, err := semanticService.Search(ctx, "beta", 1)
+	result, err := semanticService.Search(ctx, "beta", 1, index.QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -585,7 +605,7 @@ func TestSaveFailureAfterExplicitCommitKeepsPreviousCurrent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err = loaded.Search(ctx, "beta", 2)
+	result, err = loaded.Search(ctx, "beta", 2, index.QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -596,11 +616,11 @@ func TestSaveFailureAfterExplicitCommitKeepsPreviousCurrent(t *testing.T) {
 	}
 }
 
-func persistenceDocument(id string) fts.Document {
-	return fts.Document{
-		ID: fts.DocID(id),
-		Fields: map[string]fts.FieldData{
-			fts.DefaultField: {Text: id},
+func persistenceDocument(id string) document.Document {
+	return document.Document{
+		ID: document.ID(id),
+		Fields: map[string]document.FieldData{
+			document.DefaultField: {Text: id},
 		},
 	}
 }
@@ -608,14 +628,14 @@ func persistenceDocument(id string) fts.Document {
 func stageTestDocument(
 	ctx context.Context,
 	idx *index.Index,
-	docID fts.DocID,
+	docID document.ID,
 	embedding []float32,
 ) error {
 	return idx.AddDocument(ctx, docID, []index.ChunkEmbedding{{
 		Ref: index.Ref{
 			ID:      index.ChunkID(docID + "-chunk"),
 			DocID:   docID,
-			Field:   fts.DefaultField,
+			Field:   document.DefaultField,
 			EndByte: 1,
 		},
 		Embedding: embedding,

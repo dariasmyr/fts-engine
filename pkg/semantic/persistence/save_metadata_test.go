@@ -5,14 +5,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"github.com/dariasmyr/fts-engine/v2/internal/binio"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/internal/binio"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/statecodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
@@ -35,7 +37,7 @@ func TestPersistedConfigRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	pipeline := config.Pipeline
-	value := statecodec.IndexMetadata{
+	value := statecodec.State{
 		Pipeline: &pipeline,
 		IndexMetadata: index.IndexMetadata{
 			Revision: index.Revision{
@@ -66,7 +68,7 @@ func TestPersistedSegmentMetadataRoundTrip(t *testing.T) {
 		Rows: []index.VectorRow{{
 			VectorID: 11,
 			Chunk: index.Ref{
-				ID: "chunk", DocID: fts.DocID("doc"), Field: "body", Ordinal: 2, StartByte: 3, EndByte: 9,
+				ID: "chunk", DocID: document.ID("doc"), Field: "body", Ordinal: 2, StartByte: 3, EndByte: 9,
 			},
 		}},
 		LivenessWords: []uint64{1},
@@ -76,7 +78,7 @@ func TestPersistedSegmentMetadataRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := newTestIndex(t).Config()
-	value := statecodec.IndexMetadata{
+	value := statecodec.State{
 		IndexMetadata: index.IndexMetadata{
 			Revision: index.Revision{
 				ID:                   index.IndexID{1},
@@ -113,13 +115,13 @@ func TestValidatePersistedConfigRejectsRuntimeContractMismatch(t *testing.T) {
 		ID: index.IndexID{1}, Config: config.Index, NextSegmentID: 1,
 	}}
 	pipeline.EncodingBehaviorVersion++
-	if _, err := prepareIndexMetadata(t.Context(), snapshot, &pipeline, DefaultLimits()); !errors.Is(err, ErrUnsupportedVersion) {
-		t.Fatalf("prepareIndexMetadata() error = %v, want ErrUnsupportedVersion", err)
+	if _, err := prepareState(t.Context(), snapshot, &pipeline, DefaultLimits()); !errors.Is(err, ErrUnsupportedVersion) {
+		t.Fatalf("prepareState() error = %v, want ErrUnsupportedVersion", err)
 	}
 	pipeline.EncodingBehaviorVersion = service.CurrentEncodingBehaviorVersion
 	snapshot.Revision.Config.Metric = 255
-	if _, err := prepareIndexMetadata(t.Context(), snapshot, &pipeline, DefaultLimits()); !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("prepareIndexMetadata() error = %v, want ErrCorrupt", err)
+	if _, err := prepareState(t.Context(), snapshot, &pipeline, DefaultLimits()); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("prepareState() error = %v, want ErrCorrupt", err)
 	}
 }
 
@@ -180,7 +182,7 @@ func TestSaveValidatesRevisionBeforeCreatingStorage(t *testing.T) {
 			want: ErrCorrupt,
 		},
 		{
-			name: "rows disagree with matrix",
+			name: "rows disagree with vector storage",
 			mutate: func(candidate *index.Snapshot) {
 				candidate.Segments[0].Rows, candidate.Segments[0].LivenessWords = nil, nil
 			},
@@ -203,8 +205,8 @@ func TestSaveValidatesRevisionBeforeCreatingStorage(t *testing.T) {
 			tt.mutate(&candidate)
 			root := filepath.Join(t.TempDir(), "store")
 
-			if _, err := writeAndPublishGeneration(ctx, root, candidate, nil, Generation{}, cfg); !errors.Is(err, tt.want) {
-				t.Fatalf("writeAndPublishGeneration() error = %v, want %v", err, tt.want)
+			if _, err := saveSnapshot(ctx, root, candidate, nil, Generation{}, cfg); !errors.Is(err, tt.want) {
+				t.Fatalf("saveSnapshot() error = %v, want %v", err, tt.want)
 			}
 			if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("storage root error = %v, want os.ErrNotExist", err)
@@ -253,7 +255,7 @@ func TestValidateSegmentCompatibility(t *testing.T) {
 	}
 }
 
-func encodeTestState(value statecodec.IndexMetadata, limits statecodec.Config) ([]byte, binio.FileRef, error) {
+func encodeTestState(value statecodec.State, limits statecodec.Config) ([]byte, binio.FileRef, error) {
 	state, err := statecodec.PrepareState(value, limits)
 	if err != nil {
 		return nil, binio.FileRef{}, err
@@ -262,6 +264,6 @@ func encodeTestState(value statecodec.IndexMetadata, limits statecodec.Config) (
 	ref, err := state.Write(context.Background(), &data)
 	return data.Bytes(), ref, err
 }
-func decodeTestState(data []byte, limits statecodec.Config) (statecodec.IndexMetadata, error) {
+func decodeTestState(data []byte, limits statecodec.Config) (statecodec.State, error) {
 	return statecodec.ReadState(context.Background(), bytes.NewReader(data), binio.FileRef{Size: uint64(len(data)), SHA256: sha256.Sum256(data)}, limits)
 }

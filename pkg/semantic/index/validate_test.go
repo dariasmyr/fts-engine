@@ -6,7 +6,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -150,7 +151,7 @@ func TestValidateMetadata(t *testing.T) {
 		{
 			name: "invalid UTF-8 document ID",
 			mutate: func(metadata *IndexMetadata) {
-				metadata.Segments[0].Rows[0].Chunk.DocID = fts.DocID("\xff")
+				metadata.Segments[0].Rows[0].Chunk.DocID = document.ID("\xff")
 			},
 			wantErr: ErrInvalidSegment,
 		},
@@ -216,11 +217,11 @@ func TestValidateMetadataOrdinalBoundaries(t *testing.T) {
 	}
 }
 
-func metadataTestRow(vectorID VectorID, documentID fts.DocID, chunkID ChunkID) VectorRow {
+func metadataTestRow(vectorID VectorID, documentID document.ID, chunkID ChunkID) VectorRow {
 	return VectorRow{
 		VectorID: vectorID,
 		Chunk: Ref{
-			ID: chunkID, DocID: documentID, Field: fts.DefaultField, EndByte: 1,
+			ID: chunkID, DocID: documentID, Field: document.DefaultField, EndByte: 1,
 		},
 	}
 }
@@ -239,7 +240,7 @@ func setValidationRows(metadata *IndexMetadata, count int, live bool) {
 	for i := range rows {
 		rows[i] = metadataTestRow(
 			VectorID(i+1),
-			fts.DocID("doc-"+string(rune('a'+i))),
+			document.ID("doc-"+string(rune('a'+i))),
 			ChunkID("chunk-"+string(rune('a'+i))),
 		)
 	}

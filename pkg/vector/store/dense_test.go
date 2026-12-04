@@ -83,7 +83,7 @@ func TestDenseDistanceDoesNotAllocate(t *testing.T) {
 					_, _ = m.DistanceRowsBatch(0, ordinals, count)
 				}
 			}); got != 0 {
-				t.Fatalf("matrix distance methods allocated %g times per run", got)
+				t.Fatalf("Dense distance methods allocated %g times per run", got)
 			}
 		})
 	}
@@ -128,18 +128,18 @@ func TestDenseDistanceRowsBatchMatchesScalar(t *testing.T) {
 	}
 	for _, metric := range []vector.Metric{vector.MetricCosine, vector.MetricL2Squared} {
 		t.Run(metric.String(), func(t *testing.T) {
-			matrix, err := store.New(dimensions, metric, vectors)
+			dense, err := store.New(dimensions, metric, vectors)
 			if err != nil {
 				t.Fatal(err)
 			}
 			ordinals := [4]vector.Ordinal{1, 2, 3, 4}
 			for count := 1; count <= len(ordinals); count++ {
-				distances, distanceErr := matrix.DistanceRowsBatch(0, ordinals, count)
+				distances, distanceErr := dense.DistanceRowsBatch(0, ordinals, count)
 				if distanceErr != nil {
 					t.Fatal(distanceErr)
 				}
 				for i := range count {
-					want, scalarErr := matrix.DistanceRows(0, ordinals[i])
+					want, scalarErr := dense.DistanceRows(0, ordinals[i])
 					if scalarErr != nil {
 						t.Fatal(scalarErr)
 					}
@@ -167,7 +167,7 @@ func TestDenseDistanceBatchMatchesScalar(t *testing.T) {
 	}
 	for _, metric := range []vector.Metric{vector.MetricCosine, vector.MetricL2Squared} {
 		t.Run(metric.String(), func(t *testing.T) {
-			matrix, err := store.New(dimensions, metric, vectors)
+			dense, err := store.New(dimensions, metric, vectors)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -181,12 +181,12 @@ func TestDenseDistanceBatchMatchesScalar(t *testing.T) {
 			}
 			ordinals := [4]vector.Ordinal{0, 1, 2, 3}
 			for count := 1; count <= len(ordinals); count++ {
-				distances, batchErr := matrix.DistanceBatch(value, ordinals, count)
+				distances, batchErr := dense.DistanceBatch(value, ordinals, count)
 				if batchErr != nil {
 					t.Fatal(batchErr)
 				}
 				for i := range count {
-					want, scalarErr := matrix.Distance(value, ordinals[i])
+					want, scalarErr := dense.Distance(value, ordinals[i])
 					if scalarErr != nil {
 						t.Fatal(scalarErr)
 					}

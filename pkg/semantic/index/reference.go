@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"unicode/utf8"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 )
 
 // ChunkID identifies a source chunk within its document.
@@ -13,7 +13,7 @@ type ChunkID string
 // Ref identifies the source of an embedding. It does not own source text.
 type Ref struct {
 	ID        ChunkID
-	DocID     fts.DocID
+	DocID     document.ID
 	Field     string
 	Ordinal   uint32
 	StartByte uint64

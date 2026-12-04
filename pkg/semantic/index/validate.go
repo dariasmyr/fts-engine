@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
 	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -41,7 +43,7 @@ func validateHeader(header Revision, segments int) error {
 
 // segmentAt is called once per segment, outside the row scan. Restore can
 // validate its paired segments directly without materializing another table.
-func scanSegments(ctx context.Context, metadata Revision, count int, segmentAt func(int) SegmentMetadata, locations *locationTable) (map[fts.DocID]documentVectors, error) {
+func scanSegments(ctx context.Context, metadata Revision, count int, segmentAt func(int) SegmentMetadata, locations *locationTable) (map[document.ID]documentVectors, error) {
 	if ctx == nil {
 		return nil, vector.ErrNilContext
 	}
@@ -54,11 +56,11 @@ func scanSegments(ctx context.Context, metadata Revision, count int, segmentAt f
 	capacity := metadata.Config.Operational.Capacity
 
 	type chunkKey struct {
-		document fts.DocID
-		chunk    ChunkID
+		docID document.ID
+		chunk ChunkID
 	}
 	segmentIDs := make(map[SegmentID]struct{}, count)
-	documents := make(map[fts.DocID]documentVectors)
+	documents := make(map[document.ID]documentVectors)
 	var previousVectorID VectorID
 	var maxSegmentID SegmentID
 	var live, stale int
@@ -93,7 +95,7 @@ func scanSegments(ctx context.Context, metadata Revision, count int, segmentAt f
 			if err := row.Chunk.ValidateMetadata(); err != nil {
 				return nil, fmt.Errorf("%w: segment %d row %d: %w", ErrInvalidSegment, segment.ID, j, err)
 			}
-			key := chunkKey{document: row.Chunk.DocID, chunk: row.Chunk.ID}
+			key := chunkKey{docID: row.Chunk.DocID, chunk: row.Chunk.ID}
 			if _, exists := seenChunks[key]; exists {
 				return nil, ErrInvalidSegment
 			}
@@ -111,7 +113,7 @@ func scanSegments(ctx context.Context, metadata Revision, count int, segmentAt f
 				return nil, ErrCapacityExceeded
 			}
 			live++
-			version := documents[key.document]
+			version := documents[key.docID]
 			if version.count == 0 {
 				version.first = row.VectorID
 			} else if version.first < segment.Rows[0].VectorID || row.VectorID-version.first != VectorID(version.count) {
@@ -123,7 +125,7 @@ func scanSegments(ctx context.Context, metadata Revision, count int, segmentAt f
 				return nil, ErrInvalidSegment
 			}
 			version.count++
-			documents[key.document] = version
+			documents[key.docID] = version
 			if locations != nil {
 				if err := locations.set(row.VectorID, vectorLocation{segment: segment.ID, ordinal: ordinal}); err != nil {
 					return nil, err

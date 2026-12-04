@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 	ftspersist "github.com/dariasmyr/fts-engine/v2/pkg/fts/persistence"
 	"github.com/dariasmyr/fts-engine/v2/pkg/ftsbuiltin"
@@ -35,7 +37,7 @@ func TestSaveLoadSnapshotRoundTripSingleField(t *testing.T) {
 	}
 
 	svc := fts.New(idx, fts.WordKeys, fts.WithFilter(flt), fts.WithScorer(fts.BM25()))
-	if err := svc.Index(context.Background(), fts.Document{ID: "doc-1", Fields: map[string]fts.FieldData{fts.DefaultField: {Text: "snapshot roundtrip"}}}); err != nil {
+	if err := svc.Index(context.Background(), document.Document{ID: "doc-1", Fields: map[string]document.FieldData{document.DefaultField: {Text: "snapshot roundtrip"}}}); err != nil {
 		t.Fatalf("Index(doc-1) error = %v", err)
 	}
 
@@ -79,7 +81,7 @@ func TestSaveLoadSnapshotRoundTripSingleField(t *testing.T) {
 		t.Fatalf("TotalResultsCount = %d, want %d", got, want)
 	}
 
-	if err := loaded.Service.Index(context.Background(), fts.Document{ID: "doc-2", Fields: map[string]fts.FieldData{fts.DefaultField: {Text: "snapshot stays writable"}}}); err != nil {
+	if err := loaded.Service.Index(context.Background(), document.Document{ID: "doc-2", Fields: map[string]document.FieldData{document.DefaultField: {Text: "snapshot stays writable"}}}); err != nil {
 		t.Fatalf("Index(doc-2) after restore error = %v", err)
 	}
 
@@ -198,7 +200,7 @@ func TestSaveLoadSnapshotRoundTripEmptyMultiField(t *testing.T) {
 	if fields := loaded.Service.Fields(); len(fields) != 0 {
 		t.Fatalf("Fields() = %v, want empty", fields)
 	}
-	if err := loaded.Service.Index(context.Background(), fts.Document{ID: "doc-1", Fields: map[string]fts.Field{
+	if err := loaded.Service.Index(context.Background(), document.Document{ID: "doc-1", Fields: map[string]document.FieldData{
 		"title": {Value: "writable"},
 	}}); err != nil {
 		t.Fatalf("Index() after restore error = %v", err)
@@ -225,7 +227,7 @@ func TestLoadSnapshotDataAllowsExplicitRestore(t *testing.T) {
 	}
 
 	svc := fts.New(idx, fts.WordKeys, fts.WithFilter(flt), fts.WithScorer(fts.BM25()))
-	if err := svc.Index(context.Background(), fts.Document{ID: "doc-1", Fields: map[string]fts.FieldData{fts.DefaultField: {Text: "explicit restore path"}}}); err != nil {
+	if err := svc.Index(context.Background(), document.Document{ID: "doc-1", Fields: map[string]document.FieldData{document.DefaultField: {Text: "explicit restore path"}}}); err != nil {
 		t.Fatalf("Index(doc-1) error = %v", err)
 	}
 
@@ -277,7 +279,7 @@ func TestSaveLoadSnapshotRoundTripMultiField(t *testing.T) {
 
 	factory := func(name string) (fts.MutableIndex, error) { return slicedradix.New(), nil }
 	svc := fts.NewMultiField(factory, fts.WordKeys, fts.WithScorer(fts.BM25()))
-	if err := svc.Index(context.Background(), fts.Document{ID: "doc-1", Fields: map[string]fts.FieldData{
+	if err := svc.Index(context.Background(), document.Document{ID: "doc-1", Fields: map[string]document.FieldData{
 		"title": {Text: "alpha title"},
 		"body":  {Text: "beta body"},
 	}}); err != nil {
@@ -323,7 +325,7 @@ func TestSnapshotValidatesPerFieldPipelines(t *testing.T) {
 		fts.WithPipeline(english),
 		fts.WithFieldPipelines(map[string]fts.Pipeline{"body": russian}),
 	)
-	if err := svc.Index(context.Background(), fts.Document{ID: "doc-1", Fields: map[string]fts.Field{
+	if err := svc.Index(context.Background(), document.Document{ID: "doc-1", Fields: map[string]document.FieldData{
 		"title": {Value: "running"},
 		"body":  {Value: "машины"},
 	}}); err != nil {
@@ -378,8 +380,8 @@ func TestSnapshotRejectsPipelineConfigurationChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := fts.New(slicedradix.New(), fts.WordKeys, fts.WithPipeline(original))
-	if err := svc.Index(context.Background(), fts.Document{ID: "doc-1", Fields: map[string]fts.Field{
-		fts.DefaultField: {Value: "Pipeline Configuration"},
+	if err := svc.Index(context.Background(), document.Document{ID: "doc-1", Fields: map[string]document.FieldData{
+		document.DefaultField: {Value: "Pipeline Configuration"},
 	}}); err != nil {
 		t.Fatalf("Index() error = %v", err)
 	}
@@ -432,7 +434,7 @@ func TestLoadSnapshotDataDoesNotClassifyCurrentCorruptionAsLegacy(t *testing.T) 
 		Version:   5,
 		Kind:      "multi",
 		IndexName: "unknown",
-		Pipelines: map[string]fts.PipelineDescriptor{fts.DefaultField: descriptor},
+		Pipelines: map[string]fts.PipelineDescriptor{document.DefaultField: descriptor},
 	}
 	if err := gob.NewEncoder(file).Encode(fixture); err != nil {
 		_ = file.Close()

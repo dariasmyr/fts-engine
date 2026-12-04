@@ -26,13 +26,13 @@ type layout struct {
 	root, objects, segments, generations, current, lock string
 }
 
-func newLayout(root string) layout {
-	objects := filepath.Join(root, objectsDirectory)
+func newLayout(dst string) layout {
+	objects := filepath.Join(dst, objectsDirectory)
 	return layout{
-		root: root, objects: objects,
+		root: dst, objects: objects,
 		segments:    filepath.Join(objects, segmentsDirectory),
-		generations: filepath.Join(root, generationsDirectory),
-		current:     filepath.Join(root, currentFileName), lock: filepath.Join(root, lockFileName),
+		generations: filepath.Join(dst, generationsDirectory),
+		current:     filepath.Join(dst, currentFileName), lock: filepath.Join(dst, lockFileName),
 	}
 }
 
@@ -107,4 +107,19 @@ func parseGenerationName(name string) (uint64, bool) {
 	}
 	id, err := strconv.ParseUint(name, 10, 64)
 	return id, err == nil && id != 0 && name == generationName(id)
+}
+
+func syncLayout(layout layout, created bool) error {
+	l := layout
+	for _, path := range []string{l.segments, l.objects, l.generations, l.root} {
+		if err := fsio.SyncDirectory(path); err != nil {
+			return err
+		}
+	}
+	if created {
+		if err := fsio.SyncDirectory(filepath.Dir(l.root)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

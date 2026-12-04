@@ -1,7 +1,7 @@
 package hnsw
 
 import (
-	"github.com/dariasmyr/fts-engine/v2/internal/hnswgraph"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/hnswgraph"
 )
 
 // BuildInfo identifies the algorithm and parameters that produced an index.

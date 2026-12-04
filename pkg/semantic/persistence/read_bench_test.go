@@ -4,7 +4,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
@@ -26,7 +27,7 @@ func BenchmarkPersistenceRead(b *testing.B) {
 			}
 			for segment := range 8 {
 				for n := range 16 {
-					id := fts.DocID(fmt.Sprintf("doc-%03d", segment*16+n))
+					id := document.ID(fmt.Sprintf("doc-%03d", segment*16+n))
 					if n == 0 && segment > 0 {
 						// Replace the same document in every subsequent segment,
 						// leaving stale rows behind in all but the last one.
@@ -37,7 +38,7 @@ func BenchmarkPersistenceRead(b *testing.B) {
 						v := make([]float32, persistenceBenchmarkDimensions)
 						v[0], v[1] = float32(segment*16+n), float32(c)
 						rows[c] = index.ChunkEmbedding{
-							Ref:       index.Ref{ID: index.ChunkID(fmt.Sprint(c)), DocID: id, Field: fts.DefaultField, EndByte: 1},
+							Ref:       index.Ref{ID: index.ChunkID(fmt.Sprint(c)), DocID: id, Field: document.DefaultField, EndByte: 1},
 							Embedding: v,
 						}
 					}

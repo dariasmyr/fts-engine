@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 	"github.com/dariasmyr/fts-engine/v2/pkg/posting"
 )
@@ -32,7 +34,7 @@ func TestSaveSegmentPublishesImmutableGenerations(t *testing.T) {
 	registry := fts.NewSnapshotRegistry()
 	svc := fts.New(newMemoryExportIndex(), fts.WordKeys)
 	paths := SegmentPaths{Dir: filepath.Join(t.TempDir(), "segment")}
-	if err := svc.Index(context.Background(), fts.Document{ID: "one", Fields: map[string]fts.Field{fts.DefaultField: {Value: "first"}}}); err != nil {
+	if err := svc.Index(context.Background(), document.Document{ID: "one", Fields: map[string]document.FieldData{document.DefaultField: {Value: "first"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := SaveSegment(context.Background(), paths, svc, "", SaveOptions{Registry: registry}); err != nil {
@@ -42,7 +44,7 @@ func TestSaveSegmentPublishesImmutableGenerations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Index(context.Background(), fts.Document{ID: "two", Fields: map[string]fts.Field{fts.DefaultField: {Value: "second"}}}); err != nil {
+	if err := svc.Index(context.Background(), document.Document{ID: "two", Fields: map[string]document.FieldData{document.DefaultField: {Value: "second"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := SaveSegment(context.Background(), paths, svc, "", SaveOptions{Registry: registry}); err != nil {
@@ -76,10 +78,10 @@ func TestSaveSegmentPrunesSupersededGenerations(t *testing.T) {
 
 	var published []string
 	for i, term := range []string{"first", "second", "third"} {
-		id := fts.DocID(fmt.Sprintf("doc-%d", i))
-		if err := svc.Index(context.Background(), fts.Document{
+		id := document.ID(fmt.Sprintf("doc-%d", i))
+		if err := svc.Index(context.Background(), document.Document{
 			ID:     id,
-			Fields: map[string]fts.Field{fts.DefaultField: {Value: term}},
+			Fields: map[string]document.FieldData{document.DefaultField: {Value: term}},
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -130,9 +132,9 @@ func TestSaveSegmentKeepsLoadedGenerationUntilClose(t *testing.T) {
 	paths := SegmentPaths{Dir: filepath.Join(t.TempDir(), "segment")}
 	saveTerm := func(id, term string) string {
 		t.Helper()
-		if err := svc.Index(context.Background(), fts.Document{
-			ID:     fts.DocID(id),
-			Fields: map[string]fts.Field{fts.DefaultField: {Value: term}},
+		if err := svc.Index(context.Background(), document.Document{
+			ID:     document.ID(id),
+			Fields: map[string]document.FieldData{document.DefaultField: {Value: term}},
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -170,7 +172,7 @@ func TestSaveSegmentRecoversMalformedCurrent(t *testing.T) {
 	registry := fts.NewSnapshotRegistry()
 	svc := fts.New(newMemoryExportIndex(), fts.WordKeys)
 	paths := SegmentPaths{Dir: filepath.Join(t.TempDir(), "segment")}
-	if err := svc.Index(context.Background(), fts.Document{ID: "one", Fields: map[string]fts.Field{fts.DefaultField: {Value: "first"}}}); err != nil {
+	if err := svc.Index(context.Background(), document.Document{ID: "one", Fields: map[string]document.FieldData{document.DefaultField: {Value: "first"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := SaveSegment(context.Background(), paths, svc, "", SaveOptions{Registry: registry}); err != nil {
@@ -179,7 +181,7 @@ func TestSaveSegmentRecoversMalformedCurrent(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(paths.Dir, segmentCurrentFile), []byte("malformed\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Index(context.Background(), fts.Document{ID: "two", Fields: map[string]fts.Field{fts.DefaultField: {Value: "second"}}}); err != nil {
+	if err := svc.Index(context.Background(), document.Document{ID: "two", Fields: map[string]document.FieldData{document.DefaultField: {Value: "second"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := SaveSegment(context.Background(), paths, svc, "", SaveOptions{Registry: registry}); err != nil {
@@ -200,7 +202,7 @@ func TestSaveSegmentSerializesConcurrentWriters(t *testing.T) {
 	registry := fts.NewSnapshotRegistry()
 	svc := fts.New(newMemoryExportIndex(), fts.WordKeys)
 	paths := SegmentPaths{Dir: filepath.Join(t.TempDir(), "segment")}
-	if err := svc.Index(context.Background(), fts.Document{ID: "one", Fields: map[string]fts.Field{fts.DefaultField: {Value: "shared"}}}); err != nil {
+	if err := svc.Index(context.Background(), document.Document{ID: "one", Fields: map[string]document.FieldData{document.DefaultField: {Value: "shared"}}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -229,7 +231,7 @@ func TestLoadedSegmentCloseIsConcurrentSafe(t *testing.T) {
 	registry := fts.NewSnapshotRegistry()
 	svc := fts.New(newMemoryExportIndex(), fts.WordKeys)
 	paths := SegmentPaths{Dir: filepath.Join(t.TempDir(), "segment")}
-	if err := svc.Index(context.Background(), fts.Document{ID: "one", Fields: map[string]fts.Field{fts.DefaultField: {Value: "shared"}}}); err != nil {
+	if err := svc.Index(context.Background(), document.Document{ID: "one", Fields: map[string]document.FieldData{document.DefaultField: {Value: "shared"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := SaveSegment(context.Background(), paths, svc, "", SaveOptions{Registry: registry}); err != nil {

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 )
 
 type prefixMemoryIndex struct {
@@ -212,7 +214,7 @@ func TestSearchWithBM25RanksRareDocumentFirst(t *testing.T) {
 		docs[id] = "barge"
 	}
 	for id, content := range docs {
-		if err := indexDefaultDoc(ctx, svc, DocID(id), content); err != nil {
+		if err := indexDefaultDoc(ctx, svc, document.ID(id), content); err != nil {
 			t.Fatalf("Index(%q) error = %v", id, err)
 		}
 	}
@@ -244,7 +246,7 @@ func TestSearchWithTFIDFRanksRareDocumentFirst(t *testing.T) {
 		docs[id] = "barge"
 	}
 	for id, content := range docs {
-		if err := indexDefaultDoc(ctx, svc, DocID(id), content); err != nil {
+		if err := indexDefaultDoc(ctx, svc, document.ID(id), content); err != nil {
 			t.Fatalf("Index(%q) error = %v", id, err)
 		}
 	}
@@ -275,9 +277,9 @@ func TestSearchWithWeightedScorerRanksHigherWeightedFieldFirst(t *testing.T) {
 	}))
 
 	ctx := context.Background()
-	docs := []Document{
-		{ID: "doc-a", Fields: map[string]FieldData{"title": {Text: "alpha"}}},
-		{ID: "doc-b", Fields: map[string]FieldData{"body": {Text: "alpha alpha alpha"}}},
+	docs := []document.Document{
+		{ID: "doc-a", Fields: map[string]document.FieldData{"title": {Text: "alpha"}}},
+		{ID: "doc-b", Fields: map[string]document.FieldData{"body": {Text: "alpha alpha alpha"}}},
 	}
 	for _, doc := range docs {
 		if err := svc.Index(ctx, doc); err != nil {
@@ -312,9 +314,9 @@ func TestSearchWithRankProfileUsesFieldWeights(t *testing.T) {
 	}))
 
 	ctx := context.Background()
-	docs := []Document{
-		{ID: "doc-a", Fields: map[string]FieldData{"title": {Text: "alpha"}}},
-		{ID: "doc-b", Fields: map[string]FieldData{"body": {Text: "alpha alpha alpha alpha"}}},
+	docs := []document.Document{
+		{ID: "doc-a", Fields: map[string]document.FieldData{"title": {Text: "alpha"}}},
+		{ID: "doc-b", Fields: map[string]document.FieldData{"body": {Text: "alpha alpha alpha alpha"}}},
 	}
 	for _, doc := range docs {
 		if err := svc.Index(ctx, doc); err != nil {
@@ -349,9 +351,9 @@ func TestSearchWithRankProfileUsesQueryTypeWeights(t *testing.T) {
 	}))
 
 	ctx := context.Background()
-	docs := []Document{
-		{ID: "doc-phrase", Fields: map[string]FieldData{"body": {Text: "alpha beta"}}},
-		{ID: "doc-prefix", Fields: map[string]FieldData{"body": {Text: "alphabet alphabet alphabet alphabet alphabet"}}},
+	docs := []document.Document{
+		{ID: "doc-phrase", Fields: map[string]document.FieldData{"body": {Text: "alpha beta"}}},
+		{ID: "doc-prefix", Fields: map[string]document.FieldData{"body": {Text: "alphabet alphabet alphabet alphabet alphabet"}}},
 	}
 	for _, doc := range docs {
 		if err := svc.Index(ctx, doc); err != nil {
@@ -389,9 +391,9 @@ func TestExplainWithRankProfileShowsWeightedContribution(t *testing.T) {
 	}))
 
 	ctx := context.Background()
-	docs := []Document{
-		{ID: "doc-a", Fields: map[string]FieldData{"title": {Text: "alpha"}}},
-		{ID: "doc-b", Fields: map[string]FieldData{"body": {Text: "alpha alpha alpha alpha"}}},
+	docs := []document.Document{
+		{ID: "doc-a", Fields: map[string]document.FieldData{"title": {Text: "alpha"}}},
+		{ID: "doc-b", Fields: map[string]document.FieldData{"body": {Text: "alpha alpha alpha alpha"}}},
 	}
 	for _, doc := range docs {
 		if err := svc.Index(ctx, doc); err != nil {
@@ -436,7 +438,7 @@ func TestExplainWithRankProfileShowsQueryTypeWeight(t *testing.T) {
 	}))
 
 	ctx := context.Background()
-	if err := svc.Index(ctx, Document{ID: "doc-a", Fields: map[string]FieldData{"body": {Text: "alpha beta"}}}); err != nil {
+	if err := svc.Index(ctx, document.Document{ID: "doc-a", Fields: map[string]document.FieldData{"body": {Text: "alpha beta"}}}); err != nil {
 		t.Fatalf("Index(doc-a) error = %v", err)
 	}
 
@@ -476,7 +478,7 @@ func TestBooleanScoringAppliesShouldBoost(t *testing.T) {
 	idx.entries["beta"] = refsForIDs(svc.registry, namedPosting{"doc-a", 1}, namedPosting{"doc-b", 1})
 	idx.entries["delta"] = refsForIDs(svc.registry, namedPosting{"doc-b", 1}, namedPosting{"doc-d", 1})
 	for _, doc := range []struct {
-		id     DocID
+		id     document.ID
 		length uint32
 	}{
 		{id: "doc-a", length: 2},
@@ -484,7 +486,7 @@ func TestBooleanScoringAppliesShouldBoost(t *testing.T) {
 		{id: "doc-c", length: 1},
 		{id: "doc-d", length: 1},
 	} {
-		svc.collection.observe(DefaultField, svc.registry.GetOrAssign(doc.id), doc.length)
+		svc.collection.observe(document.DefaultField, svc.registry.GetOrAssign(doc.id), doc.length)
 	}
 
 	q := &BooleanQuery{Clauses: []BoolClause{
@@ -513,11 +515,11 @@ func TestSearchQueryPhraseWithTFIDFScoresAcrossFields(t *testing.T) {
 	svc := NewMultiField(factory, WordKeys, WithScorer(TFIDF()))
 
 	ctx := context.Background()
-	docs := []Document{
-		{ID: "doc-a", Fields: map[string]FieldData{"title": {Text: "james doe"}}},
-		{ID: "doc-b", Fields: map[string]FieldData{"body": {Text: "james doe james doe"}}},
-		{ID: "doc-c", Fields: map[string]FieldData{"title": {Text: "speech only"}}},
-		{ID: "doc-d", Fields: map[string]FieldData{"body": {Text: "speech only"}}},
+	docs := []document.Document{
+		{ID: "doc-a", Fields: map[string]document.FieldData{"title": {Text: "james doe"}}},
+		{ID: "doc-b", Fields: map[string]document.FieldData{"body": {Text: "james doe james doe"}}},
+		{ID: "doc-c", Fields: map[string]document.FieldData{"title": {Text: "speech only"}}},
+		{ID: "doc-d", Fields: map[string]document.FieldData{"body": {Text: "speech only"}}},
 	}
 	for _, doc := range docs {
 		if err := svc.Index(ctx, doc); err != nil {

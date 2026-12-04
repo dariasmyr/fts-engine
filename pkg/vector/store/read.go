@@ -127,7 +127,7 @@ func readDense(ctx context.Context, reader io.Reader, data []byte, size uint64, 
 	}
 	store, err := mutable.Seal()
 	if err != nil {
-		return nil, fileErrorf(ErrCorruptFile, "matrix is invalid: %v", err)
+		return nil, fileErrorf(ErrCorruptFile, "vector storage is invalid: %v", err)
 	}
 	return store, nil
 }
@@ -153,7 +153,7 @@ func readRows(ctx context.Context, reader io.Reader, mutable *Mutable, count, di
 			}
 			decodeFloats(row, block[i*rowBytes:(i+1)*rowBytes])
 			if err := mutable.AppendCanonical(row); err != nil {
-				return fileErrorf(ErrCorruptFile, "matrix row %d is invalid: %v", start+i, err)
+				return fileErrorf(ErrCorruptFile, "vector row %d is invalid: %v", start+i, err)
 			}
 		}
 		start += n
@@ -174,7 +174,7 @@ func readWideRows(reader io.Reader, mutable *Mutable, count int) error {
 			start += n
 		}
 		if err := copyCanonical(mutable.state.spec, row, row); err != nil {
-			return fileErrorf(ErrCorruptFile, "matrix row %d is invalid: %v", i, err)
+			return fileErrorf(ErrCorruptFile, "vector row %d is invalid: %v", i, err)
 		}
 	}
 	return nil

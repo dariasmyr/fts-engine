@@ -5,6 +5,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 	"github.com/dariasmyr/fts-engine/v2/pkg/index/slicedradix"
 	"github.com/dariasmyr/fts-engine/v2/pkg/posting"
@@ -21,10 +23,10 @@ func TestBundleRestoreServiceRoundTrip(t *testing.T) {
 	svc := fts.New(idx, fts.WordKeys, fts.WithPipeline(pipeline), fts.WithScorer(fts.BM25()))
 	ctx := context.Background()
 
-	if err := svc.Index(ctx, fts.Document{ID: "doc-a", Fields: map[string]fts.FieldData{fts.DefaultField: {Text: "alpha beta"}}}); err != nil {
+	if err := svc.Index(ctx, document.Document{ID: "doc-a", Fields: map[string]document.FieldData{document.DefaultField: {Text: "alpha beta"}}}); err != nil {
 		t.Fatalf("Index(doc-a) error = %v", err)
 	}
-	if err := svc.Index(ctx, fts.Document{ID: "doc-b", Fields: map[string]fts.FieldData{fts.DefaultField: {Text: "alpha alpha"}}}); err != nil {
+	if err := svc.Index(ctx, document.Document{ID: "doc-b", Fields: map[string]document.FieldData{document.DefaultField: {Text: "alpha alpha"}}}); err != nil {
 		t.Fatalf("Index(doc-b) error = %v", err)
 	}
 	if !svc.Delete("doc-a") {
@@ -50,7 +52,7 @@ func TestBundleRestoreServiceRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadBundle() error = %v", err)
 	}
-	sealed, err := loaded.Fields[fts.DefaultField].Search("alpha")
+	sealed, err := loaded.Fields[document.DefaultField].Search("alpha")
 	if err != nil {
 		t.Fatalf("sealed Search(alpha) error = %v", err)
 	}
@@ -134,8 +136,8 @@ func TestBundleRestoreServicePreservesMultiFieldModeWithDefaultFieldOnly(t *test
 	svc := fts.NewMultiField(func(string) (fts.MutableIndex, error) {
 		return slicedradix.New(), nil
 	}, fts.WordKeys)
-	if err := svc.Index(context.Background(), fts.Document{ID: "doc-1", Fields: map[string]fts.Field{
-		fts.DefaultField: {Value: "default only"},
+	if err := svc.Index(context.Background(), document.Document{ID: "doc-1", Fields: map[string]document.FieldData{
+		document.DefaultField: {Value: "default only"},
 	}}); err != nil {
 		t.Fatalf("Index() error = %v", err)
 	}
@@ -160,10 +162,10 @@ func TestBundleRestoreServicePreservesMultiFieldModeWithDefaultFieldOnly(t *test
 func TestSaveServiceStoresPipelineIdentity(t *testing.T) {
 	pipeline := textproc.ObservabilityPipeline()
 	svc := fts.New(slicedradix.New(), fts.WordKeys, fts.WithPipeline(pipeline))
-	if err := svc.Index(context.Background(), fts.Document{
+	if err := svc.Index(context.Background(), document.Document{
 		ID: "doc-1",
-		Fields: map[string]fts.Field{
-			fts.DefaultField: {Value: "pipeline identity"},
+		Fields: map[string]document.FieldData{
+			document.DefaultField: {Value: "pipeline identity"},
 		},
 	}); err != nil {
 		t.Fatalf("Index() error = %v", err)
@@ -177,7 +179,7 @@ func TestSaveServiceStoresPipelineIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadBundle() error = %v", err)
 	}
-	if loaded.Pipelines[fts.DefaultField].Fingerprint == "" {
+	if loaded.Pipelines[document.DefaultField].Fingerprint == "" {
 		t.Fatalf("Pipelines = %+v, want fingerprint", loaded.Pipelines)
 	}
 	if _, err := segmentbundle.RestoreService(loaded, fts.WordKeys); err == nil {
@@ -209,13 +211,13 @@ func TestMultiFieldBundleRestoreServiceRoundTrip(t *testing.T) {
 	svc := fts.NewMultiField(factory, fts.WordKeys, fts.WithPipeline(pipeline), fts.WithScorer(fts.BM25()))
 	ctx := context.Background()
 
-	if err := svc.Index(ctx, fts.Document{ID: "doc-a", Fields: map[string]fts.FieldData{
+	if err := svc.Index(ctx, document.Document{ID: "doc-a", Fields: map[string]document.FieldData{
 		"title": {Text: "alpha title"},
 		"body":  {Text: "stale body"},
 	}}); err != nil {
 		t.Fatalf("Index(doc-a) error = %v", err)
 	}
-	if err := svc.Index(ctx, fts.Document{ID: "doc-b", Fields: map[string]fts.FieldData{
+	if err := svc.Index(ctx, document.Document{ID: "doc-b", Fields: map[string]document.FieldData{
 		"title": {Text: "fresh title"},
 		"body":  {Text: "alpha body"},
 	}}); err != nil {
@@ -294,7 +296,7 @@ func TestMultiFieldBundleStoresPerFieldPipelineIdentity(t *testing.T) {
 		fts.WithFieldPipelines(map[string]fts.Pipeline{"body": russian}),
 	)
 	ctx := context.Background()
-	if err := svc.Index(ctx, fts.Document{ID: "doc-1", Fields: map[string]fts.Field{
+	if err := svc.Index(ctx, document.Document{ID: "doc-1", Fields: map[string]document.FieldData{
 		"title": {Value: "running"},
 		"body":  {Value: "машины"},
 	}}); err != nil {
@@ -342,8 +344,8 @@ func TestBundleRejectsMismatchedKeyGenerator(t *testing.T) {
 	keyGenerator := func(token string) ([]string, error) { return []string{"prefix:" + token}, nil }
 	keyDescriptor := fts.NewKeyGeneratorDescriptor("prefix-keys", 1)
 	svc := fts.New(slicedradix.New(), keyGenerator, fts.WithKeyGeneratorDescriptor(keyDescriptor))
-	if err := svc.Index(context.Background(), fts.Document{ID: "doc-1", Fields: map[string]fts.FieldData{
-		fts.DefaultField: {Text: "alpha"},
+	if err := svc.Index(context.Background(), document.Document{ID: "doc-1", Fields: map[string]document.FieldData{
+		document.DefaultField: {Text: "alpha"},
 	}}); err != nil {
 		t.Fatalf("Index() error = %v", err)
 	}

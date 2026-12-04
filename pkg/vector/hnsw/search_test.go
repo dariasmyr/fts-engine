@@ -7,9 +7,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/hnswgraph"
 	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/hnswgraph"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
@@ -57,8 +57,37 @@ func TestSearchReportsVisitLimit(t *testing.T) {
 	if !result.Incomplete || result.Stats.Termination != TerminationVisitLimit {
 		t.Fatalf("termination = %q, incomplete = %t", result.Stats.Termination, result.Incomplete)
 	}
+	if s := result.Stats; s.ExpandedNodes != 1 || s.Level0ExpandedNodes != 1 || s.UpperExpandedNodes != 0 {
+		t.Fatalf("level-zero visit limit: %+v", s)
+	}
 	if result.Stats.VisitedNodes != 1 || result.Stats.DistanceComputations != 1 {
 		t.Fatalf("stats = %+v, want one visited node and distance computation", result.Stats)
+	}
+}
+
+func TestSearchReportsBothExpansionPhases(t *testing.T) {
+	values := make([][]float32, 64)
+	for i := range values {
+		values[i] = []float32{float32(i)}
+	}
+	vectors, err := store.New(1, vector.MetricL2Squared, values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx, err := Build(t.Context(), vectors, Config{
+		Build:  BuildConfig{MaxNeighbors: 4, EfConstruction: 16, Seed: 1},
+		Search: SearchConfig{EfSearch: 8, VisitLimit: 64},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := idx.Search(t.Context(), []float32{3}, 1, QueryConfig{VisitLimit: 64, EfSearch: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := r.Stats
+	if s.UpperExpandedNodes == 0 || s.Level0ExpandedNodes == 0 || s.ExpandedNodes != s.UpperExpandedNodes+s.Level0ExpandedNodes {
+		t.Fatalf("multi-level expansion counts: %+v", s)
 	}
 }
 

@@ -211,6 +211,16 @@ func TestValidateConfigAllowsSemanticCompaction(t *testing.T) {
 	}
 }
 
+func TestValidateCompactionModeAndThresholds(t *testing.T) {
+	for _, c := range []SemanticCompactionConfig{{Mode: "other"}, {Mode: "policy", MergeSegmentThreshold: 1}, {Mode: "policy", StaleRowThreshold: -1}, {Mode: "policy", MaxRebuildRows: -1}, {Mode: "full", MergeSegmentThreshold: 2}, {RetainGenerations: -1}} {
+		cfg := defaultConfig()
+		cfg.Semantic.Compaction = c
+		if validateConfig(&cfg) == nil {
+			t.Fatalf("accepted %+v", c)
+		}
+	}
+}
+
 func TestValidateConfigRejectsSemanticPersistenceOpenLimitBelowFileLimit(t *testing.T) {
 	cfg := defaultConfig()
 	cfg.Semantic.Persistence.MaxFileBytes = 2 << 30

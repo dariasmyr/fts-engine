@@ -10,7 +10,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 )
 
-func indexStateSize(value IndexMetadata, limits Config) (uint64, error) {
+func indexStateSize(value State, limits Config) (uint64, error) {
 	if len(value.Segments) > limits.MaxSegments {
 		return 0, record.CodecErrorf(record.ErrLimitExceeded, "state segment count %d exceeds limit %d", len(value.Segments), limits.MaxSegments)
 	}

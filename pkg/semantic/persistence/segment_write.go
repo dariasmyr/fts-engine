@@ -16,36 +16,42 @@ import (
 
 // putSegment reuses a matching ref from CURRENT or installs the segment using
 // content addressing. A zero candidate skips the identity probe.
-func (o *operation) putSegment(ctx context.Context, index *hnsw.Index, candidate manifestcodec.SegmentRef, known bool) (manifestcodec.SegmentRef, error) {
+func putSegment(ctx context.Context, layout layout, limits Limits, checkpoints checkpoints, index *hnsw.Index, candidate manifestcodec.SegmentRef, known bool) (manifestcodec.SegmentRef, error) {
 	if candidate.SegmentDirName != "" {
-		matches := known
-		if !known {
-			var err error
-			matches, err = o.matchesSegment(ctx, index, candidate)
-			if err != nil {
-				return manifestcodec.SegmentRef{}, err
-			}
+		matches, err := tryReuseSegment(ctx, layout, limits, checkpoints, index, candidate, known)
+		if err != nil {
+			return manifestcodec.SegmentRef{}, err
 		}
 		if matches {
-			checkpoints := o.settings.checkpoints
-			if err := checkpoints.before(ctx, checkpointVerifyReusedSegment); err != nil {
-				return manifestcodec.SegmentRef{}, err
-			}
-			// Skip per-segment sync only for objects referenced by CURRENT:
-			// their files and directory must already be durable on this filesystem.
-			// A matching hash proves integrity, not durability; a fresh copy may
-			// still be in the OS page cache.
-			if err := o.verifySegmentFiles(ctx, candidate, verifyOnly); err != nil {
-				return manifestcodec.SegmentRef{}, err
-			}
-			if err := checkpoints.after(checkpointVerifyReusedSegment); err != nil {
-				return manifestcodec.SegmentRef{}, err
-			}
 			return candidate, nil
 		}
 	}
+	return writeSegment(ctx, layout, limits, checkpoints, index)
+}
 
-	layout, checkpoints := o.layout, o.settings.checkpoints
+func tryReuseSegment(ctx context.Context, layout layout, limits Limits, checkpoints checkpoints, index *hnsw.Index, candidate manifestcodec.SegmentRef, known bool) (bool, error) {
+	if !known {
+		matches, err := matchesSegment(ctx, limits, checkpoints, index, candidate)
+		if err != nil || !matches {
+			return false, err
+		}
+	}
+	if err := checkpoints.before(ctx, checkpointVerifyReusedSegment); err != nil {
+		return false, err
+	}
+	// CURRENT references already-installed files: verify both hashes, without
+	// repeating their sync. A content-address collision takes the sync path below.
+	if err := verifySegmentFiles(ctx, layout, limits, candidate, verifyOnly); err != nil {
+		return false, err
+	}
+	if err := checkpoints.after(checkpointVerifyReusedSegment); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func writeSegment(ctx context.Context, layout layout, limits Limits, checkpoints checkpoints, index *hnsw.Index) (manifestcodec.SegmentRef, error) {
+
 	segmentTemp, err := os.MkdirTemp(layout.segments, ".tmp-seg-")
 	if err != nil {
 		return manifestcodec.SegmentRef{}, fmt.Errorf("semantic/persistence: create segment temp: %w", err)
@@ -63,7 +69,7 @@ func (o *operation) putSegment(ctx context.Context, index *hnsw.Index, candidate
 	if index == nil || index.Vectors() == nil {
 		return manifestcodec.SegmentRef{}, ErrCorrupt
 	}
-	vectorsRef, err := o.writeVectors(ctx, filepath.Join(segmentTemp, storedVectorsFileName), index.Vectors())
+	vectorsRef, err := writeVectors(ctx, limits, filepath.Join(segmentTemp, storedVectorsFileName), index.Vectors())
 	if err != nil {
 		return manifestcodec.SegmentRef{}, err
 	}
@@ -74,7 +80,7 @@ func (o *operation) putSegment(ctx context.Context, index *hnsw.Index, candidate
 	if err := checkpoints.before(ctx, checkpointWriteGraph); err != nil {
 		return manifestcodec.SegmentRef{}, err
 	}
-	graphRef, err := o.writeGraph(ctx, filepath.Join(segmentTemp, storedGraphFileName), index, vectorsRef)
+	graphRef, err := writeGraph(ctx, limits, filepath.Join(segmentTemp, storedGraphFileName), index, vectorsRef)
 	if err != nil {
 		return manifestcodec.SegmentRef{}, err
 	}
@@ -101,7 +107,7 @@ func (o *operation) putSegment(ctx context.Context, index *hnsw.Index, candidate
 		return manifestcodec.SegmentRef{}, err
 	}
 	if _, err := os.Lstat(storedPath); err == nil {
-		if err := o.verifyAndSyncExistingSegment(ctx, ref); err != nil {
+		if err := verifyAndSyncExistingSegment(ctx, layout, limits, ref); err != nil {
 			return manifestcodec.SegmentRef{}, err
 		}
 		if err := os.RemoveAll(segmentTemp); err != nil {
@@ -126,14 +132,14 @@ func (o *operation) putSegment(ctx context.Context, index *hnsw.Index, candidate
 }
 
 // Compute the refs when no physical identity has been confirmed.
-func (o *operation) matchesSegment(ctx context.Context, index *hnsw.Index, candidate manifestcodec.SegmentRef) (bool, error) {
-	if err := o.settings.checkpoints.before(ctx, checkpointIdentityProbe); err != nil {
+func matchesSegment(ctx context.Context, limits Limits, checkpoints checkpoints, index *hnsw.Index, candidate manifestcodec.SegmentRef) (bool, error) {
+	if err := checkpoints.before(ctx, checkpointIdentityProbe); err != nil {
 		return false, err
 	}
 	if index == nil || index.Vectors() == nil {
 		return false, ErrCorrupt
 	}
-	vectors, err := o.encodeVectors(ctx, io.Discard, index.Vectors())
+	vectors, err := encodeVectors(ctx, limits, io.Discard, index.Vectors())
 	if err != nil || vectors != candidate.VectorsFile {
 		return false, mapFormatError(err)
 	}
@@ -144,15 +150,15 @@ func (o *operation) matchesSegment(ctx context.Context, index *hnsw.Index, candi
 	return graph == candidate.GraphFile, nil
 }
 
-func (o *operation) verifyAndSyncExistingSegment(ctx context.Context, ref manifestcodec.SegmentRef) error {
-	if err := o.verifyAndSyncSegmentFiles(ctx, ref); err != nil {
+func verifyAndSyncExistingSegment(ctx context.Context, layout layout, limits Limits, ref manifestcodec.SegmentRef) error {
+	if err := verifySegmentFiles(ctx, layout, limits, ref, verifyAndSync); err != nil {
 		return err
 	}
-	return fsio.SyncDirectory(o.layout.segments)
+	return fsio.SyncDirectory(layout.segments)
 }
 
-func (o *operation) encodeVectors(ctx context.Context, writer io.Writer, source *store.Dense) (manifestcodec.FileRef, error) {
-	metadata, err := store.Write(ctx, writer, source, o.settings.limits.vectorFileLimits())
+func encodeVectors(ctx context.Context, limits Limits, writer io.Writer, source *store.Dense) (manifestcodec.FileRef, error) {
+	metadata, err := store.Write(ctx, writer, source, limits.vectorFileLimits())
 	return metadata.FileRef, err
 }
 
@@ -161,10 +167,10 @@ func encodeGraph(ctx context.Context, writer io.Writer, index *hnsw.Index, vecto
 	return metadata.FileRef, err
 }
 
-func (o *operation) writeVectors(ctx context.Context, path string, source *store.Dense) (manifestcodec.FileRef, error) {
-	limits := o.settings.limits
+func writeVectors(ctx context.Context, limits Limits, path string, source *store.Dense) (manifestcodec.FileRef, error) {
+
 	ref, err := writeFile(path, func(writer io.Writer) (manifestcodec.FileRef, error) {
-		return o.encodeVectors(ctx, writer, source)
+		return encodeVectors(ctx, limits, writer, source)
 	})
 	if err != nil {
 		return manifestcodec.FileRef{}, err
@@ -175,14 +181,14 @@ func (o *operation) writeVectors(ctx context.Context, path string, source *store
 	return ref, nil
 }
 
-func (o *operation) writeGraph(ctx context.Context, path string, index *hnsw.Index, vectors manifestcodec.FileRef) (manifestcodec.FileRef, error) {
+func writeGraph(ctx context.Context, limits Limits, path string, index *hnsw.Index, vectors manifestcodec.FileRef) (manifestcodec.FileRef, error) {
 	ref, err := writeFile(path, func(writer io.Writer) (manifestcodec.FileRef, error) {
 		return encodeGraph(ctx, writer, index, vectors)
 	})
 	if err != nil {
 		return manifestcodec.FileRef{}, err
 	}
-	limits := o.settings.limits
+
 	if ref.Size > limits.maxGraphFileBytes() {
 		return manifestcodec.FileRef{}, ErrLimitExceeded
 	}

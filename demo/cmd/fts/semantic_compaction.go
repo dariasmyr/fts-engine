@@ -32,7 +32,6 @@ type semanticCompactionMetrics struct {
 type semanticCompactionReport struct {
 	skipped        bool
 	compact        semanticCompactionMetrics
-	saveDuration   time.Duration
 	verifyDuration time.Duration
 	pruneDuration  time.Duration
 	totalDuration  time.Duration
@@ -54,107 +53,91 @@ func runSemanticCompaction(
 		return semanticCompactionReport{}, errors.New("semantic compaction requires an initialized index")
 	}
 
+	startedAt := time.Now()
 	stats := runtimeState.service.Statistics()
 	report := semanticCompactionReport{generation: runtimeState.generation}
-	if semanticIndexIsCompacted(stats) {
+	c := runtimeState.compaction
+	var policy *index.CompactionPolicy
+	if c.Mode == "policy" {
+		policy = &index.CompactionPolicy{MergeSegmentThreshold: c.MergeSegmentThreshold, StaleRowThreshold: c.StaleRowThreshold, MaxRebuildRows: c.MaxRebuildRows}
+		start := time.Now()
+		preview, err := runtimeState.service.SelectCompaction(ctx, *policy)
+		if err != nil {
+			return report, err
+		}
+		log.Info("Semantic policy preview", "preview_duration", time.Since(start), "segment_ids", preview.SegmentIDs, "live_rows", preview.LiveRows, "stale_rows", preview.StaleRows, "physical_rows", preview.LiveRows+preview.StaleRows)
+	}
+	if c.ProfilePath != "" {
+		var err error
+		report.bytesBefore, err = semanticPersistenceSize(runtimeState.persistencePath)
+		if err != nil {
+			return report, fmt.Errorf("measure semantic persistence before compaction: %w", err)
+		}
+	}
+	if policy == nil && semanticIndexIsCompacted(stats) {
 		report.skipped = true
+		report.compact.statsBefore, report.compact.statsAfter = stats, stats
 		log.Info("Skipping semantic compaction: index is already compacted",
 			"segments", stats.Segments,
 			"live_vectors", stats.LiveVectors,
 			"stale_vectors", stats.StaleVectors,
 			"generation", runtimeState.generation.ID,
 		)
-		if !runtimeState.compaction.Prune {
-			return report, nil
-		}
-		startedAt := time.Now()
-		var err error
-		report.bytesBefore, err = semanticPersistenceSize(runtimeState.persistencePath)
-		if err != nil {
-			return report, fmt.Errorf("measure semantic persistence before prune: %w", err)
-		}
-		if err := verifyAndPruneSemanticGenerations(ctx, runtimeState, stats, &report); err != nil {
-			return report, err
-		}
-		report.bytesAfter, err = semanticPersistenceSize(runtimeState.persistencePath)
-		if err != nil {
-			return report, fmt.Errorf("measure semantic persistence after prune: %w", err)
-		}
-		report.totalDuration = time.Since(startedAt)
-		log.Info("Semantic persistence pruning completed",
-			"generation", report.generation.ID,
-			"verify_duration", report.verifyDuration,
-			"prune_duration", report.pruneDuration,
-			"removed_generations", report.pruneResult.RemovedGenerations,
-			"removed_segment_objects", report.pruneResult.RemovedSegmentObjects,
-			"persisted_bytes_before", report.bytesBefore,
-			"persisted_bytes_after", report.bytesAfter,
+	} else {
+
+		config, _ := runtimeState.service.Config()
+		log.Info("Starting semantic compaction",
+			"segments", stats.Segments,
+			"live_vectors", stats.LiveVectors,
+			"physical_vectors", stats.PhysicalVectors,
+			"dimensions", config.Index.Dimensions,
 		)
-		return report, nil
+		stopHeartbeat := startSemanticCompactionHeartbeat(log)
+		metrics, err := measureSemanticCompaction(
+			ctx,
+			func(ctx context.Context) error {
+				generation, err := semanticpersist.CompactAndSaveService(ctx, runtimeState.persistencePath, runtimeState.service, semanticpersist.CompactAndSaveOptions{
+					Policy: policy,
+					SaveOptions: semanticpersist.SaveOptions{
+						Reuse: &runtimeState.reuse, ExpectedCurrentGeneration: &runtimeState.generation,
+						Limits: runtimeState.persistenceLimits,
+					},
+				})
+				if err == nil {
+					if generation.ID == 0 {
+						report.skipped = true
+					} else {
+						runtimeState.generation = generation
+						report.generation = generation
+					}
+				}
+				return err
+			},
+			runtimeState.service.Statistics,
+			runtimeState.compaction.ProfilePath,
+		)
+		stopHeartbeat()
+		report.compact = metrics
+		if err != nil {
+			return report, fmt.Errorf("compact and save semantic index: %w", runtimeState.resolveSaveError(ctx, err))
+		}
+		if report.skipped {
+			log.Info("Skipping semantic maintenance: no range met the active thresholds and rebuild cap", "last_known_generation", report.generation.ID)
+		}
 	}
-
-	var err error
-	report.bytesBefore, err = semanticPersistenceSize(runtimeState.persistencePath)
-	if err != nil {
-		return report, fmt.Errorf("measure semantic persistence before compaction: %w", err)
-	}
-
-	config, _ := runtimeState.service.Config()
-	log.Info("Starting semantic compaction",
-		"segments", stats.Segments,
-		"live_vectors", stats.LiveVectors,
-		"physical_vectors", stats.PhysicalVectors,
-		"dimensions", config.Index.Dimensions,
-	)
-	stopHeartbeat := startSemanticCompactionHeartbeat(log)
-	startedAt := time.Now()
-	metrics, err := measureSemanticCompaction(
-		ctx,
-		func(ctx context.Context) error { return runtimeState.service.Compact(ctx) },
-		runtimeState.service.Statistics,
-		runtimeState.compaction.ProfilePath,
-	)
-	stopHeartbeat()
-	report.compact = metrics
-	if err != nil {
-		return report, fmt.Errorf("compact semantic index: %w", err)
-	}
-	log.Info("Semantic compaction completed",
-		"duration", metrics.duration,
-		"segments_before", metrics.statsBefore.Segments,
-		"segments_after", metrics.statsAfter.Segments,
-		"allocated_bytes", metrics.allocated,
-		"post_gc_heap_bytes", metrics.postGCHeap,
-		"gc_cycles", metrics.gcCycles,
-	)
-
-	saveStartedAt := time.Now()
-	generation, saveErr := semanticpersist.SaveService(
-		ctx,
-		runtimeState.persistencePath,
-		runtimeState.service,
-		semanticpersist.SaveOptions{
-			Reuse:                     &runtimeState.reuse,
-			ExpectedCurrentGeneration: &runtimeState.generation,
-			Limits:                    runtimeState.persistenceLimits,
-		},
-	)
-	report.saveDuration = time.Since(saveStartedAt)
-	if saveErr != nil {
-		return report, fmt.Errorf("save compacted semantic index: %w", saveErr)
-	}
-	runtimeState.generation = generation
-	report.generation = generation
 
 	if runtimeState.compaction.Prune {
-		if err := verifyAndPruneSemanticGenerations(ctx, runtimeState, metrics.statsAfter, &report); err != nil {
+		if err := verifyAndPruneSemanticGenerations(ctx, runtimeState, report.compact.statsAfter, &report); err != nil {
 			return report, err
 		}
 	}
 
-	report.bytesAfter, err = semanticPersistenceSize(runtimeState.persistencePath)
-	if err != nil {
-		return report, fmt.Errorf("measure semantic persistence after compaction: %w", err)
+	if c.ProfilePath != "" {
+		var err error
+		report.bytesAfter, err = semanticPersistenceSize(runtimeState.persistencePath)
+		if err != nil {
+			return report, fmt.Errorf("measure semantic persistence after compaction: %w", err)
+		}
 	}
 	report.totalDuration = time.Since(startedAt)
 	logSemanticCompactionReport(log, runtimeState, report)
@@ -185,7 +168,7 @@ func verifyAndPruneSemanticGenerations(
 		ctx,
 		runtimeState.persistencePath,
 		semanticpersist.PruneOptions{
-			RetainGenerations: 1,
+			RetainGenerations: max(1, runtimeState.compaction.RetainGenerations),
 			Limits:            runtimeState.persistenceLimits,
 		},
 	)
@@ -264,10 +247,15 @@ func measureSemanticCompaction(
 	profilePath string,
 ) (semanticCompactionMetrics, error) {
 	metrics := semanticCompactionMetrics{statsBefore: statistics()}
-	if profilePath != "" {
-		if err := os.MkdirAll(profilePath, 0o755); err != nil {
-			return metrics, fmt.Errorf("create compaction profile directory: %w", err)
-		}
+	if profilePath == "" {
+		start := time.Now()
+		err := compact(ctx)
+		metrics.duration = time.Since(start)
+		metrics.statsAfter = statistics()
+		return metrics, err
+	}
+	if err := os.MkdirAll(profilePath, 0o755); err != nil {
+		return metrics, fmt.Errorf("create compaction profile directory: %w", err)
 	}
 
 	runtime.GC()
@@ -299,15 +287,12 @@ func measureSemanticCompaction(
 	runtime.ReadMemStats(&postGC)
 	metrics.postGCHeap = postGC.HeapAlloc
 	if err := writeMemoryProfiles(profilePath); err != nil {
-		return metrics, errors.Join(stopProfileErr, err)
+		return metrics, errors.Join(compactErr, stopProfileErr, err)
 	}
 	return metrics, errors.Join(compactErr, stopProfileErr)
 }
 
 func startCPUProfile(profilePath string) (func() error, error) {
-	if profilePath == "" {
-		return func() error { return nil }, nil
-	}
 	file, err := os.Create(filepath.Join(profilePath, "cpu.pprof"))
 	if err != nil {
 		return nil, fmt.Errorf("create compaction CPU profile: %w", err)
@@ -325,9 +310,6 @@ func startCPUProfile(profilePath string) (func() error, error) {
 }
 
 func writeMemoryProfiles(profilePath string) error {
-	if profilePath == "" {
-		return nil
-	}
 	if err := writeProfile(filepath.Join(profilePath, "allocs.pprof"), pprof.Lookup("allocs")); err != nil {
 		return err
 	}
@@ -356,21 +338,19 @@ func logSemanticCompactionReport(
 	report semanticCompactionReport,
 ) {
 	metrics := report.compact
+	if runtimeState.compaction.ProfilePath != "" {
+		log = log.With("profile_path", runtimeState.compaction.ProfilePath, "persisted_bytes_before", report.bytesBefore, "persisted_bytes_after", report.bytesAfter)
+		if metrics.duration != 0 {
+			log = log.With("allocated_bytes", metrics.allocated, "mallocs", metrics.mallocs, "frees", metrics.frees, "heap_before_bytes", metrics.heapBefore, "heap_after_bytes", metrics.heapAfter, "post_gc_heap_bytes", metrics.postGCHeap, "gc_cycles", metrics.gcCycles, "gc_pause", metrics.gcPause)
+		}
+	}
 	log.Info("Semantic compaction summary",
 		"path", runtimeState.persistencePath,
-		"compaction_duration", metrics.duration,
-		"save_duration", report.saveDuration,
+		"durable_compact_and_save_duration", metrics.duration,
+		"mode", runtimeState.compaction.Mode, "skipped", report.skipped,
 		"verify_duration", report.verifyDuration,
 		"prune_duration", report.pruneDuration,
 		"total_duration", report.totalDuration,
-		"allocated_bytes", metrics.allocated,
-		"mallocs", metrics.mallocs,
-		"frees", metrics.frees,
-		"heap_before_bytes", metrics.heapBefore,
-		"heap_after_bytes", metrics.heapAfter,
-		"post_gc_heap_bytes", metrics.postGCHeap,
-		"gc_cycles", metrics.gcCycles,
-		"gc_pause", metrics.gcPause,
 		"segments_before", metrics.statsBefore.Segments,
 		"segments_after", metrics.statsAfter.Segments,
 		"physical_vectors_before", metrics.statsBefore.PhysicalVectors,
@@ -378,11 +358,8 @@ func logSemanticCompactionReport(
 		"live_vectors", metrics.statsAfter.LiveVectors,
 		"stale_vectors_before", metrics.statsBefore.StaleVectors,
 		"stale_vectors_after", metrics.statsAfter.StaleVectors,
-		"persisted_bytes_before", report.bytesBefore,
-		"persisted_bytes_after", report.bytesAfter,
 		"generation", report.generation.ID,
 		"removed_generations", report.pruneResult.RemovedGenerations,
 		"removed_segment_objects", report.pruneResult.RemovedSegmentObjects,
-		"profile_path", runtimeState.compaction.ProfilePath,
 	)
 }

@@ -7,7 +7,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
-func BenchmarkBuildMatrixCosineBatchLarge(b *testing.B) {
+func BenchmarkBuildDenseCosineBatchLarge(b *testing.B) {
 	const (
 		rows       = 10_000
 		dimensions = 768

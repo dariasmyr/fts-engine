@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 )
 
@@ -26,8 +28,8 @@ func TestLoadSegmentDataRejectsInvalidPipelineMetadata(t *testing.T) {
 		wantRebuildRequired bool
 	}{
 		{name: "missing", version: segmentManifestVersion, pipelines: nil},
-		{name: "malformed", version: segmentManifestVersion, pipelines: map[string]fts.PipelineDescriptor{fts.DefaultField: {Name: valid.Name, Fingerprint: "invalid"}}},
-		{name: "legacy fingerprint", version: segmentManifestVersion, wantRebuildRequired: true, pipelines: map[string]fts.PipelineDescriptor{fts.DefaultField: {Name: valid.Name, Fingerprint: legacyPipelineFingerprint(valid.Name, 1)}}},
+		{name: "malformed", version: segmentManifestVersion, pipelines: map[string]fts.PipelineDescriptor{document.DefaultField: {Name: valid.Name, Fingerprint: "invalid"}}},
+		{name: "legacy fingerprint", version: segmentManifestVersion, wantRebuildRequired: true, pipelines: map[string]fts.PipelineDescriptor{document.DefaultField: {Name: valid.Name, Fingerprint: legacyPipelineFingerprint(valid.Name, 1)}}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -38,7 +40,7 @@ func TestLoadSegmentDataRejectsInvalidPipelineMetadata(t *testing.T) {
 			}
 			manifest := segmentManifest{
 				Version:   test.version,
-				Fields:    []segmentFieldMeta{{FieldName: fts.DefaultField, FileName: "field.ftse.fidx"}},
+				Fields:    []segmentFieldMeta{{FieldName: document.DefaultField, FileName: "field.ftse.fidx"}},
 				Pipelines: test.pipelines,
 			}
 			if err := gob.NewEncoder(file).Encode(manifest); err != nil {
@@ -70,7 +72,7 @@ func TestLoadSegmentDataRejectsLegacyAnalyzerManifest(t *testing.T) {
 	fixture := legacySegmentManifestFixture{
 		Version: segmentManifestVersion - 1,
 		Analyzers: map[string]legacyAnalyzerDescriptorFixture{
-			fts.DefaultField: {Name: "default", Fingerprint: legacyPipelineFingerprint("default", 1), FingerprintScheme: 1},
+			document.DefaultField: {Name: "default", Fingerprint: legacyPipelineFingerprint("default", 1), FingerprintScheme: 1},
 		},
 	}
 	if err := gob.NewEncoder(file).Encode(fixture); err != nil {

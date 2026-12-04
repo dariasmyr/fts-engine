@@ -75,14 +75,14 @@ func TestStandardConstructionRepairsOnlyObservedDisconnection(t *testing.T) {
 	for i := range rows {
 		rows[i] = []float32{1, 1}
 	}
-	matrix, err := store.New(spec.Dimensions(), spec.Metric(), rows)
+	dense, err := store.New(spec.Dimensions(), spec.Metric(), rows)
 	if err != nil {
 		t.Fatal(err)
 	}
 	b := newBuildState(
 		BuildConfig{MaxNeighbors: 2, EfConstruction: 16, Seed: 1},
 		spec,
-		matrix,
+		dense,
 		vectorCount,
 	)
 	for range vectorCount {
@@ -262,7 +262,7 @@ func TestBuildHandlesEmptyAndSingleNodeConnectivity(t *testing.T) {
 		Search: SearchConfig{EfSearch: 4, VisitLimit: 4},
 	}
 	for _, values := range [][]float32{nil, {1}} {
-		store, err := newCanonicalTestMatrix(spec.Dimensions(), spec.Metric(), values)
+		store, err := newCanonicalTestDense(spec.Dimensions(), spec.Metric(), values)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -287,14 +287,14 @@ func newConnectivityTestBuilder(
 	if err != nil {
 		t.Fatal(err)
 	}
-	matrix, err := newCanonicalTestMatrix(spec.Dimensions(), spec.Metric(), values)
+	dense, err := newCanonicalTestDense(spec.Dimensions(), spec.Metric(), values)
 	if err != nil {
 		t.Fatal(err)
 	}
 	b := newBuildState(
 		BuildConfig{MaxNeighbors: maxNeighbors, EfConstruction: max(1, maxNeighbors), Seed: 1},
 		spec,
-		matrix,
+		dense,
 		len(values),
 	)
 	for owner, nodeLinks := range links {
@@ -320,7 +320,7 @@ func buildNeighborsFromOrdinals(b *buildState, owner nodeOrdinal, nodes []nodeOr
 	for i, node := range nodes {
 		neighbors[i] = buildNeighbor{
 			node:     node,
-			distance: b.distanceNodes(owner, node),
+			distance: distanceNodes(b.vectors, owner, node),
 		}
 	}
 	return neighbors
@@ -346,7 +346,7 @@ func assertMutableGraphReachable(t *testing.T, b *buildState) {
 	for owner, mutable := range b.graph.nodes {
 		for level, links := range mutable.links {
 			for _, neighbor := range links {
-				want := b.distanceNodes(nodeOrdinal(owner), neighbor.node)
+				want := distanceNodes(b.vectors, nodeOrdinal(owner), neighbor.node)
 				if neighbor.distance != want {
 					t.Fatalf(
 						"node %d level %d neighbor %d distance = %v, want %v",

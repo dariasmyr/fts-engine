@@ -20,14 +20,14 @@ func TestWithStorageOperationPreparesValidatesAndReleases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := withOperationResult(root, prepareLayout, settings, func(operation *operation) (int, error) {
+	result, err := withLockedDirectory(root, createIfMissing, settings, func(operation *lockedDirectory) (int, error) {
 		if !operation.rootCreated {
 			t.Fatal("rootCreated = false on first prepare")
 		}
 		if err := operation.layout.validate(); err != nil {
 			t.Fatalf("prepared layout validation: %v", err)
 		}
-		if got := operation.settings.limits; got != settings.limits {
+		if got := operation.limits; got != settings.limits {
 			t.Fatalf("operation limits = %+v, want %+v", got, settings.limits)
 		}
 		return 42, nil
@@ -40,7 +40,7 @@ func TestWithStorageOperationPreparesValidatesAndReleases(t *testing.T) {
 	}
 
 	callbackErr := errors.New("callback failed")
-	err = withOperation(root, existing, settings, func(operation *operation) error {
+	err = withTestLock(root, requireExisting, settings, func(operation *lockedDirectory) error {
 		if operation.rootCreated {
 			t.Fatal("rootCreated = true for existing layout")
 		}
@@ -50,7 +50,7 @@ func TestWithStorageOperationPreparesValidatesAndReleases(t *testing.T) {
 		t.Fatalf("operation error = %v, want callback error", err)
 	}
 
-	if err := withOperation(root, existing, settings, func(*operation) error { return nil }); err != nil {
+	if err := withTestLock(root, requireExisting, settings, func(*lockedDirectory) error { return nil }); err != nil {
 		t.Fatalf("operation after callback error: %v", err)
 	}
 }
@@ -63,7 +63,7 @@ func TestWithStorageOperationRejectsLockedStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := withOperation(root, prepareLayout, settings, func(*operation) error { return nil }); err != nil {
+	if err := withTestLock(root, createIfMissing, settings, func(*lockedDirectory) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	lock, err := acquireOperationLock(newLayout(root).lock)
@@ -72,7 +72,7 @@ func TestWithStorageOperationRejectsLockedStore(t *testing.T) {
 	}
 	defer lock.Close()
 
-	err = withOperation(root, existing, settings, func(*operation) error {
+	err = withTestLock(root, requireExisting, settings, func(*lockedDirectory) error {
 		t.Fatal("callback ran while store was locked")
 		return nil
 	})
@@ -88,39 +88,51 @@ func TestWithStorageOperationRejectsInvalidSetup(t *testing.T) {
 		name string
 		root string
 		mode layoutMode
-		run  func(*operation) error
+		run  func(*lockedDirectory) error
 	}{
-		{name: "empty root", mode: prepareLayout, run: func(*operation) error { return nil }},
-		{name: "nil callback", root: t.TempDir(), mode: prepareLayout},
-		{name: "invalid mode", root: t.TempDir(), mode: layoutMode(255), run: func(*operation) error { return nil }},
+		{name: "empty root", mode: createIfMissing, run: func(*lockedDirectory) error { return nil }},
+		{name: "nil callback", root: t.TempDir(), mode: createIfMissing},
+		{name: "invalid mode", root: t.TempDir(), mode: layoutMode(255), run: func(*lockedDirectory) error { return nil }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if err := withOperation(tt.root, tt.mode, settings{}, tt.run); !errors.Is(err, ErrCorrupt) {
+			if err := withTestLock(tt.root, tt.mode, settings{}, tt.run); !errors.Is(err, ErrCorrupt) {
 				t.Fatalf("operation error = %v, want ErrCorrupt", err)
 			}
 		})
 	}
 }
 
-func TestStorageOperationMapsCloseErrorAfterStoragePublish(t *testing.T) {
-	t.Parallel()
+func withTestLock(dst string, mode layoutMode, cfg settings, run func(*lockedDirectory) error) error {
+	var callback func(*lockedDirectory) (struct{}, error)
+	if run != nil {
+		callback = func(op *lockedDirectory) (struct{}, error) { return struct{}{}, run(op) }
+	}
+	_, err := withLockedDirectory(dst, mode, cfg, callback)
+	return err
+}
 
+type failingLock struct{ err error }
+
+func (l failingLock) Close() error { return l.err }
+
+func TestReleasePreservesCloseErrorAndPublicationStatus(t *testing.T) {
 	closeErr := errors.New("close failed")
-	operation := &operation{}
-	if err := operation.mapCloseError(nil, closeErr); !errors.Is(err, closeErr) {
-		t.Fatalf("close error before publish = %v, want original error", err)
+	op := &lockedDirectory{}
+	if err := op.release(failingLock{closeErr}, nil); !errors.Is(err, closeErr) || errors.Is(err, ErrIndeterminate) {
+		t.Fatal(err)
 	}
-	operation.publishedToStorage = true
-	if err := operation.mapCloseError(nil, closeErr); !errors.Is(err, ErrIndeterminate) {
-		t.Fatalf("close error after publish = %v, want ErrIndeterminate", err)
+	op.currentReplaced = true
+	if err := op.release(failingLock{closeErr}, nil); !errors.Is(err, ErrIndeterminate) {
+		t.Fatal(err)
 	}
-	if err := operation.mapCloseError(nil, nil); err != nil {
-		t.Fatalf("successful close after publish = %v, want nil", err)
+	if err := op.release(failingLock{}, nil); err != nil {
+		t.Fatal(err)
 	}
-	if err := operation.mapCloseError(indeterminateError(errors.New("sync failed")), closeErr); err != closeErr {
-		t.Fatalf("close error when publish is already indeterminate = %v, want original error", err)
+	syncErr := indeterminateError(errors.New("sync failed"))
+	if err := op.release(failingLock{closeErr}, syncErr); !errors.Is(err, syncErr) || !errors.Is(err, closeErr) {
+		t.Fatal(err)
 	}
 }
 
@@ -138,14 +150,14 @@ func TestReplaceCurrentDoesNotRunSaveCheckpoints(t *testing.T) {
 	}
 	settings.checkpoints = newCheckpoints(fail, fail)
 	head := currentcodec.Current{GenerationID: 1, ManifestHash: [32]byte{1}}
-	err = withOperation(filepath.Join(t.TempDir(), "store"), prepareLayout, settings, func(op *operation) error {
+	err = withTestLock(filepath.Join(t.TempDir(), "store"), createIfMissing, settings, func(op *lockedDirectory) error {
 		if err := op.replaceCurrent(ctx, head); err != nil {
 			return err
 		}
-		if !op.publishedToStorage {
+		if !op.currentReplaced {
 			t.Fatal("successful replace did not mark the operation as published")
 		}
-		got, err := op.readCurrent(ctx)
+		got, err := readCurrent(ctx, op.layout, op.limits)
 		if err == nil && got != head {
 			t.Fatalf("CURRENT head = %+v, want %+v", got, head)
 		}

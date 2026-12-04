@@ -54,11 +54,11 @@ func New(vectors [][]float32, dimensions int, metric vector.Metric, maxK int) (*
 	if err != nil {
 		return nil, err
 	}
-	return NewFromMatrix(store, maxK)
+	return NewFromDense(store, maxK)
 }
 
-// NewFromMatrix constructs a Searcher over an immutable in-memory matrix.
-func NewFromMatrix(store *store.Dense, maxK int) (*Searcher, error) {
+// NewFromDense constructs a Searcher over an immutable in-memory matrix.
+func NewFromDense(store *store.Dense, maxK int) (*Searcher, error) {
 	if store == nil {
 		return nil, ErrInvalidOptions
 	}

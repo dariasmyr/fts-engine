@@ -28,12 +28,12 @@ func TestNewCopiesCompleteVectorSet(t *testing.T) {
 	}
 }
 
-func TestNewFromMatrix(t *testing.T) {
+func TestNewFromDense(t *testing.T) {
 	store, err := store.New(2, vector.MetricCosine, [][]float32{{1, 0}, {0, 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	searcher, err := exact.NewFromMatrix(store, 2)
+	searcher, err := exact.NewFromDense(store, 2)
 	if err != nil {
 		t.Fatal(err)
 	}

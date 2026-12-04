@@ -7,39 +7,45 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 type serviceTestEncoder struct {
+	onQuery            func()
 	value              []float32
 	documentCalls      int
 	queryCalls         int
 	queryDocumentCalls int
 }
 
-func (e *serviceTestEncoder) EncodeDocument(_ context.Context, document fts.Document) ([]index.ChunkEmbedding, error) {
+func (e *serviceTestEncoder) EncodeDocument(_ context.Context, doc document.Document) ([]index.ChunkEmbedding, error) {
 	e.documentCalls++
-	return e.encoded(document.ID), nil
+	return e.encoded(doc.ID), nil
 }
 
 func (e *serviceTestEncoder) EncodeQuery(_ context.Context, _ string) ([][]float32, error) {
 	e.queryCalls++
+	if e.onQuery != nil {
+		e.onQuery()
+	}
 	return [][]float32{append([]float32(nil), e.value...)}, nil
 }
 
-func (e *serviceTestEncoder) EncodeQueryDocument(_ context.Context, _ fts.Document) ([][]float32, error) {
+func (e *serviceTestEncoder) EncodeQueryDocument(_ context.Context, _ document.Document) ([][]float32, error) {
 	e.queryDocumentCalls++
 	return [][]float32{append([]float32(nil), e.value...)}, nil
 }
 
-func (e *serviceTestEncoder) encoded(docID fts.DocID) []index.ChunkEmbedding {
+func (e *serviceTestEncoder) encoded(docID document.ID) []index.ChunkEmbedding {
 	return []index.ChunkEmbedding{{
-		Ref:       index.Ref{ID: "whole", DocID: docID, Field: fts.DefaultField, EndByte: 1},
+		Ref:       index.Ref{ID: "whole", DocID: docID, Field: document.DefaultField, EndByte: 1},
 		Embedding: append([]float32(nil), e.value...),
 	}}
 }
@@ -58,10 +64,10 @@ func TestServiceUsesSeparateDocumentAndQueryEncoders(t *testing.T) {
 	if config, ok := service.Config(); ok || config != (Config{}) {
 		t.Fatalf("Config() = %+v, %v; want unavailable", config, ok)
 	}
-	if err := service.AddDocument(t.Context(), fts.Document{ID: "doc", Fields: map[string]fts.FieldData{"body": {Text: "doc"}}}); err != nil {
+	if err := service.AddDocument(t.Context(), document.Document{ID: "doc", Fields: map[string]document.FieldData{"body": {Text: "doc"}}}); err != nil {
 		t.Fatal(err)
 	}
-	pending, err := service.Search(t.Context(), "query", 1)
+	pending, err := service.Search(t.Context(), "query", 1, index.QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,10 +77,10 @@ func TestServiceUsesSeparateDocumentAndQueryEncoders(t *testing.T) {
 	if err := service.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.SearchDocuments(t.Context(), fts.Document{ID: "query", Fields: map[string]fts.FieldData{"body": {Text: "query"}}}, 1); err != nil {
+	if _, err := service.SearchDocument(t.Context(), document.Document{ID: "query", Fields: map[string]document.FieldData{"body": {Text: "query"}}}, 1, index.QueryConfig{}); err != nil {
 		t.Fatal(err)
 	}
-	committed, err := service.Search(t.Context(), "query", 1)
+	committed, err := service.Search(t.Context(), "query", 1, index.QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +97,30 @@ func TestServiceUsesSeparateDocumentAndQueryEncoders(t *testing.T) {
 	}
 }
 
+func TestSearchSeesCommitDuringEncoding(t *testing.T) {
+	idx, err := index.New(serviceTestConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoder := &serviceTestEncoder{value: []float32{1, 0}}
+	svc, err := NewService(idx, encoder, encoder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := idx.AddDocument(t.Context(), "new", encoder.encoded("new")); err != nil {
+		t.Fatal(err)
+	}
+	encoder.onQuery = func() {
+		if err := idx.Commit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := svc.Search(t.Context(), "query", 1, index.QueryConfig{})
+	if err != nil || len(got.Hits) != 1 || got.Hits[0].DocID != "new" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+}
+
 func TestServiceValidatesSearchBeforeEncoding(t *testing.T) {
 	t.Parallel()
 
@@ -104,11 +134,11 @@ func TestServiceValidatesSearchBeforeEncoding(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := service.SearchWithConfig(t.Context(), "query", 3, index.QueryConfig{}); err == nil {
-		t.Fatal("SearchWithConfig() with excessive result count returned nil error")
+	if _, err := service.Search(t.Context(), "query", 3, index.QueryConfig{}); err == nil {
+		t.Fatal("Search() with excessive result count returned nil error")
 	}
-	if _, err := service.SearchWithConfig(t.Context(), "query", 1, index.QueryConfig{CandidateChunks: 9}); err == nil {
-		t.Fatal("SearchWithConfig() with excessive candidate budget returned nil error")
+	if _, err := service.Search(t.Context(), "query", 1, index.QueryConfig{CandidateChunks: 9}); err == nil {
+		t.Fatal("Search() with excessive candidate budget returned nil error")
 	}
 	if encoder.queryCalls != 0 {
 		t.Fatalf("query encoder calls = %d, want 0", encoder.queryCalls)
@@ -128,8 +158,8 @@ func TestServiceSavesDetachedCommittedState(t *testing.T) {
 	if service.Index() != idx {
 		t.Fatal("Index() did not return the index supplied to NewService")
 	}
-	if err := service.AddDocument(t.Context(), fts.Document{
-		ID: "doc", Fields: map[string]fts.FieldData{fts.DefaultField: {Text: "x"}},
+	if err := service.AddDocument(t.Context(), document.Document{
+		ID: "doc", Fields: map[string]document.FieldData{document.DefaultField: {Text: "x"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -167,8 +197,8 @@ func TestServiceDocumentIDsUsesCommittedView(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	document := fts.Document{ID: "doc", Fields: map[string]fts.FieldData{fts.DefaultField: {Text: "x"}}}
-	if err := service.AddDocument(t.Context(), document); err != nil {
+	doc := document.Document{ID: "doc", Fields: map[string]document.FieldData{document.DefaultField: {Text: "x"}}}
+	if err := service.AddDocument(t.Context(), doc); err != nil {
 		t.Fatal(err)
 	}
 	ids, err := service.DocumentIDs(t.Context())
@@ -185,8 +215,8 @@ func TestServiceDocumentIDsUsesCommittedView(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ids) != 1 || ids[0] != document.ID {
-		t.Fatalf("DocumentIDs() after Commit = %v, want [%s]", ids, document.ID)
+	if len(ids) != 1 || ids[0] != doc.ID {
+		t.Fatalf("DocumentIDs() after Commit = %v, want [%s]", ids, doc.ID)
 	}
 }
 
@@ -200,8 +230,8 @@ func TestServiceCommitPreservesPendingOnCallbackFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := service.AddDocument(t.Context(), fts.Document{
-		ID: "doc", Fields: map[string]fts.FieldData{fts.DefaultField: {Text: "x"}},
+	if err := service.AddDocument(t.Context(), document.Document{
+		ID: "doc", Fields: map[string]document.FieldData{document.DefaultField: {Text: "x"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +248,7 @@ func TestServiceCommitPreservesPendingOnCallbackFailure(t *testing.T) {
 	if _, err := service.Snapshot(t.Context()); !errors.Is(err, index.ErrPendingMutations) {
 		t.Fatalf("Snapshot() error = %v, want ErrPendingMutations", err)
 	}
-	result, err := service.Search(t.Context(), "query", 1)
+	result, err := service.Search(t.Context(), "query", 1, index.QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +262,7 @@ func TestServiceCommitPreservesPendingOnCallbackFailure(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	result, err = service.Search(t.Context(), "query", 1)
+	result, err = service.Search(t.Context(), "query", 1, index.QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,12 +289,12 @@ func TestNewIndexesCommitsAndSearchesText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := service.AddDocument(t.Context(), fts.Document{
-		ID: "doc", Fields: map[string]fts.FieldData{fts.DefaultField: {Text: "document text"}},
+	if err := service.AddDocument(t.Context(), document.Document{
+		ID: "doc", Fields: map[string]document.FieldData{document.DefaultField: {Text: "document text"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	pending, err := service.Search(t.Context(), "query text", 1)
+	pending, err := service.Search(t.Context(), "query text", 1, index.QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +304,7 @@ func TestNewIndexesCommitsAndSearchesText(t *testing.T) {
 	if err := service.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	result, err := service.Search(t.Context(), "query text", 1)
+	result, err := service.Search(t.Context(), "query text", 1, index.QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +398,7 @@ func TestNewSplitsQueriesWithDocumentSplitter(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := service.Search(t.Context(), "abcdefghij", 1); err != nil {
+	if _, err := service.Search(t.Context(), "abcdefghij", 1, index.QueryConfig{}); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"query: abcd", "query: defg", "query: ghij"}
@@ -387,7 +417,7 @@ func TestQueryConfigIsRequestLocal(t *testing.T) {
 	if !ok {
 		t.Fatal("Config() unavailable")
 	}
-	_, _ = service.SearchWithConfig(t.Context(), "query", 1, index.QueryConfig{CandidateChunks: 10})
+	_, _ = service.Search(t.Context(), "query", 1, index.QueryConfig{CandidateChunks: 10})
 	after, ok := service.Config()
 	if !ok || after != before {
 		t.Fatal("request-local query config changed static semantic config")
@@ -406,12 +436,12 @@ func TestNewBoundsAutomaticallySplitQueries(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = service.Search(t.Context(), "abcdefghij", 1)
+	_, err = service.Search(t.Context(), "abcdefghij", 1, index.QueryConfig{})
 	if !errors.Is(err, encoding.ErrInputLimitExceeded) {
 		t.Fatalf("Search() chunk-limit error = %v, want ErrInputLimitExceeded", err)
 	}
 
-	_, err = service.Search(t.Context(), strings.Repeat("a", int(defaultMaxSourceBytes)+1), 1)
+	_, err = service.Search(t.Context(), strings.Repeat("a", int(defaultMaxSourceBytes)+1), 1, index.QueryConfig{})
 	if !errors.Is(err, encoding.ErrInputLimitExceeded) {
 		t.Fatalf("Search() source-limit error = %v, want ErrInputLimitExceeded", err)
 	}
@@ -431,8 +461,8 @@ func TestNewPreservesProviderAndContextErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = service.AddDocument(t.Context(), fts.Document{
-		ID: "doc", Fields: map[string]fts.FieldData{fts.DefaultField: {Text: "text"}},
+	err = service.AddDocument(t.Context(), document.Document{
+		ID: "doc", Fields: map[string]document.FieldData{document.DefaultField: {Text: "text"}},
 	})
 	if !errors.Is(err, providerError) {
 		t.Fatalf("AddDocument() error = %v, want provider error", err)
@@ -440,7 +470,7 @@ func TestNewPreservesProviderAndContextErrors(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := service.Search(ctx, "query", 1); !errors.Is(err, context.Canceled) {
+	if _, err := service.Search(ctx, "query", 1, index.QueryConfig{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Search() error = %v, want context canceled", err)
 	}
 }
@@ -448,18 +478,18 @@ func TestNewPreservesProviderAndContextErrors(t *testing.T) {
 func TestServiceRejectsMalformedMetadataBeforeEmbedding(t *testing.T) {
 	invalidUTF8 := string([]byte{0xff})
 	tests := []struct {
-		name     string
-		document fts.Document
+		name string
+		doc  document.Document
 	}{
 		{
 			name: "document ID",
-			document: fts.Document{ID: fts.DocID(invalidUTF8), Fields: map[string]fts.FieldData{
+			doc: document.Document{ID: document.ID(invalidUTF8), Fields: map[string]document.FieldData{
 				"body": {Text: "text"},
 			}},
 		},
 		{
 			name: "field",
-			document: fts.Document{ID: "doc", Fields: map[string]fts.FieldData{
+			doc: document.Document{ID: "doc", Fields: map[string]document.FieldData{
 				invalidUTF8: {Text: "text"},
 			}},
 		},
@@ -480,7 +510,7 @@ func TestServiceRejectsMalformedMetadataBeforeEmbedding(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := semanticService.AddDocument(t.Context(), tt.document); !errors.Is(err, encoding.ErrInvalidDocument) {
+			if err := semanticService.AddDocument(t.Context(), tt.doc); !errors.Is(err, encoding.ErrInvalidDocument) {
 				t.Fatalf("AddDocument() error = %v, want ErrInvalidDocument", err)
 			}
 			if calls != 0 {

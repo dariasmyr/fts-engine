@@ -3,6 +3,8 @@ package fts
 import (
 	"context"
 	"testing"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 )
 
 func TestCollectionStatsObservePerFieldLengths(t *testing.T) {
@@ -13,13 +15,13 @@ func TestCollectionStatsObservePerFieldLengths(t *testing.T) {
 	)
 
 	ctx := context.Background()
-	if err := svc.Index(ctx, Document{ID: "doc-1", Fields: map[string]FieldData{
+	if err := svc.Index(ctx, document.Document{ID: "doc-1", Fields: map[string]document.FieldData{
 		"title": {Text: "alpha beta"},
 		"body":  {Text: "alpha beta gamma"},
 	}}); err != nil {
 		t.Fatalf("Index(doc-1) error = %v", err)
 	}
-	if err := svc.Index(ctx, Document{ID: "doc-2", Fields: map[string]FieldData{
+	if err := svc.Index(ctx, document.Document{ID: "doc-2", Fields: map[string]document.FieldData{
 		"title": {Text: "alpha"},
 	}}); err != nil {
 		t.Fatalf("Index(doc-2) error = %v", err)

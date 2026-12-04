@@ -5,7 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
@@ -29,7 +30,7 @@ func TestSaveLoadRestoresHNSWSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, item := range []struct {
-		docID  fts.DocID
+		docID  document.ID
 		vector []float32
 	}{
 		{docID: "near", vector: []float32{0, 0}},
@@ -39,7 +40,7 @@ func TestSaveLoadRestoresHNSWSearch(t *testing.T) {
 			Ref: index.Ref{
 				ID:      index.ChunkID(item.docID + "-chunk"),
 				DocID:   item.docID,
-				Field:   fts.DefaultField,
+				Field:   document.DefaultField,
 				EndByte: 1,
 			},
 			Embedding: item.vector,
@@ -112,13 +113,13 @@ func TestCompactSaveLoadContinuesWriting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	add := func(docID fts.DocID, values []float32) {
+	add := func(docID document.ID, values []float32) {
 		t.Helper()
 		err := idx.AddDocument(ctx, docID, []index.ChunkEmbedding{{
 			Ref: index.Ref{
 				ID:      index.ChunkID(docID + "-chunk"),
 				DocID:   docID,
-				Field:   fts.DefaultField,
+				Field:   document.DefaultField,
 				EndByte: 1,
 			},
 			Embedding: values,
@@ -135,7 +136,7 @@ func TestCompactSaveLoadContinuesWriting(t *testing.T) {
 	}
 	if err := idx.ReplaceDocument(ctx, "replace", []index.ChunkEmbedding{{
 		Ref: index.Ref{
-			ID: "replace-new", DocID: "replace", Field: fts.DefaultField, EndByte: 1,
+			ID: "replace-new", DocID: "replace", Field: document.DefaultField, EndByte: 1,
 		},
 		Embedding: []float32{20, 0},
 	}}); err != nil {
@@ -147,7 +148,7 @@ func TestCompactSaveLoadContinuesWriting(t *testing.T) {
 	if err := idx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := idx.Compact(ctx); err != nil {
+	if _, err := idx.Compact(ctx, index.CompactOptions{}); err != nil {
 		t.Fatal(err)
 	}
 

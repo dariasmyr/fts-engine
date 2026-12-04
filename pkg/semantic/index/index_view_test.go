@@ -6,7 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
@@ -21,34 +22,34 @@ func TestIndexDocumentIDsReturnsCommittedDocuments(t *testing.T) {
 	addTestDocument(t, index, "doc-b", testChunk("doc-b", "b-1", 2, 0))
 	assertDocumentIDs(t, index, nil)
 	mustCommit(t, index)
-	assertDocumentIDs(t, index, []fts.DocID{"doc-a", "doc-b"})
+	assertDocumentIDs(t, index, []document.ID{"doc-a", "doc-b"})
 
 	replaceTestDocument(t, index, "doc-a", testChunk("doc-a", "a-3", 3, 0))
-	assertDocumentIDs(t, index, []fts.DocID{"doc-a", "doc-b"})
+	assertDocumentIDs(t, index, []document.ID{"doc-a", "doc-b"})
 	mustCommit(t, index)
-	assertDocumentIDs(t, index, []fts.DocID{"doc-a", "doc-b"})
+	assertDocumentIDs(t, index, []document.ID{"doc-a", "doc-b"})
 
 	if err := index.DeleteDocument(t.Context(), "doc-b"); err != nil {
 		t.Fatal(err)
 	}
-	assertDocumentIDs(t, index, []fts.DocID{"doc-a", "doc-b"})
+	assertDocumentIDs(t, index, []document.ID{"doc-a", "doc-b"})
 	mustCommit(t, index)
-	assertDocumentIDs(t, index, []fts.DocID{"doc-a"})
+	assertDocumentIDs(t, index, []document.ID{"doc-a"})
 
 	addTestDocument(t, index, "doc-c", testChunk("doc-c", "c-1", 4, 0))
 	mustCommit(t, index)
-	assertDocumentIDs(t, index, []fts.DocID{"doc-a", "doc-c"})
-	if err := index.Compact(t.Context()); err != nil {
+	assertDocumentIDs(t, index, []document.ID{"doc-a", "doc-c"})
+	if _, err := index.Compact(t.Context(), CompactOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	assertDocumentIDs(t, index, []fts.DocID{"doc-a", "doc-c"})
+	assertDocumentIDs(t, index, []document.ID{"doc-a", "doc-c"})
 
 	ids, err := index.DocumentIDs(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	ids[0] = "mutated"
-	assertDocumentIDs(t, index, []fts.DocID{"doc-a", "doc-c"})
+	assertDocumentIDs(t, index, []document.ID{"doc-a", "doc-c"})
 }
 
 func TestIndexDocumentIDsContext(t *testing.T) {
@@ -84,7 +85,7 @@ func TestIndexDocumentIDsUsesImmutableViewDuringCommit(t *testing.T) {
 			t.Fatal(err)
 		}
 		slices.Sort(ids)
-		if !slices.Equal(ids, []fts.DocID{"doc-a"}) && !slices.Equal(ids, []fts.DocID{"doc-a", "doc-b"}) {
+		if !slices.Equal(ids, []document.ID{"doc-a"}) && !slices.Equal(ids, []document.ID{"doc-a", "doc-b"}) {
 			t.Fatalf("DocumentIDs() during Commit = %v", ids)
 		}
 		if _, err := index.Search(t.Context(), [][]float32{{0, 0}}, 1, QueryConfig{}); err != nil {
@@ -99,17 +100,17 @@ func TestIndexDocumentIDsUsesImmutableViewDuringCommit(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Equal(oldIDs, []fts.DocID{"doc-a"}) {
+			if !slices.Equal(oldIDs, []document.ID{"doc-a"}) {
 				t.Fatalf("old view DocumentIDs() = %v, want [doc-a]", oldIDs)
 			}
-			assertDocumentIDs(t, index, []fts.DocID{"doc-a", "doc-b"})
+			assertDocumentIDs(t, index, []document.ID{"doc-a", "doc-b"})
 			return
 		default:
 		}
 	}
 }
 
-func assertDocumentIDs(t *testing.T, index *Index, want []fts.DocID) {
+func assertDocumentIDs(t *testing.T, index *Index, want []document.ID) {
 	t.Helper()
 
 	got, err := index.DocumentIDs(t.Context())

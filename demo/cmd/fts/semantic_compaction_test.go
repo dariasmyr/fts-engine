@@ -2,15 +2,18 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/demo/internal/config"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
@@ -159,6 +162,20 @@ func TestSemanticIndexIsCompacted(t *testing.T) {
 
 func newCompactionTestService(t *testing.T) *service.Service {
 	t.Helper()
+	client := compactionTestClient(t)
+	cfg, err := service.DefaultConfig(client.Model())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := service.New(client, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc
+}
+
+func compactionTestClient(t *testing.T) embedding.Client {
+	t.Helper()
 	client, err := embedding.NewClient(embedding.Model{
 		ID: "compaction-test", Revision: "v1", Dimensions: 2, ContextTokens: 32,
 	}, func(_ context.Context, texts []string) ([][]float32, error) {
@@ -175,23 +192,53 @@ func newCompactionTestService(t *testing.T) *service.Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	serviceConfig, err := service.DefaultConfig(client.Model())
+	return client
+}
+
+func TestPolicyMaintenanceRetentionAndRecovery(t *testing.T) {
+	ctx := t.Context()
+	s := semanticRuntime{service: newCompactionTestService(t), client: compactionTestClient(t), persistencePath: t.TempDir(), compaction: config.SemanticCompactionConfig{Mode: "policy", Enabled: true, Prune: true, MergeSegmentThreshold: 3, RetainGenerations: 2}}
+	for _, id := range []string{"a", "b", "c"} {
+		addCompactionTestDocument(t, s.service, id, id)
+		if err := s.service.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, err := semanticpersist.SaveService(ctx, s.persistencePath, s.service, semanticpersist.SaveOptions{ExpectedCurrentGeneration: &s.generation})
 	if err != nil {
 		t.Fatal(err)
 	}
-	semanticService, err := service.New(client, serviceConfig)
-	if err != nil {
-		t.Fatal(err)
+	s.generation = first
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	r, err := runSemanticCompaction(ctx, log, &s)
+	if err != nil || r.skipped || s.service.Statistics().Segments != 2 || r.pruneResult.RemovedGenerations != 0 || s.generation.ID != first.ID+1 {
+		t.Fatalf("partial: %+v %v", r, err)
 	}
-	return semanticService
+	second := s.generation
+	r, err = runSemanticCompaction(ctx, log, &s)
+	if err != nil || !r.skipped || s.generation != second || r.verifyDuration == 0 {
+		t.Fatalf("skip: %+v %v", r, err)
+	}
+	// Simulate obsolete in-memory token; the recovery path must use disk CURRENT.
+	s.generation = first
+	old := s.service
+	err = s.resolveSaveError(ctx, semanticpersist.ErrIndeterminate)
+	if !errors.Is(err, semanticpersist.ErrIndeterminate) || s.generation != second || s.service == nil || s.service == old || s.service.Statistics().Segments != 2 {
+		t.Fatalf("reload: %v", err)
+	}
+	s.persistencePath = t.TempDir()
+	err = s.resolveSaveError(ctx, semanticpersist.ErrIndeterminate)
+	if !errors.Is(err, semanticpersist.ErrIndeterminate) || s.generation.ID != 0 || s.service != nil {
+		t.Fatalf("failed reload: %v", err)
+	}
 }
 
 func addCompactionTestDocument(t *testing.T, semanticService *service.Service, id, text string) {
 	t.Helper()
-	if err := semanticService.AddDocument(t.Context(), fts.Document{
-		ID: fts.DocID(id),
-		Fields: map[string]fts.FieldData{
-			fts.DefaultField: {Text: text},
+	if err := semanticService.AddDocument(t.Context(), document.Document{
+		ID: document.ID(id),
+		Fields: map[string]document.FieldData{
+			document.DefaultField: {Text: text},
 		},
 	}); err != nil {
 		t.Fatal(err)

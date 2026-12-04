@@ -13,18 +13,18 @@ func TestBenchmarksModuleMatchesRootMajorVersion(t *testing.T) {
 	}
 }
 
-func TestImportRulesAllowSharedContextcheck(t *testing.T) {
+func TestPublicClientsCannotUseRootInternal(t *testing.T) {
 	t.Parallel()
 
-	for _, rule := range importRules {
+	for _, rule := range importRules[1:] {
 		t.Run(rule.ownerDescription, func(t *testing.T) {
 			t.Parallel()
 			pkg := listedPackage{
 				ImportPath: strings.TrimSuffix(rule.ownerPrefix, "/") + "/consumer",
 				Imports:    []string{contextcheckPath},
 			}
-			if violations := checkImportRules([]listedPackage{pkg}, rule); len(violations) != 0 {
-				t.Fatalf("checkImportRules() violations = %+v, want none", violations)
+			if violations := checkImportRules([]listedPackage{pkg}, rule); len(violations) != 1 {
+				t.Fatalf("checkImportRules() violations = %+v, want one", violations)
 			}
 		})
 	}
@@ -61,7 +61,7 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 			ImportPath: rootModule + "/pkg/vector/hnsw",
 			Imports: []string{
 				rootModule + "/internal/binio",
-				rootModule + "/internal/hnswgraph",
+				rootModule + "/pkg/vector/internal/hnswgraph",
 				rootModule + "/pkg/vector",
 				rootModule + "/pkg/vector/hnsw/internal/graphcodec",
 				rootModule + "/pkg/vector/store",
@@ -71,13 +71,13 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 			ImportPath: rootModule + "/pkg/vector/hnsw/internal/graphcodec",
 			Imports: []string{
 				rootModule + "/internal/binio",
-				rootModule + "/internal/hnswgraph",
+				rootModule + "/pkg/vector/internal/hnswgraph",
 			},
 		},
 		{
 			ImportPath: rootModule + "/pkg/semantic/index",
 			Imports: []string{
-				rootModule + "/pkg/fts",
+				rootModule + "/pkg/document",
 				rootModule + "/pkg/vector/hnsw",
 			},
 		},
@@ -86,7 +86,7 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 			Imports: []string{
 				rootModule + "/pkg/chunk",
 				rootModule + "/pkg/embedding",
-				rootModule + "/pkg/fts",
+				rootModule + "/pkg/document",
 				rootModule + "/pkg/semantic/index",
 				rootModule + "/pkg/vector",
 			},
@@ -96,7 +96,7 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 			Imports: []string{
 				rootModule + "/pkg/chunk",
 				rootModule + "/pkg/embedding",
-				rootModule + "/pkg/fts",
+				rootModule + "/pkg/document",
 				rootModule + "/pkg/semantic/index",
 				rootModule + "/pkg/semantic/encoding",
 				rootModule + "/pkg/vector",
@@ -136,7 +136,7 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 			Imports: []string{
 				contextcheckPath,
 				rootModule + "/internal/binio",
-				rootModule + "/pkg/fts",
+				rootModule + "/pkg/document",
 				rootModule + "/pkg/semantic/index",
 				rootModule + "/pkg/semantic/service",
 				rootModule + "/internal/binio/record",
@@ -239,7 +239,17 @@ func TestArchitectureRulesRejectForbiddenEdges(t *testing.T) {
 		},
 		{name: "store cannot import HNSW", from: rootModule + "/pkg/vector/store", to: rootModule + "/pkg/vector/hnsw", rule: "pkg/vector/store"},
 		{name: "encoding cannot open files", from: rootModule + "/pkg/semantic/encoding", to: "os", rule: "semantic encoding"},
-		{name: "CSR cannot import the traversal algorithm", from: rootModule + "/internal/hnswgraph", to: rootModule + "/pkg/vector/hnsw", rule: "hnswgraph"},
+		{name: "semantic index to FTS", from: rootModule + "/pkg/semantic/index", to: rootModule + "/pkg/fts", rule: "semantic index"},
+		{name: "encoding to FTS", from: rootModule + "/pkg/semantic/encoding", to: rootModule + "/pkg/fts", rule: "semantic encoding"},
+		{name: "service to FTS", from: rootModule + "/pkg/semantic/service", to: rootModule + "/pkg/fts", rule: "semantic service"},
+		{name: "state codec to FTS", from: rootModule + "/pkg/semantic/persistence/internal/statecodec", to: rootModule + "/pkg/fts", rule: "statecodec"},
+		{name: "document to FTS", from: rootModule + "/pkg/document", to: rootModule + "/pkg/fts", rule: "pkg/document"},
+		{name: "document to semantic", from: rootModule + "/pkg/document", to: rootModule + "/pkg/semantic/index", rule: "pkg/document"},
+		{name: "FTS core to persistence", from: rootModule + "/pkg/fts", to: rootModule + "/pkg/fts/persistence", rule: "pkg/fts"},
+		{name: "fsio to domain", from: rootModule + "/internal/fsio", to: rootModule + "/pkg/document", rule: "fsio"},
+		{name: "binio to domain", from: rootModule + "/internal/binio", to: rootModule + "/pkg/semantic/index", rule: "binio"},
+		{name: "document contract grants no child packages", from: rootModule + "/pkg/semantic/index", to: rootModule + "/pkg/document/child", rule: "semantic index"},
+		{name: "CSR cannot import the traversal algorithm", from: rootModule + "/pkg/vector/internal/hnswgraph", to: rootModule + "/pkg/vector/hnsw", rule: "hnswgraph"},
 		{
 			name: "vecmath to vector",
 			from: rootModule + "/pkg/vector/internal/vecmath",
@@ -355,14 +365,14 @@ func TestArchitectureCoverageRequiresRulesForNewPackages(t *testing.T) {
 		{ImportPath: rootModule + "/pkg/vector"},
 		{ImportPath: rootModule + "/pkg/index/flat"},
 		{ImportPath: rootModule + "/internal/fsio"},
-		{ImportPath: rootModule + "/pkg/newfeature"},
+		{ImportPath: rootModule + "/pkg/index/newfeature"},
 		{ImportPath: rootModule + "/examples/example"},
 	}
 	violations := checkArchitectureCoverage(packages, architectureRules)
 	if len(violations) != 1 {
 		t.Fatalf("checkArchitectureCoverage() violations = %+v, want one", violations)
 	}
-	if violations[0].from != rootModule+"/pkg/newfeature" {
-		t.Fatalf("coverage violation = %+v, want pkg/newfeature", violations[0])
+	if violations[0].from != rootModule+"/pkg/index/newfeature" {
+		t.Fatalf("coverage violation = %+v, want pkg/index/newfeature", violations[0])
 	}
 }

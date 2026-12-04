@@ -5,8 +5,10 @@ import (
 	"io"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 )
 
@@ -23,7 +25,7 @@ func BenchmarkSSTA(b *testing.B) {
 	for i := range segment.Rows {
 		segment.Rows[i] = index.VectorRow{
 			VectorID: index.VectorID(i + 1),
-			Chunk:    index.Ref{ID: "chunk", DocID: fts.DocID(fmt.Sprintf("doc-%06d", i)), Field: "body", EndByte: 5},
+			Chunk:    index.Ref{ID: "chunk", DocID: document.ID(fmt.Sprintf("doc-%06d", i)), Field: "body", EndByte: 5},
 		}
 	}
 	encoded, _, err := EncodeState(state, limits)

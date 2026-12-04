@@ -6,7 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
@@ -185,7 +186,7 @@ func TestIndexSaveReturnsIndependentRowsAndLiveness(t *testing.T) {
 
 	addTestDocument(t, index, "doc-b", testChunk("doc-b", "b-1", 1, 0))
 	mustCommit(t, index)
-	assertDocumentIDs(t, index, []fts.DocID{"doc-a", "doc-b"})
+	assertDocumentIDs(t, index, []document.ID{"doc-a", "doc-b"})
 	oldIDs, err = oldView.DocumentIDs(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -216,7 +217,7 @@ func TestIndexSaveRejectsPendingMutations(t *testing.T) {
 	if _, err := index.Snapshot(ctx); !errors.Is(err, ErrPendingMutations) {
 		t.Fatalf("Snapshot() error = %v, want %v", err, ErrPendingMutations)
 	}
-	if err := index.Compact(ctx); !errors.Is(err, ErrPendingMutations) {
+	if _, err := index.Compact(ctx, CompactOptions{}); !errors.Is(err, ErrPendingMutations) {
 		t.Fatalf("Compact() error = %v, want %v", err, ErrPendingMutations)
 	}
 
@@ -330,7 +331,7 @@ func TestCommitCallbackReceivesDetachedRowsAndLiveness(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	assertDocumentIDs(t, index, []fts.DocID{"doc-a"})
+	assertDocumentIDs(t, index, []document.ID{"doc-a"})
 	oldIDs, err := oldView.DocumentIDs(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -718,7 +719,7 @@ func newTestIndex(t *testing.T) *Index {
 	return index
 }
 
-func testChunk(docID fts.DocID, chunkID ChunkID, values ...float32) ChunkEmbedding {
+func testChunk(docID document.ID, chunkID ChunkID, values ...float32) ChunkEmbedding {
 	return ChunkEmbedding{
 		Ref: Ref{
 			ID:        chunkID,
@@ -731,14 +732,14 @@ func testChunk(docID fts.DocID, chunkID ChunkID, values ...float32) ChunkEmbeddi
 	}
 }
 
-func addTestDocument(t *testing.T, index *Index, docID fts.DocID, chunks ...ChunkEmbedding) {
+func addTestDocument(t *testing.T, index *Index, docID document.ID, chunks ...ChunkEmbedding) {
 	t.Helper()
 	if err := index.AddDocument(context.Background(), docID, chunks); err != nil {
 		t.Fatalf("Add(%q) error = %v", docID, err)
 	}
 }
 
-func replaceTestDocument(t *testing.T, index *Index, docID fts.DocID, chunks ...ChunkEmbedding) {
+func replaceTestDocument(t *testing.T, index *Index, docID document.ID, chunks ...ChunkEmbedding) {
 	t.Helper()
 	if err := index.ReplaceDocument(context.Background(), docID, chunks); err != nil {
 		t.Fatalf("Replace(%q) error = %v", docID, err)
@@ -759,7 +760,7 @@ func assertStatistics(t *testing.T, got, expected Statistics) {
 	}
 }
 
-func assertNearestDocument(t *testing.T, index *Index, query []float32, expected fts.DocID) {
+func assertNearestDocument(t *testing.T, index *Index, query []float32, expected document.ID) {
 	t.Helper()
 	result, err := index.Search(
 		context.Background(),

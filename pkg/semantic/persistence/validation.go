@@ -14,7 +14,7 @@ import (
 )
 
 func checkSameIndex(
-	current statecodec.IndexMetadata,
+	current statecodec.State,
 	candidateID index.IndexID,
 	candidateConfig index.Config,
 	candidatePipeline *service.PipelineConfig,
@@ -48,21 +48,29 @@ func validateStoredPipeline(config index.Config, pipeline *service.PipelineConfi
 	return nil
 }
 
-func (o *operation) validateReferences(ctx context.Context, generation generationDescriptor) error {
+func validateReferences(ctx context.Context, generation storedGeneration, baseBytes uint64, limits Limits) error {
 	if err := validateStoredPipeline(generation.metadata.Config, generation.metadata.Pipeline); err != nil {
 		return err
 	}
-	if err := validateMatrixReferences(ctx, generation.metadata.IndexMetadata, generation.manifest.Segments); err != nil {
+	if err := validateVectorFileSizes(ctx, generation.metadata.IndexMetadata, generation.manifest.Segments); err != nil {
 		return err
 	}
-	return validateGenerationLoadBudget(generation.manifestRef.Size, generation.manifest, generation.metadata.Config.Dimensions, o.settings.limits)
+	return checkLoadScratch(baseBytes, generation.metadata.Config.Dimensions, limits)
 }
 
 // validateGenerationLoadBudget checks file sizes and the estimated memory needed
 // to load a generation, based on the manifest and vector dimensions.
 func validateGenerationLoadBudget(manifestBytes uint64, value manifestcodec.Manifest, dimensions int, limits Limits) error {
+	base, err := estimateLoadBytes(manifestBytes, value, limits)
+	if err != nil {
+		return err
+	}
+	return checkLoadScratch(base, dimensions, limits)
+}
+
+func estimateLoadBytes(manifestBytes uint64, value manifestcodec.Manifest, limits Limits) (uint64, error) {
 	if value.MetadataRef.Size > limits.MaxFileBytes {
-		return ErrLimitExceeded
+		return 0, ErrLimitExceeded
 	}
 	estimatedLoadBytes := manifestBytes
 	vectorsLimit, graphLimit := limits.maxVectorFileBytes(), limits.maxGraphFileBytes()
@@ -75,16 +83,23 @@ func validateGenerationLoadBudget(manifestBytes uint64, value manifestcodec.Mani
 		return ok
 	}
 	if !add(value.MetadataRef.Size, 16) {
-		return ErrLimitExceeded
+		return 0, ErrLimitExceeded
 	}
 	for _, segment := range value.Segments {
 		if segment.VectorsFile.Size > vectorsLimit || segment.GraphFile.Size > graphLimit {
-			return ErrLimitExceeded
+			return 0, ErrLimitExceeded
 		}
 		if !add(segment.VectorsFile.Size, 4) || !add(segment.GraphFile.Size, 8) {
-			return ErrLimitExceeded
+			return 0, ErrLimitExceeded
 		}
 	}
+	if estimatedLoadBytes > limits.MaxLoadBytes {
+		return 0, ErrLimitExceeded
+	}
+	return estimatedLoadBytes, nil
+}
+
+func checkLoadScratch(estimatedLoadBytes uint64, dimensions int, limits Limits) error {
 	if dimensions < 0 || dimensions > limits.MaxDimensions {
 		return ErrLimitExceeded
 	}
@@ -110,7 +125,7 @@ func validateSegmentRefs(refs []manifestcodec.SegmentRef) error {
 
 // This checks SVEC shape metadata
 // without opening a file; Load still checks spec, graph binding and topology.
-func validateMatrixReferences(ctx context.Context, metadata index.IndexMetadata, refs []manifestcodec.SegmentRef) error {
+func validateVectorFileSizes(ctx context.Context, metadata index.IndexMetadata, refs []manifestcodec.SegmentRef) error {
 	if len(metadata.Segments) != len(refs) {
 		return ErrCorrupt
 	}
@@ -120,7 +135,7 @@ func validateMatrixReferences(ctx context.Context, metadata index.IndexMetadata,
 		}
 		size, err := store.FileSize(len(segment.Rows), metadata.Config.Dimensions)
 		if err != nil || size != refs[i].VectorsFile.Size {
-			return fmt.Errorf("%w: segment %d matrix size disagrees with state", ErrCorrupt, segment.ID)
+			return fmt.Errorf("%w: segment %d vector file size disagrees with state", ErrCorrupt, segment.ID)
 		}
 	}
 	return ctx.Err()

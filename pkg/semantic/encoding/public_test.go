@@ -9,9 +9,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 )
 
@@ -23,9 +25,9 @@ func TestPipelineEncodeDocument(t *testing.T) {
 		return [][]float32{firstVector, {0, 5}}, nil
 	}))
 
-	encoded, err := encoder.EncodeDocument(t.Context(), fts.Document{
+	encoded, err := encoder.EncodeDocument(t.Context(), document.Document{
 		ID: "doc",
-		Fields: map[string]fts.FieldData{
+		Fields: map[string]document.FieldData{
 			"title": {Text: "Title"},
 			"body":  {Value: "Body"},
 		},
@@ -55,14 +57,14 @@ func TestPipelineRejectsEmbeddingCountMismatch(t *testing.T) {
 	encoder := newTestPipeline(t, testEmbeddingClient(t, func(context.Context, []string) ([][]float32, error) {
 		return nil, nil
 	}))
-	document := fts.Document{ID: "doc", Fields: map[string]fts.FieldData{"body": {Text: "text"}}}
+	doc := document.Document{ID: "doc", Fields: map[string]document.FieldData{"body": {Text: "text"}}}
 	tests := []struct {
 		name string
 		run  func(context.Context) error
 	}{
-		{name: "document", run: func(ctx context.Context) error { _, err := encoder.EncodeDocument(ctx, document); return err }},
+		{name: "document", run: func(ctx context.Context) error { _, err := encoder.EncodeDocument(ctx, doc); return err }},
 		{name: "query", run: func(ctx context.Context) error { _, err := encoder.EncodeQuery(ctx, "text"); return err }},
-		{name: "query document", run: func(ctx context.Context) error { _, err := encoder.EncodeQueryDocument(ctx, document); return err }},
+		{name: "query document", run: func(ctx context.Context) error { _, err := encoder.EncodeQueryDocument(ctx, doc); return err }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -76,18 +78,18 @@ func TestPipelineRejectsEmbeddingCountMismatch(t *testing.T) {
 func TestPipelineRejectsMalformedMetadataBeforeEmbedding(t *testing.T) {
 	invalidUTF8 := string([]byte{0xff})
 	tests := []struct {
-		name     string
-		document fts.Document
+		name string
+		doc  document.Document
 	}{
 		{
 			name: "document ID",
-			document: fts.Document{ID: fts.DocID(invalidUTF8), Fields: map[string]fts.FieldData{
+			doc: document.Document{ID: document.ID(invalidUTF8), Fields: map[string]document.FieldData{
 				"body": {Text: "text"},
 			}},
 		},
 		{
 			name: "field",
-			document: fts.Document{ID: "doc", Fields: map[string]fts.FieldData{
+			doc: document.Document{ID: "doc", Fields: map[string]document.FieldData{
 				invalidUTF8: {Text: "text"},
 			}},
 		},
@@ -99,7 +101,7 @@ func TestPipelineRejectsMalformedMetadataBeforeEmbedding(t *testing.T) {
 				calls++
 				return make([][]float32, len(texts)), nil
 			}))
-			if _, err := encoder.EncodeDocument(t.Context(), tt.document); !errors.Is(err, ErrInvalidDocument) {
+			if _, err := encoder.EncodeDocument(t.Context(), tt.doc); !errors.Is(err, ErrInvalidDocument) {
 				t.Fatalf("EncodeDocument() error = %v, want ErrInvalidDocument", err)
 			}
 			if calls != 0 {
@@ -202,9 +204,9 @@ func TestPipelineNumberedDocumentContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	encoded, err := encoder.EncodeDocument(t.Context(), fts.Document{
+	encoded, err := encoder.EncodeDocument(t.Context(), document.Document{
 		ID: "doc",
-		Fields: map[string]fts.FieldData{
+		Fields: map[string]document.FieldData{
 			"title": {Text: "xyz"},
 			"body":  {Value: "abcdefghij"},
 		},
@@ -251,16 +253,16 @@ func TestPipelineUsesModelPrefixes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := encoder.EncodeDocument(t.Context(), fts.Document{
-		ID: "input", Fields: map[string]fts.FieldData{fts.DefaultField: {Text: "text"}},
+	if _, err := encoder.EncodeDocument(t.Context(), document.Document{
+		ID: "input", Fields: map[string]document.FieldData{document.DefaultField: {Text: "text"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := encoder.EncodeQuery(t.Context(), "text"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := encoder.EncodeQueryDocument(t.Context(), fts.Document{
-		ID: "query", Fields: map[string]fts.FieldData{fts.DefaultField: {Text: "text"}},
+	if _, err := encoder.EncodeQueryDocument(t.Context(), document.Document{
+		ID: "query", Fields: map[string]document.FieldData{document.DefaultField: {Text: "text"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +340,7 @@ func TestEncodeQueryDocumentPreservesFieldAndChunkOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc := fts.Document{ID: "query", Fields: map[string]fts.FieldData{
+	doc := document.Document{ID: "query", Fields: map[string]document.FieldData{
 		"title": {Value: "Title"},
 		"body":  {Text: "abcdefghij"},
 	}}
@@ -363,7 +365,7 @@ func TestEncodeQueryDocumentPreservesFieldAndChunkOrder(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			callsBefore := calls
-			doc.Fields["body"] = fts.FieldData{Text: tc.text}
+			doc.Fields["body"] = document.FieldData{Text: tc.text}
 			if _, err := encoder.EncodeQueryDocument(t.Context(), doc); !errors.Is(err, tc.want) {
 				t.Fatalf("EncodeQueryDocument() error = %v, want %v", err, tc.want)
 			}
@@ -384,8 +386,8 @@ func TestPipelineUsesSemanticErrorsAndCancellation(t *testing.T) {
 		}
 		return vectors, nil
 	}))
-	invalidUTF8 := fts.Document{ID: "doc", Fields: map[string]fts.FieldData{
-		fts.DefaultField: {Text: string([]byte{0xff})},
+	invalidUTF8 := document.Document{ID: "doc", Fields: map[string]document.FieldData{
+		document.DefaultField: {Text: string([]byte{0xff})},
 	}}
 	if _, err := encoder.EncodeDocument(t.Context(), invalidUTF8); !errors.Is(err, ErrInvalidDocument) {
 		t.Fatalf("EncodeDocument(invalid UTF-8) error = %v, want ErrInvalidDocument", err)
@@ -393,8 +395,8 @@ func TestPipelineUsesSemanticErrorsAndCancellation(t *testing.T) {
 
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := encoder.EncodeDocument(canceled, fts.Document{
-		ID: "doc", Fields: map[string]fts.FieldData{fts.DefaultField: {Text: "text"}},
+	if _, err := encoder.EncodeDocument(canceled, document.Document{
+		ID: "doc", Fields: map[string]document.FieldData{document.DefaultField: {Text: "text"}},
 	}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("EncodeDocument(canceled) error = %v, want context.Canceled", err)
 	}
@@ -416,8 +418,8 @@ func TestPipelineRejectsInvalidSplitterRange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = encoder.EncodeDocument(t.Context(), fts.Document{
-		ID: "doc", Fields: map[string]fts.FieldData{fts.DefaultField: {Text: "text"}},
+	_, err = encoder.EncodeDocument(t.Context(), document.Document{
+		ID: "doc", Fields: map[string]document.FieldData{document.DefaultField: {Text: "text"}},
 	})
 	if !errors.Is(err, ErrInvalidDocument) {
 		t.Fatalf("EncodeDocument() error = %v, want ErrInvalidDocument", err)

@@ -7,9 +7,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 )
 
@@ -42,9 +44,9 @@ func TestBuiltinPipelineDocumentAndQueryContract(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	documentChunks, err := encoder.EncodeDocument(t.Context(), fts.Document{
+	documentChunks, err := encoder.EncodeDocument(t.Context(), document.Document{
 		ID: "doc",
-		Fields: map[string]fts.FieldData{
+		Fields: map[string]document.FieldData{
 			"title": {Text: "xyz"},
 			"body":  {Value: "abcdefghij"},
 		},
@@ -56,9 +58,9 @@ func TestBuiltinPipelineDocumentAndQueryContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	queryDocumentVectors, err := encoder.EncodeQueryDocument(t.Context(), fts.Document{
+	queryDocumentVectors, err := encoder.EncodeQueryDocument(t.Context(), document.Document{
 		ID: "query",
-		Fields: map[string]fts.FieldData{
+		Fields: map[string]document.FieldData{
 			"title": {Text: "xyz"},
 			"body":  {Value: "abcdefghij"},
 		},
@@ -124,21 +126,21 @@ func TestBuiltinPipelinePreservesErrorsAndCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	document := fts.Document{ID: "doc", Fields: map[string]fts.FieldData{fts.DefaultField: {Text: "text"}}}
-	if _, err := encoder.EncodeDocument(t.Context(), document); !errors.Is(err, modelErr) {
+	doc := document.Document{ID: "doc", Fields: map[string]document.FieldData{document.DefaultField: {Text: "text"}}}
+	if _, err := encoder.EncodeDocument(t.Context(), doc); !errors.Is(err, modelErr) {
 		t.Fatalf("EncodeDocument() error = %v, want model error", err)
 	}
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := encoder.EncodeDocument(canceled, document); !errors.Is(err, context.Canceled) {
+	if _, err := encoder.EncodeDocument(canceled, doc); !errors.Is(err, context.Canceled) {
 		t.Fatalf("EncodeDocument(canceled) error = %v, want context.Canceled", err)
 	}
-	invalidUTF8 := fts.Document{ID: "doc", Fields: map[string]fts.FieldData{fts.DefaultField: {Text: string([]byte{0xff})}}}
+	invalidUTF8 := document.Document{ID: "doc", Fields: map[string]document.FieldData{document.DefaultField: {Text: string([]byte{0xff})}}}
 	if _, err := encoder.EncodeDocument(t.Context(), invalidUTF8); !errors.Is(err, ErrInvalidDocument) {
 		t.Fatalf("EncodeDocument(invalid UTF-8) error = %v, want ErrInvalidDocument", err)
 	}
-	if _, err := encoder.EncodeQueryDocument(t.Context(), fts.Document{
-		Fields: map[string]fts.FieldData{fts.DefaultField: {Text: "query"}},
+	if _, err := encoder.EncodeQueryDocument(t.Context(), document.Document{
+		Fields: map[string]document.FieldData{document.DefaultField: {Text: "query"}},
 	}); !errors.Is(err, ErrInvalidDocument) {
 		t.Fatalf("EncodeQueryDocument(empty ID) error = %v, want ErrInvalidDocument", err)
 	}

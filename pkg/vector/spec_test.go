@@ -98,12 +98,12 @@ func valueRow(t *testing.T, spec vector.Spec, value vector.Value) []float32 {
 	if err := builder.AppendValue(value); err != nil {
 		t.Fatal(err)
 	}
-	matrix, err := builder.Seal()
+	dense, err := builder.Seal()
 	if err != nil {
 		t.Fatal(err)
 	}
 	row := make([]float32, spec.Dimensions())
-	if err := matrix.ReadInto(t.Context(), 0, row); err != nil {
+	if err := dense.ReadInto(t.Context(), 0, row); err != nil {
 		t.Fatal(err)
 	}
 	return row

@@ -154,8 +154,8 @@ func TestLoadRejectsV2VectorFile(t *testing.T) {
 
 	var cache ReuseCache
 	loadedResult, err := Load(ctx, root, LoadOptions{Reuse: &cache})
-	if !errors.Is(err, ErrUnsupportedVersion) || loadedResult.Index != nil || cache.last.Load() != nil {
-		t.Fatalf("Load of SVEC v2 = %+v, %v; want no index or reuse proof and ErrUnsupportedVersion", loadedResult, err)
+	if !errors.Is(err, ErrUnsupportedVersion) || loadedResult.Index != nil || cache.generation.Load() != nil {
+		t.Fatalf("Load of SVEC v2 = %+v, %v; want no index or cached generation and ErrUnsupportedVersion", loadedResult, err)
 	}
 }
 

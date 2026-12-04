@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -138,5 +139,14 @@ func TestPopulateSemanticDocumentsCheckpointsAndResumes(t *testing.T) {
 	}
 	if stats := resumed.service.Statistics(); stats.Documents != 4 {
 		t.Fatalf("documents = %d, want 4", stats.Documents)
+	}
+	// The first runtime still expects generation 2; generation 3 is on disk.
+	err = populateSemanticDocuments(t.Context(), log, runtimeState, documents)
+	if !errors.Is(err, semanticpersist.ErrStaleGeneration) {
+		t.Fatalf("stale checkpoint: %v", err)
+	}
+	ids, err := runtimeState.service.DocumentIDs(t.Context())
+	if err != nil || len(ids) != 3 || runtimeState.generation.ID != 2 {
+		t.Fatalf("failed checkpoint published: ids=%v generation=%d err=%v", ids, runtimeState.generation.ID, err)
 	}
 }

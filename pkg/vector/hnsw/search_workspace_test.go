@@ -9,7 +9,7 @@ func TestSearchWorkspaceDenseResetDoesNotLeakState(t *testing.T) {
 	t.Parallel()
 
 	workspace := &searchWorkspace{}
-	workspace.resetSearch(32, 2, 32, 8)
+	workspace.resetSearch(32, 32, 8)
 	if !workspace.nodes.dense {
 		t.Fatal("workspace selected sparse state, want dense")
 	}
@@ -19,7 +19,7 @@ func TestSearchWorkspaceDenseResetDoesNotLeakState(t *testing.T) {
 	}
 
 	workspace.prepareForPool()
-	workspace.resetSearch(32, 2, 32, 8)
+	workspace.resetSearch(32, 32, 8)
 	if _, exists := workspace.candidate(7); exists {
 		t.Fatal("candidate from previous search survived reset")
 	}
@@ -32,12 +32,12 @@ func TestSearchWorkspaceDenseEpochRolloverClearsState(t *testing.T) {
 	t.Parallel()
 
 	workspace := &searchWorkspace{}
-	workspace.resetSearch(8, 1, 8, 4)
+	workspace.resetSearch(8, 8, 4)
 	workspace.nodes.epoch = math.MaxUint32
 	workspace.nodes.candidateEpoch[3] = 1
 	workspace.nodes.seenEpoch[3] = 1
 
-	workspace.resetSearch(8, 1, 8, 4)
+	workspace.resetSearch(8, 8, 4)
 	if workspace.nodes.epoch != 1 {
 		t.Fatalf("epoch = %d, want 1", workspace.nodes.epoch)
 	}
@@ -53,7 +53,7 @@ func TestSearchWorkspaceSparseResetDoesNotLeakState(t *testing.T) {
 	t.Parallel()
 
 	workspace := &searchWorkspace{}
-	workspace.resetSearch(maxDenseSearchNodes+1, 2, 8, 4)
+	workspace.resetSearch(maxDenseSearchNodes+1, 8, 4)
 	if workspace.nodes.dense {
 		t.Fatal("workspace selected dense state, want sparse")
 	}
@@ -62,7 +62,7 @@ func TestSearchWorkspaceSparseResetDoesNotLeakState(t *testing.T) {
 		t.Fatal("first markSeen() = false")
 	}
 	workspace.prepareForPool()
-	workspace.resetSearch(maxDenseSearchNodes+1, 2, 8, 4)
+	workspace.resetSearch(maxDenseSearchNodes+1, 8, 4)
 	if _, exists := workspace.candidate(7); exists {
 		t.Fatal("candidate from previous search survived reuse")
 	}

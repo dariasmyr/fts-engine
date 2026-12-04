@@ -4,9 +4,17 @@ import (
 	"context"
 	"fmt"
 	"slices"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 )
 
-func (s *Service) Index(ctx context.Context, doc Document) error {
+func (s *Service) Index(ctx context.Context, doc document.Document) error {
+	return s.IndexWithFieldPipelines(ctx, doc, nil)
+}
+
+// IndexWithFieldPipelines overrides the configured pipeline for the named fields
+// in this document. Missing and nil overrides use the service configuration.
+func (s *Service) IndexWithFieldPipelines(ctx context.Context, doc document.Document, pipelines map[string]Pipeline) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -18,7 +26,7 @@ func (s *Service) Index(ctx context.Context, doc Document) error {
 	}
 
 	for name, field := range doc.Fields {
-		if err := s.indexField(ctx, doc.ID, name, field); err != nil {
+		if err := s.indexField(ctx, doc.ID, name, field, pipelines[name]); err != nil {
 			return err
 		}
 	}
@@ -26,15 +34,14 @@ func (s *Service) Index(ctx context.Context, doc Document) error {
 	return nil
 }
 
-func (s *Service) indexField(ctx context.Context, docID DocID, name string, field FieldData) error {
+func (s *Service) indexField(ctx context.Context, docID document.ID, name string, field document.FieldData, pipeline Pipeline) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if s.singleField && name != DefaultField {
-		return fmt.Errorf("fts: index document %q: field %q is not available in single-field mode; use %q or fts.NewMultiField", docID, name, DefaultField)
+	if s.singleField && name != document.DefaultField {
+		return fmt.Errorf("fts: index document %q: field %q is not available in single-field mode; use %q or fts.NewMultiField", docID, name, document.DefaultField)
 	}
 
-	pipeline := field.Pipeline
 	if pipeline == nil {
 		pipeline = s.pipelineForField(name)
 	}
@@ -52,7 +59,7 @@ func (s *Service) indexField(ctx context.Context, docID DocID, name string, fiel
 	if !supportsPositions && !supportsInsert {
 		return fmt.Errorf("fts: index document %q: field %q index is read-only", docID, name)
 	}
-	tokens := pipeline.Process(field.text())
+	tokens := pipeline.Process(field.Content())
 	ord := s.registry.GetOrAssign(docID)
 	if s.scorer != nil {
 		s.collection.observe(name, ord, uint32(len(tokens)))

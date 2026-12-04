@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -169,4 +170,67 @@ func (c *Client) Embed(ctx context.Context, texts []string) ([][]float32, error)
 		}
 	}
 	return decoded.Embeddings, nil
+}
+
+func (c *Client) resolveAndValidateModel(ctx context.Context, baseURL string) error {
+	digest, err := c.resolveDigest(ctx, baseURL)
+	if err != nil {
+		return err
+	}
+
+	var shown showResponse
+	if err := requestJSON(
+		ctx,
+		c.httpClient, c.maxResponseBytes, http.MethodPost,
+		baseURL+"/api/show",
+		map[string]string{"model": c.model.ID},
+		&shown,
+	); err != nil {
+		return fmt.Errorf("embedding/ollama: inspect model: %w", err)
+	}
+	if len(shown.Capabilities) > 0 && !slices.Contains(shown.Capabilities, "embedding") {
+		return fmt.Errorf("%w: model %q does not declare embedding capability", ErrModelMismatch, c.model.ID)
+	}
+	var architecture string
+	if err := json.Unmarshal(shown.ModelInfo["general.architecture"], &architecture); err != nil || architecture == "" {
+		return fmt.Errorf("%w: missing model architecture", ErrModelMismatch)
+	}
+	dimensions, err := modelInfoInteger(shown.ModelInfo, architecture+".embedding_length")
+	if err != nil || dimensions != c.model.Dimensions {
+		return fmt.Errorf("%w: dimensions %d, want %d", ErrModelMismatch, dimensions, c.model.Dimensions)
+	}
+	contextTokens, err := modelInfoInteger(shown.ModelInfo, architecture+".context_length")
+	if err != nil || contextTokens != c.model.ContextTokens {
+		return fmt.Errorf("%w: context tokens %d, want %d", ErrModelMismatch, contextTokens, c.model.ContextTokens)
+	}
+	verifiedDigest, err := c.resolveDigest(ctx, baseURL)
+	if err != nil {
+		return err
+	}
+	if verifiedDigest != digest {
+		return fmt.Errorf("%w: model revision changed during initialization", ErrModelMismatch)
+	}
+	c.model.Revision = digest
+	if err := c.model.Validate(); err != nil {
+		return fmt.Errorf("%w: resolved model is invalid", ErrModelMismatch)
+	}
+	return nil
+}
+
+func (c *Client) resolveDigest(ctx context.Context, baseURL string) (string, error) {
+	var listed struct {
+		Models []listedModel `json:"models"`
+	}
+	if err := requestJSON(ctx, c.httpClient, c.maxResponseBytes, http.MethodGet, baseURL+"/api/tags", nil, &listed); err != nil {
+		return "", fmt.Errorf("embedding/ollama: list models: %w", err)
+	}
+	for _, candidate := range listed.Models {
+		if candidate.Name == c.model.ID || candidate.Model == c.model.ID {
+			if candidate.Digest == "" {
+				return "", fmt.Errorf("%w: model %q has no digest", ErrModelMismatch, c.model.ID)
+			}
+			return candidate.Digest, nil
+		}
+	}
+	return "", fmt.Errorf("%w: model %q was not returned by /api/tags", ErrModelMismatch, c.model.ID)
 }

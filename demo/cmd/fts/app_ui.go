@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/demo/internal/adapters/cui"
 	"github.com/dariasmyr/fts-engine/demo/internal/domain/models"
 	pkgfts "github.com/dariasmyr/fts-engine/v2/pkg/fts"
@@ -139,7 +141,7 @@ func (s *serviceAdapter) SearchSemantic(ctx context.Context, query string, maxRe
 	if s == nil || s.semanticService == nil {
 		return nil, fmt.Errorf("semantic search is disabled")
 	}
-	result, err := s.semanticService.SearchWithConfig(ctx, query, maxResults, s.semanticSearch)
+	result, err := s.semanticService.Search(ctx, query, maxResults, s.semanticSearch)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +190,7 @@ func (s *serviceAdapter) projectResults(ctx context.Context, query string, resul
 	return out
 }
 
-func (s *serviceAdapter) projectExplanation(ctx context.Context, query string, id pkgfts.DocID) *models.Explain {
+func (s *serviceAdapter) projectExplanation(ctx context.Context, query string, id document.ID) *models.Explain {
 	explanation, err := s.service.Explain(ctx, query, id)
 	if err != nil || explanation == nil || !explanation.Matched {
 		return nil

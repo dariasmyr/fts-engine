@@ -8,7 +8,7 @@ import (
 	"math"
 )
 
-func EncodeState(value IndexMetadata, limits Config) ([]byte, binio.FileRef, error) {
+func EncodeState(value State, limits Config) ([]byte, binio.FileRef, error) {
 	state, err := PrepareState(value, limits)
 	if err != nil {
 		return nil, binio.FileRef{}, err
@@ -24,13 +24,13 @@ func EncodeState(value IndexMetadata, limits Config) ([]byte, binio.FileRef, err
 	return data.Bytes(), ref, nil
 }
 
-func DecodeState(data []byte, limits Config) (IndexMetadata, error) {
+func DecodeState(data []byte, limits Config) (State, error) {
 	if err := validateLimits(limits); err != nil {
-		return IndexMetadata{}, err
+		return State{}, err
 	}
 	d, err := record.NewInput(data, "SSTA", stateVersion, limits.Limits)
 	if err != nil {
-		return IndexMetadata{}, err
+		return State{}, err
 	}
 	return decodeState(d, limits)
 }

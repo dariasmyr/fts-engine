@@ -20,9 +20,9 @@ import (
 // Generation identifies one persistence generation.
 type Generation struct{ ID uint64 }
 
-func (o *operation) installGeneration(
+func installGeneration(
 	ctx context.Context,
-	id uint64,
+	layout layout, limits Limits, checkpoints checkpoints, id uint64,
 	state statecodec.PreparedState,
 	segments []manifestcodec.SegmentRef,
 ) (manifestcodec.FileRef, error) {
@@ -30,13 +30,13 @@ func (o *operation) installGeneration(
 	if id == 0 || metadata.Config.Dimensions <= 0 {
 		return manifestcodec.FileRef{}, ErrCorrupt
 	}
-	if err := validateMatrixReferences(ctx, metadata, segments); err != nil {
+	if err := validateVectorFileSizes(ctx, metadata, segments); err != nil {
 		return manifestcodec.FileRef{}, err
 	}
 	if err := validateSegmentRefs(segments); err != nil {
 		return manifestcodec.FileRef{}, err
 	}
-	layout, limits, checkpoints := o.layout, o.settings.limits, o.settings.checkpoints
+
 	generationTemp, err := os.MkdirTemp(layout.generations, ".tmp-gen-")
 	if err != nil {
 		return manifestcodec.FileRef{}, fmt.Errorf("semantic/persistence: create generation temp: %w", err)
@@ -112,8 +112,8 @@ func (o *operation) installGeneration(
 	return manifestRef, nil
 }
 
-func (o *operation) nextGenerationID() (uint64, error) {
-	ids, err := o.generationIDs()
+func nextGenerationID(layout layout) (uint64, error) {
+	ids, err := generationIDs(layout)
 	if err != nil {
 		return 0, err
 	}
@@ -127,8 +127,8 @@ func (o *operation) nextGenerationID() (uint64, error) {
 	return latest + 1, nil
 }
 
-func (o *operation) syncGeneration(manifest manifestcodec.Manifest) error {
-	l := o.layout
+func syncGeneration(layout layout, manifest manifestcodec.Manifest) error {
+	l := layout
 	paths := []string{l.metadata(manifest.GenerationID), l.manifest(manifest.GenerationID)}
 	directories := []string{l.generation(manifest.GenerationID)}
 	for _, segment := range manifest.Segments {
@@ -149,8 +149,8 @@ func (o *operation) syncGeneration(manifest manifestcodec.Manifest) error {
 	return nil
 }
 
-func (o *operation) generationIDs() ([]uint64, error) {
-	entries, err := os.ReadDir(o.layout.generations)
+func generationIDs(layout layout) ([]uint64, error) {
+	entries, err := os.ReadDir(layout.generations)
 	if err != nil {
 		return nil, err
 	}
@@ -163,66 +163,65 @@ func (o *operation) generationIDs() ([]uint64, error) {
 	return ids, nil
 }
 
-// generationDescriptor contains a generation's decoded manifest and metadata, without
+// storedGeneration contains a generation's decoded manifest and metadata, without
 // loading the referenced segment objects.
-type generationDescriptor struct {
-	id          uint64
+type storedGeneration struct {
 	manifest    manifestcodec.Manifest
 	manifestRef manifestcodec.FileRef
-	metadata    statecodec.IndexMetadata
+	metadata    statecodec.State
 }
 
 // readGeneration checks wire files, budgets, and the metadata header. It does
 // not open segment objects or validate domain rules that require scanning rows.
 // readCurrentGeneration classifies a missing generation or manifest as corrupt;
 // an explicit lookup leaves these errors as os.ErrNotExist.
-func (o *operation) readGeneration(ctx context.Context, id uint64, expectedHash *[sha256.Size]byte) (generationDescriptor, error) {
+func readGeneration(ctx context.Context, layout layout, limits Limits, id uint64, expectedHash *[sha256.Size]byte) (storedGeneration, error) {
 	if err := ctx.Err(); err != nil {
-		return generationDescriptor{}, err
+		return storedGeneration{}, err
 	}
-	layout, limits := o.layout, o.settings.limits
+
 	generationPath := layout.generation(id)
 	if err := validateDirectory(generationPath); err != nil {
-		return generationDescriptor{}, err
+		return storedGeneration{}, err
 	}
 	manifestData, err := fsio.ReadRegularFile(layout.manifest(id), limits.MaxFileBytes)
 	if err != nil {
-		return generationDescriptor{}, mapPersistFSError(err)
+		return storedGeneration{}, mapPersistFSError(err)
 	}
 	hash := sha256.Sum256(manifestData)
 	if expectedHash != nil && hash != *expectedHash {
-		return generationDescriptor{}, ErrCorrupt
+		return storedGeneration{}, ErrCorrupt
 	}
 	manifest, err := manifestcodec.Decode(manifestData, limits.manifestConfig())
 	if err != nil {
-		return generationDescriptor{}, mapFormatError(err)
+		return storedGeneration{}, mapFormatError(err)
 	}
 	if manifest.GenerationID != id {
-		return generationDescriptor{}, ErrCorrupt
+		return storedGeneration{}, ErrCorrupt
 	}
 	if err := validateSegmentRefs(manifest.Segments); err != nil {
-		return generationDescriptor{}, err
+		return storedGeneration{}, err
 	}
-	if err := validateGenerationLoadBudget(uint64(len(manifestData)), manifest, 0, limits); err != nil {
-		return generationDescriptor{}, err
+	baseBytes, err := estimateLoadBytes(uint64(len(manifestData)), manifest, limits)
+	if err != nil {
+		return storedGeneration{}, err
 	}
-	metadata, err := readFile(layout.metadata(id), manifest.MetadataRef, limits.MaxFileBytes, func(reader io.Reader) (statecodec.IndexMetadata, error) {
+	metadata, err := readFile(layout.metadata(id), manifest.MetadataRef, limits.MaxFileBytes, func(reader io.Reader) (statecodec.State, error) {
 		return statecodec.ReadState(ctx, reader, manifest.MetadataRef, limits.stateConfig())
 	})
 	if err != nil {
-		return generationDescriptor{}, mapFormatError(err)
+		return storedGeneration{}, mapFormatError(err)
 	}
-	generation := generationDescriptor{
-		id:          id,
+	generation := storedGeneration{
 		manifest:    manifest,
 		manifestRef: manifestcodec.FileRef{Size: uint64(len(manifestData)), SHA256: hash},
 		metadata:    metadata,
 	}
 	if err := index.ValidateMetadataHeader(metadata.IndexMetadata); err != nil {
-		return generationDescriptor{}, mapDomainError(err)
+		return storedGeneration{}, mapDomainError(err)
 	}
-	if err := o.validateReferences(ctx, generation); err != nil {
-		return generationDescriptor{}, err
+	if err := validateReferences(ctx, generation, baseBytes, limits); err != nil {
+		return storedGeneration{}, err
 	}
 	return generation, nil
 }

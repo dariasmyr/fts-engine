@@ -9,6 +9,8 @@ import (
 	"io"
 	"strings"
 	"testing"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 )
 
 type snapshotIndex struct {
@@ -181,7 +183,7 @@ func TestSaveLoadIndexSnapshotWithCollectionStatsRoundTrip(t *testing.T) {
 	if loaded.CollectionStats == nil {
 		t.Fatal("LoadIndexSnapshot() returned nil collection stats")
 	}
-	if got := loaded.CollectionStats.DocLen[DefaultField]["doc-a"]; got != 2 {
+	if got := loaded.CollectionStats.DocLen[document.DefaultField]["doc-a"]; got != 2 {
 		t.Fatalf("loaded doc length = %d, want 2", got)
 	}
 
@@ -219,8 +221,8 @@ func TestLoadIndexSnapshotRejectsInvalidPipelineMetadata(t *testing.T) {
 		wantRebuildRequired bool
 	}{
 		{name: "missing", pipelines: nil},
-		{name: "malformed", pipelines: map[string]PipelineDescriptor{DefaultField: {Name: valid.Name, Fingerprint: "invalid"}}},
-		{name: "legacy", pipelines: map[string]PipelineDescriptor{DefaultField: {Name: valid.Name, Fingerprint: legacyTestFingerprint(valid.Name, 1)}}, wantRebuildRequired: true},
+		{name: "malformed", pipelines: map[string]PipelineDescriptor{document.DefaultField: {Name: valid.Name, Fingerprint: "invalid"}}},
+		{name: "legacy", pipelines: map[string]PipelineDescriptor{document.DefaultField: {Name: valid.Name, Fingerprint: legacyTestFingerprint(valid.Name, 1)}}, wantRebuildRequired: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -246,7 +248,7 @@ func TestLoadIndexSnapshotRejectsLegacyVersion(t *testing.T) {
 	if err := gob.NewEncoder(&payload).Encode(legacyIndexEnvelopeFixture{
 		Version: indexSnapshotVersion - 1,
 		Analyzers: map[string]legacyAnalyzerDescriptorFixture{
-			DefaultField: {Name: "default", Fingerprint: legacyTestFingerprint("default", 1), FingerprintScheme: 1},
+			document.DefaultField: {Name: "default", Fingerprint: legacyTestFingerprint("default", 1), FingerprintScheme: 1},
 		},
 	}); err != nil {
 		t.Fatalf("Encode() error = %v", err)
@@ -276,8 +278,8 @@ func TestLoadMultiIndexSnapshotRejectsLegacyPipeline(t *testing.T) {
 	if err := gob.NewEncoder(&payload).Encode(multiIndexEnvelope{
 		Version:   multiIndexSnapshotVersion,
 		Kind:      snapshotKindMulti,
-		Fields:    []multiIndexField{{FieldName: DefaultField, IndexName: "unused"}},
-		Pipelines: map[string]PipelineDescriptor{DefaultField: legacy},
+		Fields:    []multiIndexField{{FieldName: document.DefaultField, IndexName: "unused"}},
+		Pipelines: map[string]PipelineDescriptor{document.DefaultField: legacy},
 	}); err != nil {
 		t.Fatalf("Encode() error = %v", err)
 	}
@@ -291,7 +293,7 @@ func TestLoadMultiIndexSnapshotRejectsLegacyVersion(t *testing.T) {
 	if err := gob.NewEncoder(&payload).Encode(legacyMultiIndexEnvelopeFixture{
 		Version: multiIndexSnapshotVersion - 1,
 		Analyzers: map[string]legacyAnalyzerDescriptorFixture{
-			DefaultField: {Name: "default", Fingerprint: legacyTestFingerprint("default", 1), FingerprintScheme: 1},
+			document.DefaultField: {Name: "default", Fingerprint: legacyTestFingerprint("default", 1), FingerprintScheme: 1},
 		},
 	}); err != nil {
 		t.Fatalf("Encode() error = %v", err)
@@ -447,7 +449,7 @@ func TestSaveLoadMultiIndexSnapshotRoundTrip(t *testing.T) {
 	)
 
 	ctx := context.Background()
-	if err := svc.Index(ctx, Document{ID: "doc-1", Fields: map[string]FieldData{
+	if err := svc.Index(ctx, document.Document{ID: "doc-1", Fields: map[string]document.FieldData{
 		"title": {Text: "rosa barge"},
 		"body":  {Text: "french canal"},
 	}}); err != nil {
@@ -525,13 +527,13 @@ func TestSaveLoadMultiIndexSnapshotWithCollectionStatsRoundTrip(t *testing.T) {
 	)
 
 	ctx := context.Background()
-	if err := svc.Index(ctx, Document{ID: "doc-1", Fields: map[string]FieldData{
+	if err := svc.Index(ctx, document.Document{ID: "doc-1", Fields: map[string]document.FieldData{
 		"title": {Text: "rosa barge"},
 		"body":  {Text: "french canal"},
 	}}); err != nil {
 		t.Fatalf("Index(doc-1) error = %v", err)
 	}
-	if err := svc.Index(ctx, Document{ID: "doc-2", Fields: map[string]FieldData{
+	if err := svc.Index(ctx, document.Document{ID: "doc-2", Fields: map[string]document.FieldData{
 		"title": {Text: "barge"},
 	}}); err != nil {
 		t.Fatalf("Index(doc-2) error = %v", err)

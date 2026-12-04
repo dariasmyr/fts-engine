@@ -5,7 +5,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
@@ -33,9 +34,9 @@ func BenchmarkServiceCommit(b *testing.B) {
 			b.Fatal(err)
 		}
 		for n := range documents {
-			docID := fts.DocID(fmt.Sprintf("doc-%06d", n))
-			if err := service.AddDocument(context.Background(), fts.Document{
-				ID: docID, Fields: map[string]fts.FieldData{fts.DefaultField: {Text: "document"}},
+			docID := document.ID(fmt.Sprintf("doc-%06d", n))
+			if err := service.AddDocument(context.Background(), document.Document{
+				ID: docID, Fields: map[string]document.FieldData{document.DefaultField: {Text: "document"}},
 			}); err != nil {
 				b.Fatal(err)
 			}
@@ -49,8 +50,8 @@ func BenchmarkServiceCommit(b *testing.B) {
 
 type benchmarkEncoder struct{ next int }
 
-func (e *benchmarkEncoder) EncodeDocument(_ context.Context, document fts.Document) ([]index.ChunkEmbedding, error) {
-	chunk := benchmarkChunk(document.ID, e.next)
+func (e *benchmarkEncoder) EncodeDocument(_ context.Context, doc document.Document) ([]index.ChunkEmbedding, error) {
+	chunk := benchmarkChunk(doc.ID, e.next)
 	e.next++
 	return []index.ChunkEmbedding{chunk}, nil
 }
@@ -59,13 +60,13 @@ func (e *benchmarkEncoder) EncodeQuery(context.Context, string) ([][]float32, er
 	return [][]float32{{0, 1}}, nil
 }
 
-func (e *benchmarkEncoder) EncodeQueryDocument(context.Context, fts.Document) ([][]float32, error) {
+func (e *benchmarkEncoder) EncodeQueryDocument(context.Context, document.Document) ([][]float32, error) {
 	return [][]float32{{0, 1}}, nil
 }
 
-func benchmarkChunk(docID fts.DocID, n int) index.ChunkEmbedding {
+func benchmarkChunk(docID document.ID, n int) index.ChunkEmbedding {
 	return index.ChunkEmbedding{
-		Ref:       index.Ref{ID: index.ChunkID(fmt.Sprintf("chunk-%06d", n)), DocID: docID, Field: fts.DefaultField, EndByte: 1},
+		Ref:       index.Ref{ID: index.ChunkID(fmt.Sprintf("chunk-%06d", n)), DocID: docID, Field: document.DefaultField, EndByte: 1},
 		Embedding: []float32{float32(n), 1},
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"context"
 	"slices"
 	"testing"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 )
 
 type ordinalBoostScorer struct{}
@@ -85,9 +87,9 @@ func TestWANDFallsBackForScorerWithoutSafeUpperBound(t *testing.T) {
 	}
 }
 
-func observeDefaultFieldLengths(svc *Service, lengths map[DocID]uint32) {
+func observeDefaultFieldLengths(svc *Service, lengths map[document.ID]uint32) {
 	for id, length := range lengths {
-		svc.collection.observe(DefaultField, svc.registry.GetOrAssign(id), length)
+		svc.collection.observe(document.DefaultField, svc.registry.GetOrAssign(id), length)
 	}
 }
 
@@ -98,7 +100,7 @@ func TestTryExecBooleanOrWandMatchesFullScoringCandidateLimit(t *testing.T) {
 	idx.entries["alpha"] = refsForIDs(svc.registry, namedPosting{"doc-a", 2}, namedPosting{"doc-b", 1}, namedPosting{"doc-c", 1}, namedPosting{"doc-e", 1})
 	idx.entries["beta"] = refsForIDs(svc.registry, namedPosting{"doc-a", 1}, namedPosting{"doc-c", 2}, namedPosting{"doc-d", 1})
 	idx.entries["gamma"] = refsForIDs(svc.registry, namedPosting{"doc-c", 1}, namedPosting{"doc-d", 3}, namedPosting{"doc-e", 1})
-	observeDefaultFieldLengths(svc, map[DocID]uint32{
+	observeDefaultFieldLengths(svc, map[document.ID]uint32{
 		"doc-a": 3,
 		"doc-b": 1,
 		"doc-c": 4,
@@ -135,7 +137,7 @@ func TestTryExecBooleanOrWandPreservesTieBreakers(t *testing.T) {
 
 	svc := New(idx, WordKeys, WithScorer(TFIDF()))
 	idx.entries["alpha"] = refsForIDs(svc.registry, namedPosting{"z", 1}, namedPosting{"a", 1})
-	observeDefaultFieldLengths(svc, map[DocID]uint32{"a": 1, "z": 1})
+	observeDefaultFieldLengths(svc, map[document.ID]uint32{"a": 1, "z": 1})
 
 	q := &BooleanQuery{Clauses: []BoolClause{ShouldClause(TermQuery{Term: "alpha"})}}
 
@@ -162,7 +164,7 @@ func TestTryExecBooleanOrWandSkipsWithoutCandidateLimit(t *testing.T) {
 
 	svc := New(idx, WordKeys, WithScorer(TFIDF()))
 	idx.entries["alpha"] = refsForIDs(svc.registry, namedPosting{"doc-a", 1})
-	observeDefaultFieldLengths(svc, map[DocID]uint32{"doc-a": 1})
+	observeDefaultFieldLengths(svc, map[document.ID]uint32{"doc-a": 1})
 
 	q := &BooleanQuery{Clauses: []BoolClause{ShouldClause(TermQuery{Term: "alpha"})}}
 	_, ok, err := svc.tryExecBooleanOrWand(context.Background(), nil, q, 0, queryFieldScope{})
@@ -198,7 +200,7 @@ func TestTryExecBooleanOrWandSkipsMultiExpansionClause(t *testing.T) {
 	svc := New(idx, keyGen, WithScorer(TFIDF()))
 	idx.entries["alpha"] = refsForIDs(svc.registry, namedPosting{"doc-a", 1})
 	idx.entries["alpha-alt"] = refsForIDs(svc.registry, namedPosting{"doc-a", 1})
-	observeDefaultFieldLengths(svc, map[DocID]uint32{"doc-a": 1})
+	observeDefaultFieldLengths(svc, map[document.ID]uint32{"doc-a": 1})
 
 	q := &BooleanQuery{Clauses: []BoolClause{ShouldClause(TermQuery{Term: "alpha"})}}
 	_, ok, err := svc.tryExecBooleanOrWand(context.Background(), nil, q, 1, queryFieldScope{})
@@ -244,7 +246,7 @@ func TestTryExecBooleanOrWandSupportsMustNot(t *testing.T) {
 	idx.entries["alpha"] = refsForIDs(svc.registry, namedPosting{"doc-a", 2}, namedPosting{"doc-b", 1}, namedPosting{"doc-c", 1})
 	idx.entries["beta"] = refsForIDs(svc.registry, namedPosting{"doc-a", 1}, namedPosting{"doc-c", 2})
 	idx.entries["blocked"] = refsForIDs(svc.registry, namedPosting{"doc-a", 1})
-	observeDefaultFieldLengths(svc, map[DocID]uint32{
+	observeDefaultFieldLengths(svc, map[document.ID]uint32{
 		"doc-a": 3,
 		"doc-b": 1,
 		"doc-c": 3,

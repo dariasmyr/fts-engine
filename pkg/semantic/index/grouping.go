@@ -4,19 +4,16 @@ import (
 	"context"
 	"slices"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
-type documentAccumulator struct {
-	distance float64
-	chunks   map[ChunkID]ChunkHit
-}
-
-// groupDocumentHits is the semantic grouping layer. It deduplicates chunk
-// identities across query chunks, groups candidates by document and applies the
-// document-level result limits independently of ANN retrieval.
+// groupDocumentHits consumes the globally budgeted, unique (DocID, ChunkID)
+// hits from collectCandidates in compareChunkHits order. The first chunk for
+// each document is its best; the remaining chunks already arrive in rank order.
 func groupDocumentHits(ctx context.Context, candidates []ChunkHit, k, maxChunksPerDocument int) ([]DocumentHit, int, error) {
 	if ctx == nil {
 		return nil, 0, vector.ErrNilContext
@@ -24,44 +21,22 @@ func groupDocumentHits(ctx context.Context, candidates []ChunkHit, k, maxChunksP
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
-	merged := make(map[fts.DocID]*documentAccumulator)
+	positions := make(map[document.ID]int)
+	hits := make([]DocumentHit, 0, min(k, len(candidates)))
 	for n, hit := range candidates {
 		if err := contextcheck.PeriodicError(ctx, n); err != nil {
 			return nil, 0, err
 		}
-		current := merged[hit.Ref.DocID]
-		if current == nil {
-			current = &documentAccumulator{distance: hit.Distance, chunks: make(map[ChunkID]ChunkHit)}
-			merged[hit.Ref.DocID] = current
+		pos, ok := positions[hit.Ref.DocID]
+		if !ok {
+			pos = len(hits)
+			positions[hit.Ref.DocID] = pos
+			hits = append(hits, DocumentHit{DocID: hit.Ref.DocID, Distance: hit.Distance})
 		}
-		current.distance = min(current.distance, hit.Distance)
-		previous, exists := current.chunks[hit.Ref.ID]
-		if !exists || compareChunkHits(hit, previous) < 0 {
-			current.chunks[hit.Ref.ID] = hit
+		doc := &hits[pos]
+		if len(doc.Chunks) < maxChunksPerDocument {
+			doc.Chunks = append(doc.Chunks, hit)
 		}
-	}
-
-	hits := make([]DocumentHit, 0, len(merged))
-	n := 0
-	for docID, accumulated := range merged {
-		if err := contextcheck.PeriodicError(ctx, n); err != nil {
-			return nil, 0, err
-		}
-		chunks := make([]ChunkHit, 0, len(accumulated.chunks))
-		chunkIndex := 0
-		for _, hit := range accumulated.chunks {
-			if err := contextcheck.PeriodicError(ctx, chunkIndex); err != nil {
-				return nil, 0, err
-			}
-			chunks = append(chunks, hit)
-			chunkIndex++
-		}
-		slices.SortFunc(chunks, compareChunkHits)
-		if len(chunks) > maxChunksPerDocument {
-			chunks = chunks[:maxChunksPerDocument]
-		}
-		hits = append(hits, DocumentHit{DocID: docID, Distance: accumulated.distance, Chunks: chunks})
-		n++
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -74,5 +49,5 @@ func groupDocumentHits(ctx context.Context, candidates []ChunkHit, k, maxChunksP
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
-	return hits, len(merged), nil
+	return hits, len(positions), nil
 }

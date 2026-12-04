@@ -6,7 +6,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
@@ -98,7 +99,7 @@ func BenchmarkIndexCompact(b *testing.B) {
 			b.Fatal(err)
 		}
 		for n := range documents {
-			docID := fts.DocID(fmt.Sprintf("doc-%06d", n))
+			docID := document.ID(fmt.Sprintf("doc-%06d", n))
 			if err := index.ReplaceDocument(context.Background(), docID, []ChunkEmbedding{
 				benchmarkChunk(docID, n+documents),
 			}); err != nil {
@@ -109,7 +110,7 @@ func BenchmarkIndexCompact(b *testing.B) {
 			b.Fatal(err)
 		}
 		b.StartTimer()
-		if err := index.Compact(context.Background()); err != nil {
+		if _, err := index.Compact(context.Background(), CompactOptions{}); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -179,7 +180,7 @@ func addBenchmarkDocuments(tb testing.TB, index *Index, start, count int) {
 	tb.Helper()
 	for offset := range count {
 		n := start + offset
-		docID := fts.DocID(fmt.Sprintf("doc-%06d", n))
+		docID := document.ID(fmt.Sprintf("doc-%06d", n))
 		if err := index.AddDocument(context.Background(), docID, []ChunkEmbedding{
 			benchmarkChunk(docID, n),
 		}); err != nil {
@@ -188,9 +189,9 @@ func addBenchmarkDocuments(tb testing.TB, index *Index, start, count int) {
 	}
 }
 
-func benchmarkChunk(docID fts.DocID, n int) ChunkEmbedding {
+func benchmarkChunk(docID document.ID, n int) ChunkEmbedding {
 	return ChunkEmbedding{
-		Ref:       Ref{ID: ChunkID(fmt.Sprintf("chunk-%06d", n)), DocID: docID, Field: fts.DefaultField, EndByte: 1},
+		Ref:       Ref{ID: ChunkID(fmt.Sprintf("chunk-%06d", n)), DocID: docID, Field: document.DefaultField, EndByte: 1},
 		Embedding: benchmarkEmbedding(n),
 	}
 }

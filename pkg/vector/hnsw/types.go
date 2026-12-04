@@ -37,8 +37,10 @@ type SearchStats struct {
 	ConfiguredEfSearch int
 	// AppliedEfSearch is the runtime limit after raising ConfiguredEfSearch to
 	// at least k and capping it by the index size. It is zero for an empty index.
-	AppliedEfSearch      int
-	VisitedNodes         int
+	AppliedEfSearch int
+	VisitedNodes    int
+	// ExpandedNodes counts neighbor-list expansions, including expansions cut
+	// short by the visit limit. A node expanded on two levels counts twice.
 	ExpandedNodes        int
 	UpperExpandedNodes   int
 	Level0ExpandedNodes  int

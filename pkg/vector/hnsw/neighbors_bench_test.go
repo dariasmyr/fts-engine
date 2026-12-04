@@ -26,7 +26,7 @@ func BenchmarkSelectNeighbors(b *testing.B) {
 	for node := nodeOrdinal(1); node <= 17; node++ {
 		candidates = append(candidates, candidate{
 			node:     node,
-			distance: buildState.distanceNodes(0, node),
+			distance: distanceNodes(buildState.vectors, 0, node),
 		})
 	}
 
@@ -70,7 +70,7 @@ func BenchmarkIncrementalReversePruning(b *testing.B) {
 			for node := nodeOrdinal(1); node <= 17; node++ {
 				candidates = append(candidates, candidate{
 					node:     node,
-					distance: buildState.distanceNodes(0, node),
+					distance: distanceNodes(buildState.vectors, 0, node),
 					verified: incremental && node <= 16,
 				})
 			}
@@ -108,7 +108,7 @@ func BenchmarkBuildVerificationMetadata(b *testing.B) {
 		b.Fatal(err)
 	}
 	config := BuildConfig{MaxNeighbors: 16, EfConstruction: 64, Seed: 1}
-	matrix, err := newCanonicalTestMatrix(dimensions, vector.MetricL2Squared, values)
+	dense, err := newCanonicalTestDense(dimensions, vector.MetricL2Squared, values)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func BenchmarkBuildVerificationMetadata(b *testing.B) {
 	b.ReportAllocs()
 	var built *buildState
 	for b.Loop() {
-		built = newBuildState(config, spec, matrix, rows)
+		built = newBuildState(config, spec, dense, rows)
 		for range rows {
 			if err := built.addNextNode(context.Background()); err != nil {
 				b.Fatal(err)

@@ -21,7 +21,7 @@ func TestNeighborSelectionUsesFallbackOnlyForDirectLinks(t *testing.T) {
 	for node := nodeOrdinal(1); node <= 5; node++ {
 		candidates = append(candidates, candidate{
 			node:     node,
-			distance: b.distanceNodes(0, node),
+			distance: distanceNodes(b.vectors, 0, node),
 		})
 	}
 
@@ -109,7 +109,7 @@ func TestIncrementalNeighborSelectionMatchesFullRecomputation(t *testing.T) {
 			b := newNeighborSelectionTestBuilder(t, tt.values, 4)
 			incrementalCandidates := slices.Clone(tt.candidates)
 			for i := range incrementalCandidates {
-				incrementalCandidates[i].distance = b.distanceNodes(0, incrementalCandidates[i].node)
+				incrementalCandidates[i].distance = distanceNodes(b.vectors, 0, incrementalCandidates[i].node)
 			}
 			fullCandidates := slices.Clone(incrementalCandidates)
 			for i := range fullCandidates {
@@ -146,11 +146,11 @@ func TestIncrementalNeighborSelectionSkipsConfirmedPairs(t *testing.T) {
 		4,
 	)
 	candidates := []candidate{
-		{node: 1, distance: b.distanceNodes(0, 1), verified: true},
-		{node: 2, distance: b.distanceNodes(0, 2), verified: true},
-		{node: 3, distance: b.distanceNodes(0, 3), verified: true},
-		{node: 4, distance: b.distanceNodes(0, 4), verified: true},
-		{node: 5, distance: b.distanceNodes(0, 5)},
+		{node: 1, distance: distanceNodes(b.vectors, 0, 1), verified: true},
+		{node: 2, distance: distanceNodes(b.vectors, 0, 2), verified: true},
+		{node: 3, distance: distanceNodes(b.vectors, 0, 3), verified: true},
+		{node: 4, distance: distanceNodes(b.vectors, 0, 4), verified: true},
+		{node: 5, distance: distanceNodes(b.vectors, 0, 5)},
 	}
 	selection, err := b.selectNeighbors(t.Context(), candidates, 4, false, nil)
 	if err != nil {
@@ -181,11 +181,11 @@ func TestNeighborSelectionReusesProvidedAndScratchBuffers(t *testing.T) {
 		2,
 	)
 	candidates := []candidate{
-		{node: 1, distance: b.distanceNodes(0, 1)},
-		{node: 2, distance: b.distanceNodes(0, 2)},
-		{node: 3, distance: b.distanceNodes(0, 3)},
-		{node: 4, distance: b.distanceNodes(0, 4)},
-		{node: 5, distance: b.distanceNodes(0, 5)},
+		{node: 1, distance: distanceNodes(b.vectors, 0, 1)},
+		{node: 2, distance: distanceNodes(b.vectors, 0, 2)},
+		{node: 3, distance: distanceNodes(b.vectors, 0, 3)},
+		{node: 4, distance: distanceNodes(b.vectors, 0, 4)},
+		{node: 5, distance: distanceNodes(b.vectors, 0, 5)},
 	}
 	selected := make([]buildNeighbor, 0, 4)
 	selectedStorage := &selected[:cap(selected)][0]
@@ -284,14 +284,14 @@ func newNeighborSelectionTestBuilder(t testing.TB, values [][]float32, maxNeighb
 	if err != nil {
 		t.Fatal(err)
 	}
-	matrix, err := store.New(spec.Dimensions(), spec.Metric(), values)
+	dense, err := store.New(spec.Dimensions(), spec.Metric(), values)
 	if err != nil {
 		t.Fatal(err)
 	}
 	b := newBuildState(
 		BuildConfig{MaxNeighbors: maxNeighbors, EfConstruction: maxNeighbors, Seed: 1},
 		spec,
-		matrix,
+		dense,
 		len(values),
 	)
 	for _, value := range values {

@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/hnswgraph"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/hnswgraph"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
@@ -105,7 +105,7 @@ func TestBuildRecallAtTen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := newCanonicalTestMatrix(spec.Dimensions(), spec.Metric(), values)
+	store, err := newCanonicalTestDense(spec.Dimensions(), spec.Metric(), values)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,9 +176,9 @@ func TestBuildRecallAtTen(t *testing.T) {
 	}
 }
 
-func mustDistanceRows(t *testing.T, matrix *store.Dense, a, b vector.Ordinal) float64 {
+func mustDistanceRows(t *testing.T, dense *store.Dense, a, b vector.Ordinal) float64 {
 	t.Helper()
-	distance, err := matrix.DistanceRows(a, b)
+	distance, err := dense.DistanceRows(a, b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestBuildCosineGraphAndRecallAtTen(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	store, err := newCanonicalTestMatrix(spec.Dimensions(), spec.Metric(), values)
+	store, err := newCanonicalTestDense(spec.Dimensions(), spec.Metric(), values)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +282,7 @@ func TestBuildCosineGraphAndRecallAtTen(t *testing.T) {
 	}
 }
 
-func TestBuildBorrowedMatrixLifetimeAndConcurrentReads(t *testing.T) {
+func TestBuildBorrowedDenseLifetimeAndConcurrentReads(t *testing.T) {
 	const (
 		rows       = 512
 		dimensions = 64
@@ -295,7 +295,7 @@ func TestBuildBorrowedMatrixLifetimeAndConcurrentReads(t *testing.T) {
 	for i := range values {
 		values[i] = float32(math.Sin(float64(i + 1)))
 	}
-	store, err := newCanonicalTestMatrix(spec.Dimensions(), spec.Metric(), values)
+	store, err := newCanonicalTestDense(spec.Dimensions(), spec.Metric(), values)
 	if err != nil {
 		t.Fatal(err)
 	}

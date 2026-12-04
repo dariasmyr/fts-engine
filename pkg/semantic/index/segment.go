@@ -1,6 +1,7 @@
 package index
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 
@@ -64,13 +65,6 @@ func (s *segment) rowAt(index int) (VectorRow, bool) {
 	return s.rows[index], true
 }
 
-func (s *segment) searchValue(ctx context.Context, query vector.Value, k int, options hnsw.QueryConfig) (hnsw.SearchResult, error) {
-	if s == nil || s.index == nil {
-		return hnsw.SearchResult{}, ErrInvalidSegment
-	}
-	return s.index.SearchValue(ctx, query, k, options)
-}
-
 func (s *segment) len() int {
 	if s == nil || s.index == nil {
 		return 0
@@ -120,6 +114,8 @@ func mergeSearchStats(total *hnsw.SearchStats, partial hnsw.SearchStats) {
 	total.AppliedEfSearch = max(total.AppliedEfSearch, partial.AppliedEfSearch)
 	total.VisitedNodes += partial.VisitedNodes
 	total.ExpandedNodes += partial.ExpandedNodes
+	total.UpperExpandedNodes += partial.UpperExpandedNodes
+	total.Level0ExpandedNodes += partial.Level0ExpandedNodes
 	total.DistanceComputations += partial.DistanceComputations
 	total.RejectedNodes += partial.RejectedNodes
 	if partial.Termination == hnsw.TerminationVisitLimit || total.Termination == hnsw.TerminationVisitLimit {
@@ -146,7 +142,7 @@ func resolveEfSearch(efSearch int, defaults hnsw.SearchConfig) int {
 	return efSearch
 }
 
-func searchSegmentChunksValue(ctx context.Context, spec vector.Spec, view segmentView, query vector.Value, k int, searchOptions hnsw.QueryConfig) (chunkSearchResult, error) {
+func (view segmentView) search(ctx context.Context, query vector.Value, k int, searchOptions hnsw.QueryConfig) (chunkSearchResult, error) {
 	if k <= 0 {
 		return chunkSearchResult{}, fmt.Errorf("%w: k must be positive: got %d", ErrInvalidQueryConfig, k)
 	}
@@ -156,14 +152,14 @@ func searchSegmentChunksValue(ctx context.Context, spec vector.Spec, view segmen
 	if err := ctx.Err(); err != nil {
 		return chunkSearchResult{}, err
 	}
-	if err := spec.ValidateValue(query); err != nil {
-		return chunkSearchResult{}, err
+	if view.segment == nil || view.segment.index == nil {
+		return chunkSearchResult{}, ErrInvalidSegment
 	}
 	if view.liveness.AllowedOrdinalCount() == 0 {
 		return chunkSearchResult{Hits: []ChunkHit{}}, nil
 	}
 	searchOptions.ResultFilter = view.liveness
-	result, err := view.segment.searchValue(ctx, query, k, searchOptions)
+	result, err := view.segment.index.SearchValue(ctx, query, k, searchOptions)
 	if err != nil {
 		return chunkSearchResult{}, err
 	}
@@ -191,7 +187,7 @@ func compareChunkHits(a, b ChunkHit) int {
 	if a.Ref.ID > b.Ref.ID {
 		return 1
 	}
-	return 0
+	return cmp.Compare(a.Ref.DocID, b.Ref.DocID)
 }
 
 func compareDocumentHits(a, b DocumentHit) int {

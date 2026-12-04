@@ -1,10 +1,17 @@
 package encoding
 
 import (
+	"context"
 	"math"
+	"unicode/utf8"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 // InputLimits bounds text and vector material created by one encoding call.
@@ -80,4 +87,71 @@ func validateInputLimits(limits InputLimits, dimensions int) error {
 		return ErrInvalidConfig
 	}
 	return nil
+}
+
+// EncodeDocument prepares a source document for indexing.
+func (e *Pipeline) EncodeDocument(ctx context.Context, doc document.Document) ([]index.ChunkEmbedding, error) {
+	if ctx == nil {
+		return nil, vector.ErrNilContext
+	}
+	inputs, err := documentInputs(ctx, e.splitter, doc, e.documentLimits, true)
+	if err != nil {
+		return nil, err
+	}
+	vectors, err := embedTexts(ctx, e.client, e.dimensions, inputs.texts, e.documentPrefix, e.documentLimits)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]index.ChunkEmbedding, len(inputs.chunks))
+	for i, input := range inputs.chunks {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		result[i] = index.ChunkEmbedding{
+			Ref: index.Ref{
+				ID:        documentChunkID(input.field, int(input.ordinal), e.splitter == nil),
+				DocID:     doc.ID,
+				Field:     input.field,
+				Ordinal:   input.ordinal,
+				StartByte: input.startByte,
+				EndByte:   input.endByte,
+			},
+			Embedding: vectors[i],
+		}
+	}
+	return result, nil
+}
+
+// EncodeQueryDocument prepares an advanced structured query document.
+func (e *Pipeline) EncodeQueryDocument(
+	ctx context.Context,
+	doc document.Document,
+) ([][]float32, error) {
+	if ctx == nil {
+		return nil, vector.ErrNilContext
+	}
+	inputs, err := documentInputs(ctx, e.splitter, doc, e.queryLimits, false)
+	if err != nil {
+		return nil, err
+	}
+	return embedTexts(ctx, e.client, e.dimensions, inputs.texts, e.queryPrefix, e.queryLimits)
+}
+
+// EncodeQuery prepares a direct text query with the configured splitter. With
+// no splitter, the complete query is encoded as one input.
+func (e *Pipeline) EncodeQuery(
+	ctx context.Context,
+	text string,
+) ([][]float32, error) {
+	if ctx == nil {
+		return nil, vector.ErrNilContext
+	}
+	if text == "" || !utf8.ValidString(text) {
+		return nil, ErrInvalidQuery
+	}
+	inputs, err := queryInputs(ctx, e.splitter, e.queryLimits, text)
+	if err != nil {
+		return nil, err
+	}
+	return embedTexts(ctx, e.client, e.dimensions, inputs, e.queryPrefix, e.queryLimits)
 }

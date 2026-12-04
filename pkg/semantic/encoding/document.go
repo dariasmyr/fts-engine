@@ -7,58 +7,10 @@ import (
 	"slices"
 	"unicode/utf8"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
-
-// EncodeDocument prepares a source document for indexing.
-func (e *Pipeline) EncodeDocument(ctx context.Context, document fts.Document) ([]index.ChunkEmbedding, error) {
-	if ctx == nil {
-		return nil, vector.ErrNilContext
-	}
-	inputs, err := e.documentInputs(ctx, document, e.documentLimits, true)
-	if err != nil {
-		return nil, err
-	}
-	vectors, err := e.embedTexts(ctx, inputs.texts, e.documentPrefix, e.documentLimits)
-	if err != nil {
-		return nil, err
-	}
-	result := make([]index.ChunkEmbedding, len(inputs.chunks))
-	for i, input := range inputs.chunks {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		result[i] = index.ChunkEmbedding{
-			Ref: index.Ref{
-				ID:        documentChunkID(input.field, int(input.ordinal), e.splitter == nil),
-				DocID:     document.ID,
-				Field:     input.field,
-				Ordinal:   input.ordinal,
-				StartByte: input.startByte,
-				EndByte:   input.endByte,
-			},
-			Embedding: vectors[i],
-		}
-	}
-	return result, nil
-}
-
-// EncodeQueryDocument prepares an advanced structured query document.
-func (e *Pipeline) EncodeQueryDocument(
-	ctx context.Context,
-	document fts.Document,
-) ([][]float32, error) {
-	if ctx == nil {
-		return nil, vector.ErrNilContext
-	}
-	inputs, err := e.documentInputs(ctx, document, e.queryLimits, false)
-	if err != nil {
-		return nil, err
-	}
-	return e.embedTexts(ctx, inputs.texts, e.queryPrefix, e.queryLimits)
-}
 
 type documentInput struct {
 	field              string
@@ -72,34 +24,34 @@ type documentInputBatch struct {
 	chunks []documentInput // Only collected when encoding documents for indexing.
 }
 
-func (e *Pipeline) documentInputs(
+func documentInputs(
 	ctx context.Context,
-	document fts.Document,
+	splitter ChunkSplitter, doc document.Document,
 	limits InputLimits,
 	includeRefs bool,
 ) (documentInputBatch, error) {
 	if err := ctx.Err(); err != nil {
 		return documentInputBatch{}, err
 	}
-	if document.ID == "" || !utf8.ValidString(string(document.ID)) || len(document.Fields) == 0 {
+	if doc.ID == "" || !utf8.ValidString(string(doc.ID)) || len(doc.Fields) == 0 {
 		return documentInputBatch{}, ErrInvalidDocument
 	}
-	if len(document.Fields) > limits.MaxFields {
+	if len(doc.Fields) > limits.MaxFields {
 		return documentInputBatch{}, fmt.Errorf(
 			"%w: fields %d exceed %d",
 			ErrInputLimitExceeded,
-			len(document.Fields),
+			len(doc.Fields),
 			limits.MaxFields,
 		)
 	}
 
-	fields := make([]string, 0, len(document.Fields))
+	fields := make([]string, 0, len(doc.Fields))
 	var totalBytes uint64
-	for field, value := range document.Fields {
+	for field, value := range doc.Fields {
 		if err := ctx.Err(); err != nil {
 			return documentInputBatch{}, err
 		}
-		text := fieldText(value)
+		text := value.Content()
 		if field == "" || !utf8.ValidString(field) || text == "" || !utf8.ValidString(text) {
 			return documentInputBatch{}, ErrInvalidDocument
 		}
@@ -126,8 +78,8 @@ func (e *Pipeline) documentInputs(
 		if remaining <= 0 {
 			return documentInputBatch{}, fmt.Errorf("%w: chunks exceed %d", ErrInputLimitExceeded, limits.MaxChunks)
 		}
-		text := fieldText(document.Fields[field])
-		ranges, err := splitPipelineText(e.splitter, text)
+		text := doc.Fields[field].Content()
+		ranges, err := splitPipelineText(splitter, text)
 		if err != nil {
 			return documentInputBatch{}, fmt.Errorf("%w: field %q: %w", ErrInvalidDocument, field, err)
 		}
@@ -168,22 +120,15 @@ func (e *Pipeline) documentInputs(
 	return inputs, nil
 }
 
-func fieldText(value fts.FieldData) string {
-	if value.Text != "" {
-		return value.Text
-	}
-	return value.Value
-}
-
 func documentChunkID(field string, ordinal int, whole bool) index.ChunkID {
 	if whole {
-		if field == fts.DefaultField {
+		if field == document.DefaultField {
 			return "_whole"
 		}
 		return index.ChunkID("_whole/" + field)
 	}
 	id := fmt.Sprintf("chunk-%06d", ordinal)
-	if field != fts.DefaultField {
+	if field != document.DefaultField {
 		id = field + "/" + id
 	}
 	return index.ChunkID(id)

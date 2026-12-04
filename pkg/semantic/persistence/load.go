@@ -10,23 +10,22 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
-func restoreIndex(ctx context.Context, operation *operation, persisted generationDescriptor) (*index.Index, error) {
+func loadSnapshot(ctx context.Context, layout layout, limits Limits, persisted storedGeneration) (index.Snapshot, error) {
 	config := persisted.metadata.Config
 	graphConfig := hnsw.Config{Build: config.Build, Search: config.Operational.SearchDefaults}
 	metadata := persisted.metadata.IndexMetadata
 	if len(metadata.Segments) != len(persisted.manifest.Segments) {
-		return nil, ErrCorrupt
+		return index.Snapshot{}, ErrCorrupt
 	}
 	snapshot := index.Snapshot{Revision: metadata.Revision, Segments: make([]index.SegmentSnapshot, len(metadata.Segments))}
 	for i, ref := range persisted.manifest.Segments {
-		physical, err := operation.getSegment(ctx, metadata.Segments[i].ID, ref, graphConfig)
+		physical, err := getSegment(ctx, layout, limits, ref, graphConfig)
 		if err != nil {
-			return nil, err
+			return index.Snapshot{}, err
 		}
 		snapshot.Segments[i] = index.SegmentSnapshot{SegmentMetadata: metadata.Segments[i], Index: physical}
 	}
-	restored, err := index.Restore(ctx, snapshot)
-	return restored, mapDomainError(err)
+	return snapshot, nil
 }
 
 // StoredInfo is a detached copy of the immutable contract stored in CURRENT.
@@ -43,13 +42,13 @@ type StoredInfo struct {
 // the index or requiring an embedding client. It decodes the complete semantic
 // state, so its cost grows with the stored rows even though it does not open
 // vector or HNSW segment objects. Zero limit fields use DefaultLimits.
-func ReadCurrentMetadata(ctx context.Context, root string, limits Limits) (StoredInfo, error) {
-	cfg, err := loadSettings(ctx, root, limits)
+func ReadCurrentMetadata(ctx context.Context, dst string, limits Limits) (StoredInfo, error) {
+	cfg, err := loadSettings(ctx, dst, limits)
 	if err != nil {
 		return StoredInfo{}, err
 	}
-	return withOperationResult(root, existing, cfg, func(operation *operation) (StoredInfo, error) {
-		persisted, err := operation.readCurrentGeneration(ctx)
+	return withLockedDirectory(dst, requireExisting, cfg, func(operation *lockedDirectory) (StoredInfo, error) {
+		persisted, err := readCurrentGeneration(ctx, operation.layout, operation.limits)
 		if err != nil {
 			return StoredInfo{}, err
 		}
@@ -57,7 +56,7 @@ func ReadCurrentMetadata(ctx context.Context, root string, limits Limits) (Store
 			return StoredInfo{}, mapDomainError(err)
 		}
 		info := StoredInfo{
-			Generation:  Generation{ID: persisted.id},
+			Generation:  Generation{ID: persisted.manifest.GenerationID},
 			IndexID:     persisted.metadata.ID,
 			IndexConfig: persisted.metadata.Config,
 		}
@@ -83,8 +82,8 @@ type Loaded struct {
 // the restored index. Wire and header validation runs before the model check;
 // semantic row checks (including references on stale rows) run once during
 // index reconstruction, after reading the segment objects.
-func Load(ctx context.Context, root string, options LoadOptions) (Loaded, error) {
-	cfg, err := loadSettings(ctx, root, options.Limits)
+func Load(ctx context.Context, dst string, options LoadOptions) (Loaded, error) {
+	cfg, err := loadSettings(ctx, dst, options.Limits)
 	if err != nil {
 		return Loaded{}, err
 	}
@@ -97,9 +96,9 @@ func Load(ctx context.Context, root string, options LoadOptions) (Loaded, error)
 		}
 	}
 
-	var proof *generationProof
-	loaded, err := withOperationResult(root, existing, cfg, func(operation *operation) (Loaded, error) {
-		persisted, err := operation.readCurrentGeneration(ctx)
+	var nextGeneration *cachedGeneration
+	loaded, err := withLockedDirectory(dst, requireExisting, cfg, func(operation *lockedDirectory) (Loaded, error) {
+		persisted, err := readCurrentGeneration(ctx, operation.layout, operation.limits)
 		if err != nil {
 			return Loaded{}, err
 		}
@@ -107,27 +106,28 @@ func Load(ctx context.Context, root string, options LoadOptions) (Loaded, error)
 		if client != nil && (pipeline == nil || pipeline.Model != model) {
 			return Loaded{}, service.ErrModelServiceUnavailable
 		}
-		proof = options.Reuse.begin(root, persisted.metadata.ID)
-		if proof != nil {
-			proof.manifest = persisted.manifestRef
-			operation.loading = proof
-		}
-		index, err := restoreIndex(ctx, operation, persisted)
+		snapshot, err := loadSnapshot(ctx, operation.layout, operation.limits, persisted)
 		if err != nil {
 			return Loaded{}, corruptMissingReference(err)
 		}
-		generation := Generation{ID: persisted.id}
-		if client == nil {
-			return Loaded{Index: index, Generation: generation}, nil
+		restored, err := index.Restore(ctx, snapshot)
+		if err != nil {
+			return Loaded{}, mapDomainError(err)
 		}
-		svc, err := service.Restore(index, client, *pipeline)
+		generation := Generation{ID: persisted.manifest.GenerationID}
+		nextGeneration = options.Reuse.newGeneration(dst, persisted.metadata.ID)
+		nextGeneration.recordSegments(persisted.manifestRef, snapshot.Segments, persisted.manifest.Segments)
+		if client == nil {
+			return Loaded{Index: restored, Generation: generation}, nil
+		}
+		svc, err := service.Restore(restored, client, *pipeline)
 		if err != nil {
 			return Loaded{}, err
 		}
 		return Loaded{Service: svc, Generation: generation}, nil
 	})
 	// Closing the operation can fail even if reconstruction succeeded.
-	options.Reuse.finish(proof, err)
+	options.Reuse.update(nextGeneration, err)
 	// Do not return a loaded index together with that error.
 	if err != nil {
 		return Loaded{}, err
@@ -135,14 +135,14 @@ func Load(ctx context.Context, root string, options LoadOptions) (Loaded, error)
 	return loaded, nil
 }
 
-func loadSettings(ctx context.Context, root string, limits Limits) (settings, error) {
+func loadSettings(ctx context.Context, dst string, limits Limits) (settings, error) {
 	if ctx == nil {
 		return settings{}, vector.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
 		return settings{}, err
 	}
-	if root == "" {
+	if dst == "" {
 		return settings{}, ErrCorrupt
 	}
 	return newSettings(limits)

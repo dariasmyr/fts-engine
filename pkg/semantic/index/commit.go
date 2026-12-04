@@ -3,7 +3,6 @@ package index
 import (
 	"context"
 	"fmt"
-	"math"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
 	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
@@ -17,63 +16,6 @@ import (
 // blocked and may search the current view, but must not mutate the index, call
 // Commit, or call Compact.
 type BeforePublish func(Snapshot) error
-
-// Commit publishes the pending batch in memory. It performs no persistence
-// I/O itself. An optional BeforePublish callback may establish an external
-// commit point. If it returns an error, the previous view remains searchable
-// and the batch stays pending for retry. Commit accepts at most one non-nil
-// callback.
-//
-// After the callback returns nil, publication cannot be canceled or fail.
-// Searches continue against the previous immutable view until publication.
-func (i *Index) Commit(ctx context.Context, beforePublish ...BeforePublish) error {
-	if ctx == nil {
-		return vector.ErrNilContext
-	}
-	if len(beforePublish) > 1 || (len(beforePublish) == 1 && beforePublish[0] == nil) {
-		return ErrInvalidConfig
-	}
-	if err := i.lockMutations(ctx); err != nil {
-		return err
-	}
-	defer i.unlockMutations()
-
-	candidate, err := i.prepareCommitCandidate(ctx)
-	if err != nil {
-		return err
-	}
-	var callback BeforePublish
-	if len(beforePublish) != 0 {
-		callback = beforePublish[0]
-	}
-	return i.acceptCandidate(ctx, candidate, callback)
-}
-
-// acceptCandidate is shared by commit and compaction. The caller holds the
-// mutation gate from preparation through publication.
-func (i *Index) acceptCandidate(ctx context.Context, candidate stateCandidate, beforePublish BeforePublish) error {
-	// Validation boundary: reject any mismatch between the prepared candidate
-	// and the mutable state before invoking a callback with external side effects.
-	if err := i.validateCandidate(candidate); err != nil {
-		return err
-	}
-	if beforePublish != nil {
-		snapshot, err := i.snapshotCandidate(ctx, candidate)
-		if err != nil {
-			return err
-		}
-		if err := beforePublish(snapshot); err != nil {
-			return err
-		}
-	} else if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	// State transition: after acceptance, the in-memory publish cannot be
-	// canceled or fail without diverging from the externally committed state.
-	i.publishToMemory(candidate)
-	return nil
-}
 
 type commitState struct {
 	candidatePreconditions
@@ -89,119 +31,54 @@ type candidatePreconditions struct {
 }
 
 type stateCandidate struct {
-	preconditions    candidatePreconditions
-	view             *IndexView
-	locations        locationTable
-	allocatedSegment bool
-	resetPending     bool
+	preconditions candidatePreconditions
+	view          *IndexView
+	locations     locationTable
+	nextSegmentID SegmentID
+	resetPending  bool
 }
 
-func (i *Index) prepareCommitCandidate(ctx context.Context) (stateCandidate, error) {
-	state, err := i.captureCommitState(ctx)
-	if err != nil {
-		return stateCandidate{}, err
-	}
-	if state.version == state.base.version {
-		return stateCandidate{
-			preconditions: state.candidatePreconditions,
-			view:          state.base,
-			locations:     state.locations,
-			resetPending:  true,
-		}, nil
-	}
-	if len(state.pending.additions) > 0 && state.segmentID == SegmentID(math.MaxUint64) {
-		return stateCandidate{}, ErrSegmentIDExhausted
-	}
-	hnswConfig := i.config.hnswConfig()
-	pendingSegment, err := buildPendingSegment(
-		ctx,
-		state.segmentID,
-		state.pending.additions,
-		i.spec,
-		hnswConfig,
-	)
-	if err != nil {
-		return stateCandidate{}, err
-	}
-	view, locations, err := buildCommittedView(
-		ctx,
-		state.base,
-		state.locations,
-		state.pending.removals,
-		pendingSegment,
-		state.version,
-	)
-	if err != nil {
-		return stateCandidate{}, err
-	}
-	allocatedSegment := pendingSegment != nil
-	if exceedsLifecycleBounds(view, i.config.Operational.Capacity) {
-		// Auto compaction still selects all segments. The pending graph will
-		// not survive this replacement, so its uncommitted ID can be reused.
-		plan, err := planCompaction(ctx, view, nil)
-		if err != nil {
-			return stateCandidate{}, err
-		}
-		view, locations, allocatedSegment, err = compactView(ctx, view, locations, plan, state.segmentID, hnswConfig)
-		if err != nil {
-			return stateCandidate{}, err
-		}
-	}
-	return stateCandidate{
-		preconditions:    state.candidatePreconditions,
-		view:             view,
-		locations:        locations,
-		allocatedSegment: allocatedSegment,
-		resetPending:     true,
-	}, nil
-}
-
-func exceedsLifecycleBounds(
-	view *IndexView,
-	capacity CapacityLimits,
-) bool {
+func staleRowCount(view *IndexView) int {
 	stale := 0
 	for _, view := range view.segments {
 		stale += view.segment.len() - view.liveness.AllowedOrdinalCount()
 	}
-	return stale > capacity.MaxStaleVectors || len(view.segments) > capacity.MaxSegments
+	return stale
 }
 
-func (i *Index) captureCommitState(ctx context.Context) (commitState, error) {
-	if err := ctx.Err(); err != nil {
-		return commitState{}, err
+// Intermediate views and IDs belong only to this commit candidate. At most
+// two partial rebuilds run before the full fallback; soft caps do not apply.
+func enforceCapacity(ctx context.Context, view *IndexView, locations locationTable, nextID SegmentID, limits CapacityLimits, config hnsw.Config) (*IndexView, locationTable, SegmentID, error) {
+	for pass := 0; ; pass++ {
+		stale := staleRowCount(view)
+		segmentPressure := len(view.segments) > limits.MaxSegments
+		stalePressure := stale > limits.MaxStaleVectors
+		if !segmentPressure && !stalePressure {
+			return view, locations, nextID, nil
+		}
+		var plan compactionPlan
+		var err error
+		if pass < 2 {
+			plan, err = chooseRange(ctx, view, CompactionPolicy{StaleRowThreshold: 1}, segmentPressure, stalePressure)
+			if err != nil {
+				return nil, nil, 0, err
+			}
+		}
+		if pass >= 2 || plan.noChange() {
+			plan, err = planCompaction(ctx, view, nil)
+			if err != nil {
+				return nil, nil, 0, err
+			}
+		}
+		oldCount := len(view.segments)
+		view, locations, nextID, err = compactView(ctx, view, locations, plan, nextID, config)
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		if !(segmentPressure && len(view.segments) < oldCount || stalePressure && plan.physical > plan.live) {
+			return nil, nil, 0, ErrInternalState
+		}
 	}
-	i.stateMu.RLock()
-	defer i.stateMu.RUnlock()
-
-	return commitState{
-		candidatePreconditions: i.candidatePreconditionsLocked(),
-		pending: pendingBatch{
-			additions: append([]pendingVector(nil), i.pending.additions...),
-			removals:  append([]VectorID(nil), i.pending.removals...),
-		},
-		locations: i.locations,
-	}, nil
-}
-
-func (i *Index) snapshotCandidate(
-	ctx context.Context,
-	candidate stateCandidate,
-) (Snapshot, error) {
-	preconditions := candidate.preconditions
-	nextSegmentID := preconditions.segmentID
-	if candidate.allocatedSegment {
-		nextSegmentID++
-	}
-	return snapshotRevision(
-		ctx,
-		i.id,
-		i.config,
-		preconditions.version,
-		preconditions.maxAllocatedVectorID,
-		nextSegmentID,
-		candidate.view,
-	)
 }
 
 func buildPendingSegment(
@@ -308,45 +185,4 @@ func buildCommittedView(
 		return nil, nil, err
 	}
 	return view, locations, nil
-}
-
-// candidatePreconditionsLocked captures the mutable state that must still
-// match when a prepared view is published. The caller must hold stateMu.
-func (i *Index) candidatePreconditionsLocked() candidatePreconditions {
-	return candidatePreconditions{
-		version:              i.version,
-		segmentID:            i.nextSegmentID,
-		maxAllocatedVectorID: i.maxAllocatedVectorID,
-		base:                 i.view,
-	}
-}
-
-func (i *Index) validateCandidate(candidate stateCandidate) error {
-	if candidate.view == nil || candidate.locations == nil || len(candidate.locations) != candidate.view.liveCount {
-		return ErrInternalState
-	}
-	i.stateMu.RLock()
-	defer i.stateMu.RUnlock()
-	if candidate.preconditions.version != i.version ||
-		candidate.preconditions.segmentID != i.nextSegmentID ||
-		candidate.preconditions.maxAllocatedVectorID != i.maxAllocatedVectorID ||
-		candidate.preconditions.base != i.view {
-		return ErrInternalState
-	}
-	return nil
-}
-
-// publishToMemory is non-failing after validation while the caller continues
-// to hold the mutation gate.
-func (i *Index) publishToMemory(candidate stateCandidate) {
-	i.stateMu.Lock()
-	defer i.stateMu.Unlock()
-	i.view = candidate.view
-	i.locations = candidate.locations
-	if candidate.resetPending {
-		i.pending.reset()
-	}
-	if candidate.allocatedSegment {
-		i.nextSegmentID++
-	}
 }

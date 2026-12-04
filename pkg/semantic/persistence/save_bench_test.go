@@ -9,8 +9,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
@@ -61,11 +63,11 @@ func BenchmarkServiceLoad(b *testing.B) {
 		b.Fatal(err)
 	}
 	for n := range persistenceBenchmarkDocuments {
-		docID := fts.DocID(fmt.Sprintf("doc-%06d", n))
-		if err := semanticService.AddDocument(ctx, fts.Document{
+		docID := document.ID(fmt.Sprintf("doc-%06d", n))
+		if err := semanticService.AddDocument(ctx, document.Document{
 			ID: docID,
-			Fields: map[string]fts.FieldData{
-				fts.DefaultField: {Text: string(docID)},
+			Fields: map[string]document.FieldData{
+				document.DefaultField: {Text: string(docID)},
 			},
 		}); err != nil {
 			b.Fatal(err)
@@ -99,11 +101,11 @@ func BenchmarkCommitAndSave(b *testing.B) {
 		b.Fatal(err)
 	}
 	for n := range persistenceBenchmarkDocuments {
-		docID := fts.DocID(fmt.Sprintf("doc-%06d", n))
-		if err := service.AddDocument(ctx, fts.Document{
+		docID := document.ID(fmt.Sprintf("doc-%06d", n))
+		if err := service.AddDocument(ctx, document.Document{
 			ID: docID,
-			Fields: map[string]fts.FieldData{
-				fts.DefaultField: {Text: string(docID)},
+			Fields: map[string]document.FieldData{
+				document.DefaultField: {Text: string(docID)},
 			},
 		}); err != nil {
 			b.Fatal(err)
@@ -221,7 +223,7 @@ func newPersistenceBenchmarkIndex(tb testing.TB) *index.Index {
 		tb.Fatal(err)
 	}
 	for n := range persistenceBenchmarkDocuments {
-		docID := fts.DocID(fmt.Sprintf("doc-%06d", n))
+		docID := document.ID(fmt.Sprintf("doc-%06d", n))
 		values := make([]float32, persistenceBenchmarkDimensions)
 		for dimension := range values {
 			values[dimension] = float32(math.Sin(float64((n + 1) * (dimension + 1))))
@@ -229,7 +231,7 @@ func newPersistenceBenchmarkIndex(tb testing.TB) *index.Index {
 		if err := idx.AddDocument(context.Background(), docID, []index.ChunkEmbedding{{
 			Ref: index.Ref{
 				ID: index.ChunkID(fmt.Sprintf("chunk-%06d", n)), DocID: docID,
-				Field: fts.DefaultField, EndByte: 1,
+				Field: document.DefaultField, EndByte: 1,
 			},
 			Embedding: values,
 		}}); err != nil {
@@ -298,11 +300,11 @@ func newPersistenceBenchmarkService(
 	for segment := range segmentCount {
 		for offset := range documentsPerSegment {
 			n := segment*documentsPerSegment + offset
-			docID := fts.DocID(fmt.Sprintf("doc-%06d", n))
-			if err := service.AddDocument(context.Background(), fts.Document{
+			docID := document.ID(fmt.Sprintf("doc-%06d", n))
+			if err := service.AddDocument(context.Background(), document.Document{
 				ID: docID,
-				Fields: map[string]fts.FieldData{
-					fts.DefaultField: {Text: string(docID)},
+				Fields: map[string]document.FieldData{
+					document.DefaultField: {Text: string(docID)},
 				},
 			}); err != nil {
 				tb.Fatal(err)

@@ -38,7 +38,6 @@ type importRule struct {
 
 type architectureRule struct {
 	owner                     string
-	ownerTree                 bool
 	restrictRepositoryImports bool
 	allowedRepositoryImports  []string
 	forbiddenImports          []string
@@ -91,29 +90,27 @@ var architectureRules = []architectureRule{
 	repositoryRule(rootModule + "/internal/binio"),
 	repositoryRule(rootModule+"/internal/ordinalset", rootModule+"/pkg/vector"),
 	repositoryRule(rootModule+"/internal/fsio", rootModule+"/internal/binio"),
-	repositoryRule(rootModule+"/internal/sealedstate", rootModule+"/pkg/fts"),
+	repositoryRule(rootModule+"/internal/sealedstate", rootModule+"/pkg/document", rootModule+"/pkg/fts"),
 	repositoryRule(rootModule + "/pkg/chunk"),
-	{
-		owner:                     rootModule + "/pkg/embedding",
-		ownerTree:                 true,
-		restrictRepositoryImports: true,
-		allowedRepositoryImports:  []string{rootModule + "/pkg/embedding"},
-		rule:                      "embedding clients may depend only on provider-neutral embedding contracts",
-		hint:                      "keep embedding transports independent from semantic indexing and encoding",
-	},
+	repositoryRule(rootModule + "/pkg/document"),
+	repositoryRule(rootModule + "/pkg/embedding"),
+	repositoryRule(rootModule+"/pkg/embedding/ollama", rootModule+"/pkg/embedding"),
 	repositoryRule(rootModule+"/pkg/filter", rootModule+"/internal/fnv"),
-	repositoryRule(rootModule+"/pkg/fts", rootModule+"/pkg/posting"),
+	repositoryRule(rootModule+"/pkg/fts", rootModule+"/pkg/document", rootModule+"/pkg/posting"),
 	repositoryRule(
 		rootModule+"/pkg/ftsbuiltin",
 		rootModule+"/pkg/filter",
 		rootModule+"/pkg/fts",
-		rootModule+"/pkg/index",
+		rootModule+"/pkg/index/flat",
+		rootModule+"/pkg/index/hamt",
+		rootModule+"/pkg/index/slicedradix",
 	),
 	repositoryRule(rootModule+"/pkg/ftse", rootModule+"/pkg/posting"),
 	repositoryRule(
 		rootModule+"/pkg/fts/persistence",
 		rootModule+"/internal/fsio",
 		rootModule+"/internal/sealedstate",
+		rootModule+"/pkg/document",
 		rootModule+"/pkg/fts",
 		rootModule+"/pkg/ftse",
 		rootModule+"/pkg/posting",
@@ -124,23 +121,15 @@ var architectureRules = []architectureRule{
 		rootModule+"/pkg/textproc",
 	),
 	repositoryRule(rootModule+"/pkg/ftsstats", rootModule+"/pkg/fts"),
-	{
-		owner:                     rootModule + "/pkg/index",
-		ownerTree:                 true,
-		restrictRepositoryImports: true,
-		allowedRepositoryImports: []string{
-			rootModule + "/internal/fnv",
-			rootModule + "/pkg/fts",
-			rootModule + "/pkg/posting",
-		},
-		rule: "index implementations may depend only on fts, posting, and internal hashing primitives",
-		hint: "keep index implementations below service, persistence, and adapter packages",
-	},
+	repositoryRule(rootModule+"/pkg/index/flat", rootModule+"/pkg/fts", rootModule+"/pkg/posting"),
+	repositoryRule(rootModule+"/pkg/index/hamt", rootModule+"/internal/fnv", rootModule+"/pkg/fts", rootModule+"/pkg/posting"),
+	repositoryRule(rootModule+"/pkg/index/slicedradix", rootModule+"/pkg/fts", rootModule+"/pkg/posting"),
 	repositoryRule(rootModule + "/pkg/posting"),
 	repositoryRule(rootModule+"/pkg/presence", rootModule+"/pkg/posting"),
 	repositoryRule(
 		rootModule+"/pkg/segmentbundle",
 		rootModule+"/internal/sealedstate",
+		rootModule+"/pkg/document",
 		rootModule+"/pkg/fts",
 		rootModule+"/pkg/ftse",
 		rootModule+"/pkg/posting",
@@ -149,8 +138,9 @@ var architectureRules = []architectureRule{
 		owner:                     rootModule + "/pkg/semantic/index",
 		restrictRepositoryImports: true,
 		allowedRepositoryImports: []string{
+			contextcheckPath,
 			rootModule + "/internal/ordinalset",
-			rootModule + "/pkg/fts",
+			rootModule + "/pkg/document",
 			rootModule + "/pkg/vector",
 			rootModule + "/pkg/vector/hnsw",
 			rootModule + "/pkg/vector/store",
@@ -171,11 +161,10 @@ var architectureRules = []architectureRule{
 		allowedRepositoryImports: []string{
 			rootModule + "/pkg/chunk",
 			rootModule + "/pkg/embedding",
-			rootModule + "/pkg/fts",
+			rootModule + "/pkg/document",
 			rootModule + "/pkg/semantic/index",
 			rootModule + "/pkg/semantic/encoding",
 			rootModule + "/pkg/vector",
-			rootModule + "/pkg/vector/hnsw",
 		},
 		forbiddenImports: []string{rootModule + "/pkg/semantic/persistence"},
 		rule:             "semantic service may orchestrate encoding and index operations but must not depend on persistence",
@@ -187,7 +176,7 @@ var architectureRules = []architectureRule{
 		allowedRepositoryImports: []string{
 			rootModule + "/pkg/chunk",
 			rootModule + "/pkg/embedding",
-			rootModule + "/pkg/fts",
+			rootModule + "/pkg/document",
 			rootModule + "/pkg/semantic/index",
 			rootModule + "/pkg/vector",
 		},
@@ -201,6 +190,7 @@ var architectureRules = []architectureRule{
 	},
 	repositoryRule(
 		rootModule+"/pkg/semantic/persistence",
+		contextcheckPath,
 		rootModule+"/internal/binio",
 		rootModule+"/pkg/embedding",
 		rootModule+"/pkg/semantic/index",
@@ -225,9 +215,10 @@ var architectureRules = []architectureRule{
 	wireRule(
 		rootModule+"/pkg/semantic/persistence/internal/statecodec",
 		[]string{rootModule + "/pkg/vector/hnsw", rootModule + "/pkg/vector/store"},
+		contextcheckPath,
 		rootModule+"/internal/binio",
 		rootModule+"/internal/ordinalset",
-		rootModule+"/pkg/fts",
+		rootModule+"/pkg/document",
 		rootModule+"/pkg/semantic/index",
 		rootModule+"/pkg/semantic/service",
 		rootModule+"/internal/binio/record",
@@ -239,6 +230,7 @@ var architectureRules = []architectureRule{
 		owner:                     rootModule + "/pkg/vector/store",
 		restrictRepositoryImports: true,
 		allowedRepositoryImports: []string{
+			contextcheckPath,
 			rootModule + "/internal/binio",
 			rootModule + "/pkg/vector",
 			rootModule + "/pkg/vector/internal/vecmath",
@@ -247,11 +239,11 @@ var architectureRules = []architectureRule{
 		rule:             "pkg/vector/store must use vecmath for distance calculation",
 		hint:             "keep dot kernel selection in pkg/vector/internal/vecmath",
 	},
-	repositoryRule(rootModule+"/internal/hnswgraph", rootModule+"/pkg/vector"),
+	repositoryRule(rootModule+"/pkg/vector/internal/hnswgraph", rootModule+"/pkg/vector"),
 	repositoryRule(
 		rootModule+"/pkg/vector/hnsw",
 		rootModule+"/internal/binio",
-		rootModule+"/internal/hnswgraph",
+		rootModule+"/pkg/vector/internal/hnswgraph",
 		rootModule+"/pkg/vector",
 		rootModule+"/pkg/vector/store",
 		rootModule+"/pkg/vector/hnsw/internal/graphcodec",
@@ -260,7 +252,7 @@ var architectureRules = []architectureRule{
 		rootModule+"/pkg/vector/hnsw/internal/graphcodec",
 		[]string{rootModule + "/pkg/vector/hnsw", rootModule + "/pkg/vector/store"},
 		rootModule+"/internal/binio",
-		rootModule+"/internal/hnswgraph",
+		rootModule+"/pkg/vector/internal/hnswgraph",
 		rootModule+"/pkg/vector",
 	),
 	repositoryRule(rootModule+"/pkg/vector/internal/vecmath", rootModule+"/pkg/vector/internal/dot"),
@@ -352,22 +344,20 @@ func checkImportRules(pkgs []listedPackage, rule importRule) []violation {
 			if allowedImport(imp, rule.allowedPrefixes) {
 				continue
 			}
-			if strings.HasPrefix(imp, rootModule) {
-				violations = append(violations, violation{
-					from:   pkg.ImportPath,
-					to:     imp,
-					rule:   rule.rule,
-					hint:   rule.hint,
-					detail: fmt.Sprintf("%s must stay within its allowed dependency boundary", rule.ownerDescription),
-				})
-			}
+			violations = append(violations, violation{
+				from:   pkg.ImportPath,
+				to:     imp,
+				rule:   rule.rule,
+				hint:   rule.hint,
+				detail: fmt.Sprintf("%s must stay within its allowed dependency boundary", rule.ownerDescription),
+			})
 		}
 	}
 	return violations
 }
 
 func allowedImport(imp string, allowedPrefixes []string) bool {
-	if imp == "C" || imp == contextcheckPath || !strings.HasPrefix(imp, rootModule) {
+	if !repositoryImport(imp) {
 		return true
 	}
 	for _, allowedPrefix := range allowedPrefixes {
@@ -382,7 +372,7 @@ func checkArchitectureRules(pkgs []listedPackage, rules []architectureRule) []vi
 	var violations []violation
 	for _, pkg := range pkgs {
 		for _, rule := range rules {
-			if !ruleOwnsPackage(rule, pkg.ImportPath) {
+			if rule.owner != pkg.ImportPath {
 				continue
 			}
 			for _, imp := range pkg.Imports {
@@ -401,33 +391,16 @@ func checkArchitectureRules(pkgs []listedPackage, rules []architectureRule) []vi
 	return violations
 }
 
-func ruleOwnsPackage(rule architectureRule, importPath string) bool {
-	if rule.ownerTree {
-		return packageMatches(importPath, rule.owner)
-	}
-	return importPath == rule.owner
-}
-
 func architectureImportAllowed(rule architectureRule, imp string) bool {
 	for _, forbidden := range rule.forbiddenImports {
 		if packageMatches(imp, forbidden) {
 			return false
 		}
 	}
-	// contextcheck is a shared leaf utility, regardless of the caller's layer.
-	if !rule.restrictRepositoryImports || imp == contextcheckPath || !packageMatches(imp, rootModule) {
+	if !rule.restrictRepositoryImports || !repositoryImport(imp) {
 		return true
 	}
-	for _, allowed := range rule.allowedRepositoryImports {
-		// A dependency on the base contracts grants no access to their subpackages.
-		if (allowed == rootModule+"/pkg/fts" || allowed == rootModule+"/internal/binio" || allowed == rootModule+"/pkg/vector") && imp != allowed {
-			continue
-		}
-		if packageMatches(imp, allowed) {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(rule.allowedRepositoryImports, imp)
 }
 
 func checkArchitectureCoverage(pkgs []listedPackage, rules []architectureRule) []violation {
@@ -439,7 +412,7 @@ func checkArchitectureCoverage(pkgs []listedPackage, rules []architectureRule) [
 		}
 		covered := false
 		for _, rule := range rules {
-			if ruleOwnsPackage(rule, pkg.ImportPath) {
+			if rule.owner == pkg.ImportPath {
 				covered = true
 				break
 			}
@@ -457,6 +430,10 @@ func checkArchitectureCoverage(pkgs []listedPackage, rules []architectureRule) [
 
 func packageMatches(importPath, packagePrefix string) bool {
 	return importPath == packagePrefix || strings.HasPrefix(importPath, packagePrefix+"/")
+}
+
+func repositoryImport(path string) bool {
+	return packageMatches(path, rootModule) || packageMatches(path, demoModule)
 }
 
 func listPackages(rootDir, moduleDir string) ([]listedPackage, error) {

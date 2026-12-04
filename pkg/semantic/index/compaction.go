@@ -18,72 +18,12 @@ type CompactOptions struct {
 	// but may be supplied in any order. Nil selects all segments; a non-nil
 	// empty slice selects none. Do not mutate the slice during Compact.
 	SegmentIDs []SegmentID
-	// BeforePublish runs with the prepared view, including on a no-op.
+	// Policy selects a range instead of SegmentIDs. A non-nil policy and a
+	// non-nil SegmentIDs slice are mutually exclusive.
+	Policy *CompactionPolicy
+	// BeforePublish runs for manual selections (including no-ops) and for
+	// policy selections that change the view.
 	BeforePublish BeforePublish
-}
-
-// Compact rewrites the live rows of selected committed segments into at most
-// one segment. With no options, it compacts the entire view. An empty selection
-// or one segment without stale rows leaves the view unchanged. Pending mutations
-// must be committed first. Compact accepts at most one options value.
-//
-// Compact performs no persistence I/O itself. If BeforePublish returns an
-// error, the previous view remains searchable. After the callback accepts a
-// candidate, publication cannot be canceled.
-func (i *Index) Compact(ctx context.Context, options ...CompactOptions) error {
-	if ctx == nil {
-		return vector.ErrNilContext
-	}
-	if len(options) > 1 {
-		return ErrInvalidConfig
-	}
-	var opts CompactOptions
-	if len(options) == 1 {
-		opts = options[0]
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := i.lockMutations(ctx); err != nil {
-		return err
-	}
-	defer i.unlockMutations()
-	return i.compactLocked(ctx, opts)
-}
-
-func (i *Index) compactLocked(ctx context.Context, opts CompactOptions) error {
-	i.stateMu.RLock()
-	preconditions := i.candidatePreconditionsLocked()
-	locations := i.locations
-	i.stateMu.RUnlock()
-	view := preconditions.base
-	if preconditions.version != view.version {
-		return ErrPendingMutations
-	}
-	plan, err := planCompaction(ctx, view, opts.SegmentIDs)
-	if err != nil {
-		return err
-	}
-	if plan.noChange() && opts.BeforePublish == nil {
-		return nil
-	}
-	compactedView, locations, allocatedSegment, err := compactView(
-		ctx, view, locations, plan, preconditions.segmentID, i.config.hnswConfig(),
-	)
-	if err != nil {
-		return err
-	}
-
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	candidate := stateCandidate{
-		preconditions:    preconditions,
-		view:             compactedView,
-		locations:        locations,
-		allocatedSegment: allocatedSegment,
-	}
-	return i.acceptCandidate(ctx, candidate, opts.BeforePublish)
 }
 
 // A replacement occupies one contiguous range in view order (VectorID order,
@@ -93,6 +33,14 @@ type compactionPlan struct {
 	base           *IndexView
 	start, end     int
 	live, physical int
+}
+
+func (p compactionPlan) selection() CompactionSelection {
+	ids := make([]SegmentID, p.end-p.start)
+	for j := range ids {
+		ids[j] = p.base.segments[p.start+j].segment.id
+	}
+	return CompactionSelection{SegmentIDs: ids, LiveRows: p.live, StaleRows: p.physical - p.live}
 }
 
 func (p compactionPlan) noChange() bool {
@@ -157,25 +105,25 @@ func compactView(
 	plan compactionPlan,
 	segmentID SegmentID,
 	config hnsw.Config,
-) (*IndexView, locationTable, bool, error) {
+) (*IndexView, locationTable, SegmentID, error) {
 	if plan.base != view || plan.start < 0 || plan.end < plan.start || plan.end > len(view.segments) {
-		return nil, nil, false, ErrInternalState
+		return nil, nil, 0, ErrInternalState
 	}
 	if plan.noChange() {
-		return view, locations, false, ctx.Err()
+		return view, locations, segmentID, ctx.Err()
 	}
 	if plan.live > 0 && segmentID == SegmentID(math.MaxUint64) {
-		return nil, nil, false, ErrSegmentIDExhausted
+		return nil, nil, 0, ErrSegmentIDExhausted
 	}
 	var compacted *segment
 	if plan.live > 0 {
 		store, rows, err := materializeLiveRows(ctx, plan)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, 0, err
 		}
 		compacted, err = buildSegment(ctx, segmentID, view.spec, store, rows, config)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, 0, err
 		}
 	}
 
@@ -186,16 +134,16 @@ func compactView(
 		var err error
 		locations, err = locations.withReplacement(ctx, compacted)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, 0, err
 		}
 	}
 	if full && compacted != nil {
 		for ordinal, row := range compacted.rows {
 			if err := contextcheck.PeriodicError(ctx, ordinal); err != nil {
-				return nil, nil, false, err
+				return nil, nil, 0, err
 			}
 			if err := locations.set(row.VectorID, vectorLocation{segment: segmentID, ordinal: vector.Ordinal(ordinal)}); err != nil {
-				return nil, nil, false, err
+				return nil, nil, 0, err
 			}
 		}
 	}
@@ -222,9 +170,12 @@ func compactView(
 		view.searchConfig,
 	)
 	if err != nil {
-		return nil, nil, false, err
+		return nil, nil, 0, err
 	}
-	return compactedView, locations, compacted != nil, nil
+	if compacted != nil {
+		segmentID++
+	}
+	return compactedView, locations, segmentID, nil
 }
 
 func materializeLiveRows(ctx context.Context, plan compactionPlan) (*store.Dense, []VectorRow, error) {

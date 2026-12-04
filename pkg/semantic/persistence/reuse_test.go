@@ -8,7 +8,8 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
@@ -19,7 +20,7 @@ func TestReuseCompactionWork(t *testing.T) {
 			ctx, root := t.Context(), t.TempDir()
 			idx := newTestIndex(t)
 			for i := range 10 {
-				addTestDocumentSegment(t, ctx, idx, fts.DocID(fmt.Sprint(i)), []float32{float32(i), 2})
+				addTestDocumentSegment(t, ctx, idx, document.ID(fmt.Sprint(i)), []float32{float32(i), 2})
 			}
 			first := saveTestGenerations(t, ctx, root, idx, 1)[0]
 			var cache *ReuseCache
@@ -37,7 +38,7 @@ func TestReuseCompactionWork(t *testing.T) {
 			}
 			counts := map[checkpoint]int{}
 			cfg.checkpoints.beforeStep = func(c checkpoint) error { counts[c]++; return nil }
-			next, err := compactAndSave(ctx, root, loaded.Index, opts, cfg)
+			next, err := compactWithCheckpoints(ctx, root, loaded.Index, opts.SegmentIDs, first, cfg)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -52,7 +53,7 @@ func TestReuseCompactionWork(t *testing.T) {
 				t.Fatal(err)
 			}
 			clear(counts)
-			_, err = commitAndSave(ctx, root, loaded.Index.Commit, nil, next, cfg)
+			_, err = commitWithCheckpoints(ctx, root, loaded.Index, next, cfg)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -104,7 +105,7 @@ func TestReuseDoesNotTrustFilesOrMutableHandles(t *testing.T) {
 	if err := s.Segments[0].Index.Vectors().ReadInto(ctx, 0, dst); err != nil || dst[0] != 42 {
 		t.Fatalf("stale reuse: %v, %v", dst, err)
 	}
-	ref := cache.last.Load().segments[s.Segments[0].ID].ref
+	ref := cache.generation.Load().segments[s.Segments[0].ID].ref
 	path := filepath.Join(newLayout(root).segment(ref.SegmentDirName), graphFileName)
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -119,7 +120,7 @@ func TestReuseDoesNotTrustFilesOrMutableHandles(t *testing.T) {
 	}
 }
 
-func TestReuseProofIsScopedToCurrentRootAndGeneration(t *testing.T) {
+func TestReuseCacheIsScopedToCurrentRootAndGeneration(t *testing.T) {
 	ctx, root := t.Context(), t.TempDir()
 	idx, first := setupCompactionSave(t, root)
 	var cache ReuseCache
@@ -131,7 +132,7 @@ func TestReuseProofIsScopedToCurrentRootAndGeneration(t *testing.T) {
 	if err := os.CopyFS(copyRoot, os.DirFS(root)); err != nil {
 		t.Fatal(err)
 	}
-	proof := cache.last.Load()
+	original := cache.generation.Load()
 	save := func(path string, generation Generation) int {
 		t.Helper()
 		cfg, err := saveSettings(SaveOptions{Reuse: &cache, ExpectedCurrentGeneration: &generation})
@@ -145,7 +146,7 @@ func TestReuseProofIsScopedToCurrentRootAndGeneration(t *testing.T) {
 			}
 			return nil
 		}
-		if _, err := saveCommitted(ctx, path, idx.Snapshot, nil, generation, cfg); err != nil {
+		if _, err := saveSnapshot(ctx, path, testSnapshot(t, ctx, idx), nil, generation, cfg); err != nil {
 			t.Fatal(err)
 		}
 		return probes
@@ -153,15 +154,15 @@ func TestReuseProofIsScopedToCurrentRootAndGeneration(t *testing.T) {
 	if got := save(copyRoot, second); got != 3 {
 		t.Fatalf("cross-root probes = %d", got)
 	}
-	cache.last.Store(proof) // keep the exact pre-recovery proof for the original root
+	cache.generation.Store(original) // keep the exact pre-recovery cache entry for the original root
 	if err := SetCurrentGeneration(ctx, root, SetCurrentGenerationOptions{Generation: first}); err != nil {
 		t.Fatal(err)
 	}
 	if got := save(root, first); got != 3 {
 		t.Fatalf("post-recovery probes = %d", got)
 	}
-	if _, err := Save(ctx, root, idx, SaveOptions{Reuse: &cache, ExpectedCurrentGeneration: &second}); !errors.Is(err, ErrStaleGeneration) || cache.last.Load() != nil {
-		t.Fatalf("stale save = %v, cache remains %t", err, cache.last.Load() != nil)
+	if _, err := Save(ctx, root, idx, SaveOptions{Reuse: &cache, ExpectedCurrentGeneration: &second}); !errors.Is(err, ErrStaleGeneration) || cache.generation.Load() != nil {
+		t.Fatalf("stale save = %v, cache remains %t", err, cache.generation.Load() != nil)
 	}
 }
 

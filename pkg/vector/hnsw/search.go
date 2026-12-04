@@ -121,7 +121,7 @@ func search(ctx context.Context, idx *Index, query []float32, value *vector.Valu
 		}
 		return complete, nil
 	}
-	workspace.resetSearch(vectorCount, 0, request.visitLimit, request.appliedEfSearch)
+	workspace.resetSearch(vectorCount, request.visitLimit, request.appliedEfSearch)
 	entry, ok := idx.graph.Entry()
 	maxLevel := int(idx.graph.MaxLevel())
 	if !ok || maxLevel < 0 || maxLevel > maxLevelLimit || uint64(entry) >= uint64(vectorCount) {
@@ -153,7 +153,7 @@ func greedySearch(state *searchState, currentCandidate candidate, maxLevel int) 
 			if err := state.ctx.Err(); err != nil {
 				return candidate{}, err
 			}
-			state.stats.ExpandedNodes++
+			state.stats.UpperExpandedNodes++
 			best := currentCandidate
 			neighbors, ok := state.index.graph.Neighbors(currentCandidate.node, level)
 			if !ok {
@@ -237,7 +237,7 @@ func searchLevelZero(
 			}
 		}
 
-		state.stats.ExpandedNodes++
+		state.stats.Level0ExpandedNodes++
 
 		neighbors, ok := state.index.graph.Neighbors(
 			candidate.node,
@@ -447,6 +447,7 @@ func finishSearch(state searchState, results resultHeap, k int, err error) (Sear
 	if contextErr := state.ctx.Err(); contextErr != nil {
 		return SearchResult{}, contextErr
 	}
+	state.stats.ExpandedNodes = state.stats.UpperExpandedNodes + state.stats.Level0ExpandedNodes
 	result := SearchResult{Hits: results.Hits(k), Stats: state.stats}
 	if errors.Is(err, errVisitLimit) {
 		result.Incomplete = true

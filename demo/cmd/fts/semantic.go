@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -12,15 +13,19 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/demo/internal/config"
 	"github.com/dariasmyr/fts-engine/demo/internal/domain/models"
+	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding/ollama"
-	pkgfts "github.com/dariasmyr/fts-engine/v2/pkg/fts"
+
 	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 )
 
 type semanticRuntime struct {
+	client            embedding.Client
 	reuse             semanticpersist.ReuseCache
 	service           *service.Service
 	generation        semanticpersist.Generation
@@ -32,6 +37,22 @@ type semanticRuntime struct {
 	checkpointDocs    int
 	persistenceLimits semanticpersist.Limits
 	compaction        config.SemanticCompactionConfig
+}
+
+func (s *semanticRuntime) resolveSaveError(ctx context.Context, err error) error {
+	if !errors.Is(err, semanticpersist.ErrIndeterminate) {
+		return err
+	}
+	s.service, s.generation = nil, semanticpersist.Generation{}
+	loaded, loadErr := semanticpersist.Load(ctx, s.persistencePath, semanticpersist.LoadOptions{Client: s.client, Reuse: &s.reuse, Limits: s.persistenceLimits})
+	if loadErr != nil {
+		return errors.Join(err, fmt.Errorf("reload CURRENT: %w", loadErr))
+	}
+	if loaded.Service == nil {
+		return errors.Join(err, errors.New("reload did not restore a model-backed service"))
+	}
+	s.service, s.generation, s.loadedFromDisk = loaded.Service, loaded.Generation, true
+	return fmt.Errorf("reloaded CURRENT generation %d after uncertain write: %w", loaded.Generation.ID, err)
 }
 
 func buildSemanticRuntime(ctx context.Context, log *slog.Logger, cfg config.SemanticConfig) (*semanticRuntime, error) {
@@ -53,6 +74,7 @@ func buildSemanticRuntime(ctx context.Context, log *slog.Logger, cfg config.Sema
 	}
 
 	runtimeState := &semanticRuntime{
+		client:          client,
 		persistencePath: cfg.Persistence.Path,
 		persistence:     cfg.Persistence.Enabled,
 		saveOnBuild:     cfg.Persistence.SaveOnBuild,
@@ -117,14 +139,14 @@ func populateSemanticDocuments(
 	if err != nil {
 		return fmt.Errorf("inspect committed semantic documents: %w", err)
 	}
-	existingIDs := make(map[pkgfts.DocID]struct{}, len(committedIDs))
+	existingIDs := make(map[document.ID]struct{}, len(committedIDs))
 	for _, documentID := range committedIDs {
 		existingIDs[documentID] = struct{}{}
 	}
 	missing := make([]models.Document, 0, len(documents)-min(len(documents), len(existingIDs)))
-	for _, document := range documents {
-		if _, exists := existingIDs[pkgfts.DocID(document.ID)]; !exists {
-			missing = append(missing, document)
+	for _, doc := range documents {
+		if _, exists := existingIDs[document.ID(doc.ID)]; !exists {
+			missing = append(missing, doc)
 		}
 	}
 	if len(existingIDs) > 0 {
@@ -148,7 +170,7 @@ func populateSemanticDocuments(
 	}
 
 	var indexed atomic.Int64
-	var embeddingDuration, commitDuration, saveDuration, pruneDuration, persistenceDuration time.Duration
+	var embeddingDuration, commitDuration, durableCommitDuration, pruneDuration time.Duration
 	for offset := 0; offset < len(missing); offset += checkpointSize {
 		end := min(offset+checkpointSize, len(missing))
 		embedStartedAt := time.Now()
@@ -160,48 +182,43 @@ func populateSemanticDocuments(
 		embeddingDuration += time.Since(embedStartedAt)
 
 		commitStartedAt := time.Now()
-		if err := runtimeState.service.Commit(ctx); err != nil {
-			return fmt.Errorf("commit semantic HNSW checkpoint: %w", err)
-		}
-		checkpointCommitDuration := time.Since(commitStartedAt)
-		commitDuration += checkpointCommitDuration
-		stats := runtimeState.service.Statistics()
-
-		var checkpointSaveDuration, checkpointPruneDuration, checkpointPersistenceDuration time.Duration
+		var checkpointCommitDuration, checkpointDurableDuration, checkpointPruneDuration time.Duration
 		if runtimeState.persistence && runtimeState.saveOnBuild {
-			persistenceStartedAt := time.Now()
-			saveStartedAt := time.Now()
-			generation, err := semanticpersist.SaveService(ctx, runtimeState.persistencePath, runtimeState.service, semanticpersist.SaveOptions{
+			generation, err := semanticpersist.CommitAndSaveService(ctx, runtimeState.persistencePath, runtimeState.service, semanticpersist.SaveOptions{
 				Reuse:                     &runtimeState.reuse,
 				ExpectedCurrentGeneration: &runtimeState.generation,
 				Limits:                    runtimeState.persistenceLimits,
 			})
 			if err != nil {
-				return fmt.Errorf("persist semantic index: %w", err)
+				return fmt.Errorf("persist semantic index: %w", runtimeState.resolveSaveError(ctx, err))
 			}
-			checkpointSaveDuration = time.Since(saveStartedAt)
-			saveDuration += checkpointSaveDuration
+			checkpointDurableDuration = time.Since(commitStartedAt)
+			durableCommitDuration += checkpointDurableDuration
 			runtimeState.generation = generation
 			pruneStartedAt := time.Now()
 			if _, pruneErr := semanticpersist.Prune(ctx, runtimeState.persistencePath, semanticpersist.PruneOptions{
-				RetainGenerations: 2,
+				RetainGenerations: max(2, runtimeState.compaction.RetainGenerations),
 				Limits:            runtimeState.persistenceLimits,
 			}); pruneErr != nil {
 				log.Warn("Could not prune old semantic generations", "error", pruneErr)
 			}
 			checkpointPruneDuration = time.Since(pruneStartedAt)
 			pruneDuration += checkpointPruneDuration
-			checkpointPersistenceDuration = time.Since(persistenceStartedAt)
-			persistenceDuration += checkpointPersistenceDuration
+		} else {
+			if err := runtimeState.service.Commit(ctx); err != nil {
+				return fmt.Errorf("commit semantic HNSW checkpoint: %w", err)
+			}
+			checkpointCommitDuration = time.Since(commitStartedAt)
+			commitDuration += checkpointCommitDuration
 		}
 
+		stats := runtimeState.service.Statistics()
 		log.Info("Semantic checkpoint committed",
 			"documents", stats.Documents,
 			"live_vectors", stats.LiveVectors,
 			"hnsw_duration", checkpointCommitDuration,
-			"save_duration", checkpointSaveDuration,
+			"durable_commit_and_save_duration", checkpointDurableDuration,
 			"prune_duration", checkpointPruneDuration,
-			"persistence_duration", checkpointPersistenceDuration,
 			"generation", runtimeState.generation.ID,
 		)
 	}
@@ -222,9 +239,8 @@ func populateSemanticDocuments(
 		"embedded_this_run", indexed.Load(),
 		"embedding_duration", embeddingDuration,
 		"hnsw_duration", commitDuration,
-		"save_duration", saveDuration,
+		"durable_commit_and_save_duration", durableCommitDuration,
 		"prune_duration", pruneDuration,
-		"persistence_duration", persistenceDuration,
 		"total_duration", time.Since(startedAt),
 		"heap_alloc_bytes", after.HeapAlloc,
 		"allocated_bytes", after.TotalAlloc-before.TotalAlloc,
@@ -252,8 +268,8 @@ func embedSemanticBatch(
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
-			for document := range jobs {
-				if err := addSemanticDocument(workerCtx, runtimeState.service, document); err != nil {
+			for doc := range jobs {
+				if err := addSemanticDocument(workerCtx, runtimeState.service, doc); err != nil {
 					errOnce.Do(func() {
 						firstErr = err
 						cancel()
@@ -273,11 +289,11 @@ func embedSemanticBatch(
 	}
 
 sendLoop:
-	for _, document := range documents {
+	for _, doc := range documents {
 		select {
 		case <-workerCtx.Done():
 			break sendLoop
-		case jobs <- document:
+		case jobs <- doc:
 		}
 	}
 	close(jobs)
@@ -288,9 +304,9 @@ sendLoop:
 	return workerCtx.Err()
 }
 
-func addSemanticDocument(ctx context.Context, semanticService *service.Service, document models.Document) error {
+func addSemanticDocument(ctx context.Context, semanticService *service.Service, doc models.Document) error {
 	parts := make([]string, 0, 3)
-	for _, text := range []string{document.Title, document.Abstract, document.Extract} {
+	for _, text := range []string{doc.Title, doc.Abstract, doc.Extract} {
 		if text = strings.TrimSpace(text); text != "" {
 			parts = append(parts, text)
 		}
@@ -298,9 +314,9 @@ func addSemanticDocument(ctx context.Context, semanticService *service.Service, 
 	if len(parts) == 0 {
 		return nil
 	}
-	return semanticService.AddDocument(ctx, pkgfts.Document{
-		ID: pkgfts.DocID(document.ID),
-		Fields: map[string]pkgfts.FieldData{
+	return semanticService.AddDocument(ctx, document.Document{
+		ID: document.ID(doc.ID),
+		Fields: map[string]document.FieldData{
 			"content": {Text: strings.Join(parts, "\n")},
 		},
 	})

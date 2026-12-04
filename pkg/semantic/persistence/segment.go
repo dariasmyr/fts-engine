@@ -11,7 +11,6 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/internal/binio"
 	"github.com/dariasmyr/fts-engine/v2/internal/fsio"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/manifestcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
@@ -24,16 +23,12 @@ const (
 	verifyAndSync segmentVerification = true
 )
 
-func (o *operation) verifyAndSyncSegmentFiles(ctx context.Context, ref manifestcodec.SegmentRef) error {
-	return o.verifySegmentFiles(ctx, ref, verifyAndSync)
-}
-
-func (o *operation) verifySegmentFiles(ctx context.Context, ref manifestcodec.SegmentRef, mode segmentVerification) error {
-	path, err := o.existingObjectPath(ref)
+func verifySegmentFiles(ctx context.Context, layout layout, limits Limits, ref manifestcodec.SegmentRef, mode segmentVerification) error {
+	path, err := existingObjectPath(layout, ref)
 	if err != nil {
 		return err
 	}
-	limits := o.settings.limits
+
 	if err := verifyReferencedFile(
 		ctx,
 		filepath.Join(path, storedVectorsFileName),
@@ -58,18 +53,16 @@ func (o *operation) verifySegmentFiles(ctx context.Context, ref manifestcodec.Se
 	return nil
 }
 
-func (o *operation) getSegment(
+func getSegment(
 	ctx context.Context,
-	id index.SegmentID,
-	ref manifestcodec.SegmentRef,
+	layout layout, limits Limits, ref manifestcodec.SegmentRef,
 	config hnsw.Config,
 ) (*hnsw.Index, error) {
-	path, err := o.existingObjectPath(ref)
+	path, err := existingObjectPath(layout, ref)
 	if err != nil {
 		return nil, err
 	}
-	limits := o.settings.limits
-	var binding hnsw.FileRef
+
 	vectors, err := readFile(
 		filepath.Join(path, storedVectorsFileName),
 		ref.VectorsFile,
@@ -79,8 +72,7 @@ func (o *operation) getSegment(
 			if err != nil {
 				return nil, err
 			}
-			binding = metadata.FileRef
-			if binding != ref.VectorsFile {
+			if metadata.FileRef != ref.VectorsFile {
 				return nil, ErrCorrupt
 			}
 			return vectors, nil
@@ -102,7 +94,7 @@ func (o *operation) getSegment(
 		ref.GraphFile,
 		graphLimit,
 		func(reader io.Reader) (*hnsw.Index, error) {
-			index, metadata, err := hnsw.ReadGraph(ctx, reader, ref.GraphFile.Size, vectors, binding, graphLimits, config)
+			index, metadata, err := hnsw.ReadGraph(ctx, reader, ref.GraphFile.Size, vectors, ref.VectorsFile, graphLimits, config)
 			if err != nil {
 				return nil, err
 			}
@@ -118,7 +110,6 @@ func (o *operation) getSegment(
 	if err := validateSegmentLimits(index, limits); err != nil {
 		return nil, err
 	}
-	o.loading.remember(id, index, ref)
 	return index, nil
 }
 
@@ -191,12 +182,12 @@ func validSegmentRef(ref manifestcodec.SegmentRef) bool {
 	return validObjectID(ref.SegmentDirName) && ref.SegmentDirName == objectID(ref.VectorsFile, ref.GraphFile)
 }
 
-func (o *operation) existingObjectPath(ref manifestcodec.SegmentRef) (string, error) {
+func existingObjectPath(layout layout, ref manifestcodec.SegmentRef) (string, error) {
 	if !validSegmentRef(ref) {
 		return "", ErrCorrupt
 	}
-	path := o.layout.segment(ref.SegmentDirName)
-	if err := o.layout.ensureContained(path); err != nil {
+	path := layout.segment(ref.SegmentDirName)
+	if err := layout.ensureContained(path); err != nil {
 		return "", err
 	}
 	if err := validateDirectory(path); err != nil {

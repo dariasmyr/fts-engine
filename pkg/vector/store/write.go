@@ -28,12 +28,12 @@ func Write(
 		return FileMetadata{}, err
 	}
 	if writer == nil || source == nil {
-		return FileMetadata{}, fileErrorf(ErrCorruptFile, "matrix source is invalid")
+		return FileMetadata{}, fileErrorf(ErrCorruptFile, "vector source is invalid")
 	}
 	spec := source.Spec()
 	dimensions := spec.Dimensions()
 	if dimensions <= 0 {
-		return FileMetadata{}, fileErrorf(ErrCorruptFile, "matrix source is invalid")
+		return FileMetadata{}, fileErrorf(ErrCorruptFile, "vector source is invalid")
 	}
 	if dimensions > limits.MaxDimensions || source.Len() > limits.MaxVectors {
 		return FileMetadata{}, ErrLimitExceeded
@@ -63,7 +63,7 @@ func Write(
 
 	body := binio.NewWriteFrame(writer)
 	if _, err := body.Write(header); err != nil {
-		return FileMetadata{}, fmt.Errorf("vector: write matrix header: %w", err)
+		return FileMetadata{}, fmt.Errorf("vector: write SVEC header: %w", err)
 	}
 
 	// Components need not be split at row boundaries: SVEC stores the same
@@ -81,14 +81,14 @@ func Write(
 			encoded = binary.LittleEndian.AppendUint32(encoded, math.Float32bits(value))
 		}
 		if _, err := body.Write(encoded); err != nil {
-			return FileMetadata{}, fmt.Errorf("vector: write matrix values: %w", err)
+			return FileMetadata{}, fmt.Errorf("vector: write vector values: %w", err)
 		}
 		values = values[n:]
 	}
 
 	ref, checksum, err := body.Finish()
 	if err != nil {
-		return FileMetadata{}, fmt.Errorf("vector: write matrix checksum: %w", err)
+		return FileMetadata{}, fmt.Errorf("vector: write SVEC checksum: %w", err)
 	}
 
 	_, ok = binio.CheckedAddUint64(FileOverhead, vectorBytes)

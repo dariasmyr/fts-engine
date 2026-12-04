@@ -53,7 +53,7 @@ func BenchmarkPolicyPass(b *testing.B) {
 					}
 				}
 				b.StartTimer()
-				r, err := idx.CompactIfNeeded(b.Context(), CompactionPolicy{MergeAtSegments: threshold})
+				r, err := idx.Compact(b.Context(), CompactOptions{Policy: &CompactionPolicy{MergeSegmentThreshold: threshold}})
 				b.StopTimer()
 				if err != nil {
 					b.Fatal(err)

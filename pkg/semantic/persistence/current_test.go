@@ -218,13 +218,13 @@ func TestSetCurrentGenerationAllowsMissingCurrent(t *testing.T) {
 }
 
 func replaceTestCurrent(ctx context.Context, root string, cfg settings, head currentcodec.Current) error {
-	return withOperation(root, existing, cfg, func(op *operation) error {
+	return withTestLock(root, requireExisting, cfg, func(op *lockedDirectory) error {
 		return op.replaceCurrent(ctx, head)
 	})
 }
 
 func readTestCurrent(ctx context.Context, root string, cfg settings) (currentcodec.Current, error) {
-	return withOperationResult(root, existing, cfg, func(op *operation) (currentcodec.Current, error) {
-		return op.readCurrent(ctx)
+	return withLockedDirectory(root, requireExisting, cfg, func(op *lockedDirectory) (currentcodec.Current, error) {
+		return readCurrent(ctx, op.layout, op.limits)
 	})
 }

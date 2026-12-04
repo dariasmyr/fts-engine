@@ -53,9 +53,14 @@ type SemanticPersistenceConfig struct {
 }
 
 type SemanticCompactionConfig struct {
-	Enabled     bool   `yaml:"enabled"`
-	Prune       bool   `yaml:"prune"`
-	ProfilePath string `yaml:"profile_path"`
+	Mode                  string `yaml:"mode"`
+	MergeSegmentThreshold int    `yaml:"merge_segment_threshold"`
+	StaleRowThreshold     int    `yaml:"stale_row_threshold"`
+	MaxRebuildRows        int    `yaml:"max_rebuild_rows"`
+	RetainGenerations     int    `yaml:"retain_generations"`
+	Enabled               bool   `yaml:"enabled"`
+	Prune                 bool   `yaml:"prune"`
+	ProfilePath           string `yaml:"profile_path"`
 }
 
 type FTSConfig struct {
@@ -223,6 +228,7 @@ func defaultConfig() Config {
 			},
 		},
 		Semantic: SemanticConfig{
+			Compaction:          SemanticCompactionConfig{Mode: "full"},
 			Workers:             2,
 			CheckpointDocuments: 25_000,
 			MaxLiveVectors:      1_000_000,
@@ -364,6 +370,19 @@ func validateConfig(cfg *Config) error {
 	}
 	if cfg.Semantic.Persistence.MaxLoadBytes < cfg.Semantic.Persistence.MaxFileBytes {
 		return fmt.Errorf("semantic persistence max_load_bytes must be at least max_file_bytes")
+	}
+	c := &cfg.Semantic.Compaction
+	if c.Mode == "" {
+		c.Mode = "full"
+	} // Existing configurations requested full maintenance.
+	if c.Mode != "full" && c.Mode != "policy" {
+		return fmt.Errorf("semantic compaction mode must be full or policy")
+	}
+	if c.MergeSegmentThreshold < 0 || c.MergeSegmentThreshold == 1 || c.StaleRowThreshold < 0 || c.MaxRebuildRows < 0 || c.RetainGenerations < 0 {
+		return fmt.Errorf("invalid semantic compaction thresholds or retention")
+	}
+	if c.Mode == "full" && (c.MergeSegmentThreshold != 0 || c.StaleRowThreshold != 0 || c.MaxRebuildRows != 0) {
+		return fmt.Errorf("semantic compaction thresholds require policy mode")
 	}
 	if cfg.Semantic.Compaction.Enabled {
 		if !cfg.Semantic.Enabled {

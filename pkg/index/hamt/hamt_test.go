@@ -6,17 +6,19 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 )
 
-func insertOrd(t *testing.T, idx *Index, term string, id fts.DocID, ord fts.DocOrd) {
+func insertOrd(t *testing.T, idx *Index, term string, id document.ID, ord fts.DocOrd) {
 	t.Helper()
 	if err := idx.Insert(term, ord); err != nil {
 		t.Fatalf("Insert(%q, %q, %d) error = %v", term, id, ord, err)
 	}
 }
 
-func insertAtOrd(t *testing.T, idx *Index, term string, id fts.DocID, pos uint32, ord fts.DocOrd) {
+func insertAtOrd(t *testing.T, idx *Index, term string, id document.ID, pos uint32, ord fts.DocOrd) {
 	t.Helper()
 	if err := idx.InsertAt(term, pos, ord); err != nil {
 		t.Fatalf("InsertAt(%q, %q, %d, %d) error = %v", term, id, pos, ord, err)
@@ -193,7 +195,7 @@ func TestPhraseSearchWithHAMT(t *testing.T) {
 		"doc-c": "hotel barge said hotel barge again",
 	}
 	for id, content := range docs {
-		if err := svc.Index(ctx, fts.Document{ID: fts.DocID(id), Fields: map[string]fts.FieldData{fts.DefaultField: {Text: content}}}); err != nil {
+		if err := svc.Index(ctx, document.Document{ID: document.ID(id), Fields: map[string]document.FieldData{document.DefaultField: {Text: content}}}); err != nil {
 			t.Fatalf("index %s: %v", id, err)
 		}
 	}
@@ -203,7 +205,7 @@ func TestPhraseSearchWithHAMT(t *testing.T) {
 		t.Fatalf("SearchQuery() error = %v", err)
 	}
 
-	hits := map[fts.DocID]int{}
+	hits := map[document.ID]int{}
 	for _, r := range res.Results {
 		hits[r.ID] = r.TotalMatches
 	}

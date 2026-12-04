@@ -9,7 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 )
 
@@ -132,9 +133,9 @@ func TestSaveFailureBeforeCurrentReplacementKeepsPreviousGeneration(t *testing.T
 					return nil
 				},
 			}
-			_, err = saveCommitted(ctx, root, idx.Snapshot, nil, previous, cfg)
+			_, err = saveSnapshot(ctx, root, testSnapshot(t, ctx, idx), nil, previous, cfg)
 			if !errors.Is(err, failed) {
-				t.Fatalf("saveCommitted() error = %v, want injected failure", err)
+				t.Fatalf("saveSnapshot() error = %v, want injected failure", err)
 			}
 
 			head, err := readTestCurrent(ctx, root, cfg)
@@ -164,7 +165,7 @@ func TestSaveCancellationDuringStateWriteKeepsPreviousGeneration(t *testing.T) {
 	idx := newTestIndex(t)
 	addTestSegment(t, ctx, idx)
 	previous := saveTestGenerations(t, ctx, root, idx, 1)[0]
-	addTestDocumentSegment(t, ctx, idx, fts.DocID(strings.Repeat("d", 80<<10)), []float32{3, 4})
+	addTestDocumentSegment(t, ctx, idx, document.ID(strings.Repeat("d", 80<<10)), []float32{3, 4})
 
 	layout := newLayout(root)
 	before, err := os.ReadFile(layout.current)
@@ -206,7 +207,7 @@ func TestSaveCancellationDuringStateWriteKeepsPreviousGeneration(t *testing.T) {
 		}
 		return nil
 	}, nil)
-	if generation, err := saveCommitted(wrapped, root, idx.Snapshot, nil, previous, cfg); !errors.Is(err, context.Canceled) || generation != (Generation{}) || bytesWritten == 0 {
+	if generation, err := saveSnapshot(wrapped, root, testSnapshot(t, wrapped, idx), nil, previous, cfg); !errors.Is(err, context.Canceled) || generation != (Generation{}) || bytesWritten == 0 {
 		t.Fatalf("Save = %+v, %v after %d bytes; want cancellation during state write", generation, err, bytesWritten)
 	}
 	after, err := os.ReadFile(layout.current)
@@ -251,8 +252,8 @@ func TestSaveRetrySkipsInstalledOrphanGeneration(t *testing.T) {
 			return nil
 		},
 	}
-	if _, err := saveCommitted(ctx, root, idx.Snapshot, nil, previous, cfg); !errors.Is(err, failed) {
-		t.Fatalf("saveCommitted() error = %v, want injected failure", err)
+	if _, err := saveSnapshot(ctx, root, testSnapshot(t, ctx, idx), nil, previous, cfg); !errors.Is(err, failed) {
+		t.Fatalf("saveSnapshot() error = %v, want injected failure", err)
 	}
 
 	next, err := Save(ctx, root, idx, SaveOptions{ExpectedCurrentGeneration: &previous})
@@ -302,8 +303,8 @@ func TestSaveFailureAfterCurrentReplacementIsIndeterminate(t *testing.T) {
 					return nil
 				},
 			}
-			if _, err := saveCommitted(ctx, root, idx.Snapshot, nil, previous, cfg); !errors.Is(err, ErrIndeterminate) {
-				t.Fatalf("saveCommitted() error = %v, want ErrIndeterminate", err)
+			if _, err := saveSnapshot(ctx, root, testSnapshot(t, ctx, idx), nil, previous, cfg); !errors.Is(err, ErrIndeterminate) {
+				t.Fatalf("saveSnapshot() error = %v, want ErrIndeterminate", err)
 			}
 			generationResult, err := Load(ctx, root, LoadOptions{})
 			generation := generationResult.Generation
@@ -341,7 +342,7 @@ func addTestDocumentSegment(
 	t *testing.T,
 	ctx context.Context,
 	idx *index.Index,
-	docID fts.DocID,
+	docID document.ID,
 	embedding []float32,
 ) {
 	t.Helper()
@@ -350,7 +351,7 @@ func addTestDocumentSegment(
 		Ref: index.Ref{
 			ID:      "chunk",
 			DocID:   docID,
-			Field:   fts.DefaultField,
+			Field:   document.DefaultField,
 			EndByte: 1,
 		},
 		Embedding: embedding,

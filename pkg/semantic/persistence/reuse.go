@@ -14,63 +14,63 @@ import (
 // a cache must not be copied after first use. It never substitutes for reading
 // and verifying both files on disk.
 type ReuseCache struct {
-	last atomic.Pointer[generationProof]
+	generation atomic.Pointer[cachedGeneration]
 }
 
-type generationProof struct {
+// Built privately during Save or Load, then published as an immutable unit.
+type cachedGeneration struct {
 	root     os.FileInfo
 	lineage  index.IndexID
 	manifest manifestcodec.FileRef
-	segments map[index.SegmentID]segmentProof
+	segments map[index.SegmentID]cachedSegment
 }
 
-type segmentProof struct {
+type cachedSegment struct {
 	identity hnsw.Identity
 	ref      manifestcodec.SegmentRef
 }
 
-func (c *ReuseCache) begin(root string, id index.IndexID) *generationProof {
+func (c *ReuseCache) newGeneration(dst string, id index.IndexID) *cachedGeneration {
 	if c == nil {
 		return nil
 	}
-	info, err := os.Stat(root)
+	info, err := os.Stat(dst)
 	if err != nil {
-		// No proof if filesystem identity is unavailable.
+		// Without filesystem identity this generation cannot be cached.
 		return nil
 	}
-	return &generationProof{root: info, lineage: id, segments: make(map[index.SegmentID]segmentProof)}
+	return &cachedGeneration{root: info, lineage: id}
 }
 
-func (c *ReuseCache) previous(next *generationProof, current generationDescriptor) *generationProof {
+func (c *ReuseCache) segmentsFor(next *cachedGeneration, manifest manifestcodec.FileRef) map[index.SegmentID]cachedSegment {
 	if next == nil {
 		return nil
 	}
-	p := c.last.Load()
-	if p == nil || p.manifest != current.manifestRef || p.lineage != next.lineage || !os.SameFile(p.root, next.root) {
+	cached := c.generation.Load()
+	if cached == nil || cached.manifest != manifest || cached.lineage != next.lineage || !os.SameFile(cached.root, next.root) {
 		return nil
 	}
-	return p
+	return cached.segments
 }
 
-func (p *generationProof) matches(id index.SegmentID, graph *hnsw.Index, ref manifestcodec.SegmentRef) bool {
-	if p == nil {
-		return false
+// Both slices are in snapshot order: loadSnapshot checks the manifest count,
+// and persistSegments writes one ref at the corresponding index.
+func (g *cachedGeneration) recordSegments(manifest manifestcodec.FileRef, segments []index.SegmentSnapshot, refs []manifestcodec.SegmentRef) {
+	if g == nil {
+		return
 	}
-	proof, ok := p.segments[id]
-	return ok && proof.ref == ref && proof.identity == graph.Identity()
-}
-
-func (p *generationProof) remember(id index.SegmentID, graph *hnsw.Index, ref manifestcodec.SegmentRef) {
-	if p != nil {
-		p.segments[id] = segmentProof{graph.Identity(), ref}
+	g.manifest = manifest
+	g.segments = make(map[index.SegmentID]cachedSegment, len(segments))
+	for i, segment := range segments {
+		g.segments[segment.ID] = cachedSegment{identity: segment.Index.Identity(), ref: refs[i]}
 	}
 }
 
-func (c *ReuseCache) finish(p *generationProof, err error) {
+func (c *ReuseCache) update(next *cachedGeneration, err error) {
 	if c != nil {
 		if err != nil {
-			p = nil
+			next = nil
 		}
-		c.last.Store(p)
+		c.generation.Store(next)
 	}
 }

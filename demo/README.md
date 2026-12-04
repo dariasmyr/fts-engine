@@ -138,8 +138,13 @@ place after missing documents are indexed and committed:
 semantic:
   compaction:
     enabled: true
+    mode: policy
+    merge_segment_threshold: 12
+    stale_row_threshold: 5000
+    max_rebuild_rows: 50000
+    retain_generations: 2
     prune: true
-    profile_path: "./data/profiles/semantic-compaction"
+    # profile_path: "./data/profiles/semantic-compaction"  # optional diagnostics
 ```
 
 Run the demo normally. It loads or builds the index at
@@ -152,16 +157,29 @@ and unreachable segment objects before starting the CUI:
 (cd demo && go run ./cmd/fts -config ./config/config_local.yaml)
 ```
 
-If the current index already has at most one segment and no stale vectors,
-compaction is skipped. This makes subsequent starts idempotent: an already
-persisted compacted generation is loaded and is not rebuilt. If `prune` is
-enabled on that later start, the generation is reloaded and verified before the
-older backups are removed.
+`policy` performs at most one maintenance pass per run. Merge counts committed
+segments (0 disables; otherwise at least 2); stale counts obsolete rows **in one
+segment** (0 disables). The cap counts live rows to rebuild (0 means no cap).
+These are illustrative values for roughly 25k-row segments. With the example's
+hard limits (16 segments, one million stale vectors), a clean 10-segment index
+skips. A skip creates no generation and does not confirm CURRENT. `mode: full`
+(also the legacy default) accepts no policy thresholds and rebuilds all segments
+unless already clean and at most one segment remains.
 
-The `Semantic compaction summary` log contains compaction, save, and prune
-durations; interval allocation and GC counters; heap snapshots before, after,
-and after GC; segment and vector counts; and persistence sizes. `cpu.pprof` covers the
-compaction interval. `heap.pprof` is captured after a GC, while `allocs.pprof`
+`retain_generations` includes CURRENT. Final pruning defaults to one; ingestion
+checkpoints keep at least two, or the configured count if larger. With final
+`prune: true`, even a skipped pass reloads and verifies CURRENT before pruning.
+Without final pruning the extra verification load is omitted. After an uncertain
+write the demo stops the operation and attempts to reload CURRENT with the same
+embedding client; failed recovery disables further writes on that runtime.
+
+The policy preview logs IDs and row counts; selection runs again under the mutation
+gate. `durable_compact_and_save_duration` includes selection, HNSW work and save.
+Compare it with historical **compact + save**; verify and prune have their own
+timers. Only setting `profile_path` enables forced GC, heap and allocation
+measurements, and directory-size scans for compaction. Directory sizes are
+retained bytes, not write traffic. `cpu.pprof` covers
+the durable call. `heap.pprof` is captured after a GC, while `allocs.pprof`
 contains cumulative process allocation samples. Inspect them with, for example,
 `go tool pprof ./data/profiles/semantic-compaction/cpu.pprof`.
 
@@ -177,8 +195,8 @@ persistence path (or remove the old path) before running:
 The structured log reports separate measurements for:
 
 - embedding (`documents_per_second`);
-- HNSW construction (`Semantic HNSW committed`);
-- persistence duration and on-disk bytes;
+- memory-only commit (`hnsw_duration`) or durable checkpoint (`durable_commit_and_save_duration`, including HNSW construction and publication);
+- pruning duration and on-disk bytes;
 - each resumable semantic checkpoint and generation;
 - total duration, current heap, and total allocated bytes.
 

@@ -18,7 +18,7 @@ import (
 // Prune removes generations outside the retention set, segment objects not
 // reachable from any retained manifest, and recognized save temporary entries.
 // It holds the operation lock throughout. Unknown entries and symlinks are never removed.
-func Prune(ctx context.Context, root string, options PruneOptions) (PruneResult, error) {
+func Prune(ctx context.Context, dst string, options PruneOptions) (PruneResult, error) {
 	cfg, err := newSettings(options.Limits)
 	if err != nil {
 		return PruneResult{}, err
@@ -29,18 +29,18 @@ func Prune(ctx context.Context, root string, options PruneOptions) (PruneResult,
 	if err := ctx.Err(); err != nil {
 		return PruneResult{}, err
 	}
-	if root == "" || options.RetainGenerations <= 0 {
+	if dst == "" || options.RetainGenerations <= 0 {
 		return PruneResult{}, ErrCorrupt
 	}
-	return withOperationResult(root, existing, cfg, func(operation *operation) (PruneResult, error) {
+	return withLockedDirectory(dst, requireExisting, cfg, func(operation *lockedDirectory) (PruneResult, error) {
 		return pruneLocked(ctx, operation, options.RetainGenerations)
 	})
 }
 
-func pruneLocked(ctx context.Context, operation *operation, retainGenerations int) (PruneResult, error) {
+func pruneLocked(ctx context.Context, operation *lockedDirectory, retainGenerations int) (PruneResult, error) {
 	var result PruneResult
 
-	current, err := operation.readCurrentGeneration(ctx)
+	current, err := readCurrentGeneration(ctx, operation.layout, operation.limits)
 	if err != nil {
 		return result, err
 	}
@@ -57,7 +57,7 @@ func pruneLocked(ctx context.Context, operation *operation, retainGenerations in
 		return result, corruptMissingReference(err)
 	}
 
-	ids, err := operation.generationIDs()
+	ids, err := generationIDs(operation.layout)
 	if err != nil {
 		return result, err
 	}
@@ -72,14 +72,14 @@ func pruneLocked(ctx context.Context, operation *operation, retainGenerations in
 		}
 	})
 
-	retained := map[uint64]struct{}{current.id: {}}
+	retained := map[uint64]struct{}{current.manifest.GenerationID: {}}
 	reachable := make(map[string]struct{})
 	addReachable(reachable, current.manifest)
 	for _, id := range ids {
-		if len(retained) >= retainGenerations || id >= current.id {
+		if len(retained) >= retainGenerations || id >= current.manifest.GenerationID {
 			continue
 		}
-		persisted, openErr := operation.readGeneration(ctx, id, nil)
+		persisted, openErr := readGeneration(ctx, operation.layout, operation.limits, id, nil)
 		if openErr == nil {
 			openErr = mapDomainError(index.ValidateMetadata(ctx, persisted.metadata.IndexMetadata))
 		}
@@ -99,7 +99,7 @@ func pruneLocked(ctx context.Context, operation *operation, retainGenerations in
 		}
 	}
 
-	removed, err := operation.removeUnretained(ctx, retained, reachable)
+	removed, err := removeUnretained(ctx, operation.layout, retained, reachable)
 	return removed, err
 }
 
@@ -109,7 +109,7 @@ func addReachable(reachable map[string]struct{}, manifest manifestcodec.Manifest
 	}
 }
 
-func verifyPruneSegments(ctx context.Context, operation *operation, refs []manifestcodec.SegmentRef, verified map[manifestcodec.SegmentRef]struct{}) error {
+func verifyPruneSegments(ctx context.Context, operation *lockedDirectory, refs []manifestcodec.SegmentRef, verified map[manifestcodec.SegmentRef]struct{}) error {
 	for _, ref := range refs {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -117,7 +117,7 @@ func verifyPruneSegments(ctx context.Context, operation *operation, refs []manif
 		if _, ok := verified[ref]; ok {
 			continue
 		}
-		if err := operation.verifyAndSyncSegmentFiles(ctx, ref); err != nil {
+		if err := verifySegmentFiles(ctx, operation.layout, operation.limits, ref, verifyAndSync); err != nil {
 			return err
 		}
 		if verified != nil {
@@ -134,8 +134,8 @@ type PruneResult struct {
 	RemovedTemporaryEntries int
 }
 
-func (o *operation) removeUnretained(ctx context.Context, retained map[uint64]struct{}, reachable map[string]struct{}) (result PruneResult, err error) {
-	l := o.layout
+func removeUnretained(ctx context.Context, layout layout, retained map[uint64]struct{}, reachable map[string]struct{}) (result PruneResult, err error) {
+	l := layout
 	dirtyDirectories := make(map[string]struct{})
 	defer func() {
 		paths := make([]string, 0, len(dirtyDirectories))

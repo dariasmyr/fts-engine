@@ -17,7 +17,8 @@ It provides:
 
 For external integrations, prefer these public packages:
 
-- `pkg/fts` - core engine, document model, query API
+- `pkg/document` - document IDs, fields and input shared by lexical and semantic search
+- `pkg/fts` - lexical engine and query API
 - `pkg/index/slicedradix` - exact, positional, and prefix index
 - `pkg/index/hamt` - exact and positional index
 - `pkg/index/flat` - pointer-light exact, positional, and prefix index for high-cardinality data
@@ -42,23 +43,24 @@ For external integrations, prefer these public packages:
 
 ## Architecture
 
-Arrows show which package uses which. Applications can use either search engine entirely in memory.
+Key imports (paths relative to `pkg/`):
 
 ```text
-fts/persistence ──────► fts ──► posting
-semantic/persistence ─► semantic/service ─► semantic/encoding ─► embedding, chunk
-                             │                      │
-                             └──► semantic/index ◄──┘
-                                       │
-                                       ▼
-                                   vector/hnsw ─► vector/store
+fts/persistence      → fts → document, posting
+semantic/persistence → semantic/service, semantic/index, vector/hnsw, vector/store
+semantic/service     → semantic/encoding, semantic/index, document, embedding
+semantic/encoding    → document, embedding, chunk, semantic/index
+semantic/index       → document, vector, vector/hnsw, vector/store
+vector/hnsw          → vector/store, vector/internal/hnswgraph
 ```
 
-Full-text search uses lexical indexes and has no HNSW dependency. Semantic search shares the FTS document contract, but owns its own index lifecycle. `semantic/index` pairs each segment's rows and visibility mask with an immutable HNSW index. On disk, `statecodec` owns semantic metadata and `manifestcodec` owns the generation manifest (SMAN), and `currentcodec` owns the `CURRENT` pointer (SCUR). All three use `internal/binio`; `internal/fsio` owns filesystem operations and knows nothing about either engine.
+Neither engine imports the other. `semantic/index` pairs each segment's rows and visibility mask with an immutable HNSW index. Separate codecs own the limits and wire formats for row metadata (SSTA), the generation manifest (SMAN) and the `CURRENT` pointer (SCUR). `internal/fsio` owns filesystem primitives and knows nothing about either engine.
 
 **Follow a semantic operation:**
 
-- **Save:** [`save.go`](pkg/semantic/persistence/save.go) takes a committed snapshot and checks the expected generation under the root lock. [`segment_write.go`](pkg/semantic/persistence/segment_write.go) writes new objects or verifies reusable ones. After installing the manifest and metadata, [`current.go`](pkg/semantic/persistence/current.go) atomically replaces `CURRENT` and syncs the root. A failure after replacement can return `ErrIndeterminate`; use `Load` to resolve the disk state.
+- **Commit:** A mutation stages rows or marks documents for removal. `Commit` builds a candidate from the pending batch, enforces capacity, then publishes one immutable view. Searches already using the previous view can finish on it.
+- **Search:** A model-backed service encodes text or a structured document; a raw index accepts query vectors directly. On one committed view, HNSW retrieves live chunks under the query budget, then the index groups them by document. The HNSW result heap keeps only the best accepted candidates, separate from the traversal frontier; batched distance evaluation scores up to four neighbors together.
+- **Save:** [`save.go`](pkg/semantic/persistence/save.go) takes a committed snapshot and checks the expected generation under the root lock. [`segment_write.go`](pkg/semantic/persistence/segment_write.go) writes new objects or verifies reusable ones. After installing the manifest and metadata, persistence atomically replaces `CURRENT` and syncs the root. [`withLockedDirectory`](pkg/semantic/persistence/lock.go) keeps validation, lock release and post-replacement error handling consistent. A failure after replacement can return `ErrIndeterminate`; use `Load` to resolve the disk state.
 - **Load:** [`load.go`](pkg/semantic/persistence/load.go) follows `CURRENT`, validates the manifest, resource budget and optional model contract, then reads each segment's vectors and bound graph. `index.Restore` reconstructs a searchable in-memory index. Streaming avoids an extra full-file buffer; the restored segments still reside in RAM.
 - **Compact:** [`index/compaction.go`](pkg/semantic/index/compaction.go) rebuilds the selected contiguous segments from live rows and preserves their vector IDs. With `CompactAndSave`, searches keep using the previous view while the candidate is built and saved. [`Prune`](pkg/semantic/persistence/prune.go) is a separate operation: it deletes a segment object only when no retained generation references it.
 
@@ -84,14 +86,15 @@ import (
 	"fmt"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 	"github.com/dariasmyr/fts-engine/v2/pkg/index/slicedradix"
 )
 
 func main() {
 	engine := fts.New(slicedradix.New(), fts.WordKeys)
 
-	_ = engine.Index(context.Background(), fts.Document{ID: "doc-1", Fields: map[string]fts.Field{fts.DefaultField: {Value: "Wikipedia: Rosa is a French hotel barge"}}})
-	_ = engine.Index(context.Background(), fts.Document{ID: "doc-2", Fields: map[string]fts.Field{fts.DefaultField: {Value: "Rosa runs hotel operations in France"}}})
+	_ = engine.Index(context.Background(), document.Document{ID: "doc-1", Fields: map[string]document.FieldData{document.DefaultField: {Value: "Wikipedia: Rosa is a French hotel barge"}}})
+	_ = engine.Index(context.Background(), document.Document{ID: "doc-2", Fields: map[string]document.FieldData{document.DefaultField: {Value: "Rosa runs hotel operations in France"}}})
 
 	res, err := engine.SearchText(context.Background(), "french hotel", fts.SearchOptions{
 		MaxResults: 10,
@@ -109,7 +112,7 @@ func main() {
 
 Notes:
 
-- `fts.New(...)` creates a single-field service backed by `fts.DefaultField`
+- `fts.New(...)` creates a single-field service backed by `document.DefaultField`
 - in practice that means the regular single-field index uses the field name `_default`
 - if you do not set a pipeline, the default behavior is alphanumeric tokenization plus lowercasing
 - add `fts.WithScorer(fts.BM25())` or `fts.WithScorer(fts.TFIDF())` when you want score-based ranking
@@ -172,13 +175,13 @@ Index documents, commit pending vectors, and search them:
 ```go
 ctx := context.Background()
 
-if err := semanticService.AddDocument(ctx, fts.Document{
-	ID: "doc-1", Fields: map[string]fts.FieldData{"body": {Text: "French hotel on a river"}},
+if err := semanticService.AddDocument(ctx, document.Document{
+	ID: "doc-1", Fields: map[string]document.FieldData{"body": {Text: "French hotel on a river"}},
 }); err != nil {
 	return err
 }
-if err := semanticService.AddDocument(ctx, fts.Document{
-	ID: "doc-2", Fields: map[string]fts.FieldData{"body": {Text: "Boat operations in France"}},
+if err := semanticService.AddDocument(ctx, document.Document{
+	ID: "doc-2", Fields: map[string]document.FieldData{"body": {Text: "Boat operations in France"}},
 }); err != nil {
 	return err
 }
@@ -188,7 +191,7 @@ if err := semanticService.Commit(ctx); err != nil {
 	return err
 }
 
-result, err := semanticService.SearchWithConfig(ctx, "French hotel", 10, index.QueryConfig{
+result, err := semanticService.Search(ctx, "French hotel", 10, index.QueryConfig{
 	EfSearch:        64,
 	VisitLimit:      10_000,
 	CandidateChunks: 200,
@@ -207,8 +210,17 @@ one embedding; long queries are split into overlapping chunks automatically.
 `AddDocument`, `ReplaceDocument`, and `DeleteDocument` queue mutations. They
 become visible to the committed read view after `Commit`. Replacement and
 deletion keep old physical rows as stale rows; search excludes them through
-liveness filters. Call `semanticService.Compact(ctx)` to rebuild the in-memory HNSW
+liveness filters. Call `semanticService.Compact(ctx, index.CompactOptions{})` to rebuild the in-memory HNSW
 segments using only live rows and reclaim stale capacity.
+
+For bounded maintenance, preview `SelectCompaction(ctx, policy)` or apply
+`selection, err := semanticService.Compact(ctx, index.CompactOptions{Policy: &policy})`.
+The latter selects and applies under one mutation gate. A policy can remove a
+fully stale segment, merge one adjacent pair under segment pressure, or clean
+one stale segment. `MaxRebuildRows` caps the selected live rows. Commit does
+not run this soft policy: if its candidate exceeds `MaxSegments` or
+`MaxStaleVectors`, it tries at most two partial rebuilds before a full rebuild
+if necessary. The soft cap does not override those hard limits.
 
 The runtime is HNSW-first. It does not run an exact fallback when recall is
 low. Increase `EfSearch`, `VisitLimit`, or `CandidateChunks` for a more
@@ -312,22 +324,22 @@ applications may provide their own. Services assembled with `NewService` have
 no persisted model pipeline: `Config()` returns `ok == false`, while
 `Index().Config()` remains available for the raw index contract.
 
-See the runnable [`semantic-commit` example](examples/client-library/semantic-commit/main.go)
-for commit visibility, [`semantic-index`](examples/client-library/semantic-index/main.go)
+See the runnable [`semantic-commit` example](examples/client-library/semantic/publish-updates/main.go)
+for commit visibility, [`semantic-index`](examples/client-library/semantic/search-precomputed-embeddings/main.go)
 for direct index use, and
-[`semantic-custom-encoder`](examples/client-library/semantic-custom-encoder/main.go)
+[`semantic-custom-encoder`](examples/client-library/semantic/custom-encoding-pipeline/main.go)
 for `encoding.NewPipeline` with `service.NewService`. The
-[`semantic-ollama` example](examples/client-library/semantic-ollama/main.go)
+[`semantic-ollama` example](examples/client-library/semantic/help-center-search/main.go)
 shows the higher-level model-backed path.
 
 At the vector layer, `store.Dense` (`pkg/vector/store`) is the single storage implementation. It
 owns a contiguous in-memory `[]float32`, validates and prepares input rows, and
-supports concurrent immutable reads. `hnsw.Build` retains the matrix for
+supports concurrent immutable reads. `hnsw.Build` retains the dense store for
 search; persistence encodes it to bytes and reconstructs the same concrete type
 on load. `vector.Spec` is only a low-level validation and distance helper: it
 does not store vectors or binary data. `store.Mutable` validates raw and
 canonical input at ingestion, accepts compatible opaque `vector.Value` values and
-immutable matrix rows without rescanning their components, and seals its owned
+immutable dense rows without rescanning their components, and seals its owned
 backing array in `Seal`.
 
 ## Choosing an Index
@@ -476,7 +488,7 @@ Candidate-aware searches use the unified options API:
 
 ```go
 result, err := engine.SearchText(ctx, "postgres checkpoint", fts.SearchOptions{
-	CandidateIDs: []fts.DocID{"event-10", "event-42"},
+	CandidateIDs: []document.ID{"event-10", "event-42"},
 	MaxResults:   100,
 })
 ```
@@ -535,9 +547,9 @@ factory := func(string) (fts.Index, error) {
 
 engine := fts.NewMultiField(factory, fts.WordKeys)
 
-_ = engine.Index(context.Background(), fts.Document{
+_ = engine.Index(context.Background(), document.Document{
 	ID: "doc-1",
-	Fields: map[string]fts.Field{
+	Fields: map[string]document.FieldData{
 		"title":    {Value: "French hotel"},
 		"abstract": {Value: "Rosa runs hotel operations in France"},
 	},
@@ -609,7 +621,7 @@ packed HNSW index, and a binary graph format bound to a separate authoritative
 vector file. Production search is HNSW-only; the independent exhaustive exact
 search lives in the benchmark module.
 
-`pkg/semantic/index` uses immutable HNSW segments and an explicit flush lifecycle.
+`pkg/semantic/index` uses immutable HNSW segments and an explicit commit lifecycle.
 Ordinary semantic search is in-memory and does not require disk persistence.
 
 ```go
@@ -629,10 +641,13 @@ if err != nil {
 result, err := index.Search(ctx, query, 10, hnsw.QueryConfig{EfSearch: 64})
 ```
 
-`hnsw.Build` reads matrix rows in stable dense ordinal order and hides manual
+`hnsw.Build` reads vector rows in stable dense ordinal order and hides manual
 graph construction. Use `index.Report()` to inspect build provenance, search
 limits, graph structure, and packed storage. Run parameter sweeps with
 `go run ./cmd/vector-search` from `benchmarks/`.
+
+Use `hnsw.ReadGraph` to stream a persisted graph. `hnsw.DecodeGraph` accepts
+an existing byte slice and delegates to the same reader and validation path.
 
 ## Score Explanation
 
@@ -726,13 +741,13 @@ the returned loaded service.
 
 Current working persistence examples:
 
-- `examples/client-library/snapshot-save-files/main.go`
-- `examples/client-library/snapshot-load-files/main.go`
-- `examples/client-library/snapshot-load-files-low-level/main.go`
-- `examples/client-library/segment-save-files/main.go`
-- `examples/client-library/segment-load-files/main.go`
-- `examples/client-library/segment-load-mmap/main.go`
-- `examples/client-library/segment-bundle/main.go`
+- `examples/client-library/lexical/snapshot/save/main.go`
+- `examples/client-library/lexical/snapshot/reopen/main.go`
+- `examples/client-library/lexical/restore-snapshot-data/main.go`
+- `examples/client-library/lexical/segment/export/main.go`
+- `examples/client-library/lexical/segment/open-files/main.go`
+- `examples/client-library/lexical/segment/open-mmap/main.go`
+- `examples/client-library/lexical/stream-segment-bundle/main.go`
 
 See `examples/client-library/README.md` for the exact run order. The load examples expect artifacts created by the corresponding save examples.
 
@@ -851,6 +866,13 @@ an already committed index and rejects pending mutations. Both require an
 explicit `ExpectedCurrentGeneration`: write only if `CURRENT` still matches this
 generation. The save operation assigns and returns the new generation ID.
 
+For repeated saves, pass the same `*semanticpersist.ReuseCache` in
+`LoadOptions.Reuse` and `SaveOptions.Reuse`. The zero value is ready to use;
+do not copy it after first use. It remembers one generation. A matching root,
+lineage, manifest and physical segment identity can save the cost of encoding
+the segment again to establish identity. Reuse still reads and verifies the
+vector and graph files on disk and still requires the expected generation.
+
 Raw persistence stores `index.Config`, refs, vectors, liveness, `IndexVersion`, and
 allocation metadata, but never stores embedding clients or custom encoders.
 `IndexVersion` tracks the whole index's logical content, independently of the
@@ -860,9 +882,9 @@ later be switched between raw and model-backed modes; such a save returns
 `ErrPersistenceModeMismatch`.
 
 See the runnable
-[`semantic-persistence` example](examples/client-library/semantic-persistence/main.go)
+[`semantic-persistence` example](examples/client-library/semantic/reopen-and-rollback/main.go)
 for the model-backed save and load flow. The
-[`semantic-index-persistence` example](examples/client-library/semantic-index-persistence/main.go)
+[`semantic-index-persistence` example](examples/client-library/semantic/persist-precomputed-embeddings/main.go)
 shows raw `Index` persistence with caller-owned embeddings.
 
 Use `Service.Snapshot(ctx)` or `Index.Snapshot(ctx)` to inspect committed state
@@ -870,10 +892,20 @@ in memory. Both reject pending mutations. Each segment pairs its detached row
 and liveness metadata with its immutable HNSW index. `Snapshot.Metadata()`
 omits the physical indexes and shares the snapshot's row and liveness slices.
 The optional `BeforePublish` callback on commit or compaction receives the same
-snapshot type, but represents the candidate before it becomes searchable.
+snapshot type. Use it when an external operation must accept the candidate
+before it becomes searchable. It runs with mutations blocked; it may search
+the old view but must not mutate the index.
 
-Replacement and deletion leave stale physical vectors in the service until
-`semanticService.Compact(ctx)` is called. Compaction preserves stable `VectorID` values
+Durable commit and compaction prepare a change, save its snapshot, then publish
+the matching in-memory view. While the change is open, searches use the old
+view and mutations wait. `PreparedChange.Close` aborts an unpublished change;
+callers using `PrepareCommit` or `PrepareCompaction` directly must defer Close
+immediately for a successfully prepared change. A policy skip from
+`PrepareCompaction` returns `nil, nil`. If replacing `CURRENT` has an indeterminate outcome,
+persistence publishes the matching view and returns `ErrIndeterminate`.
+
+Replacement and deletion can leave stale physical vectors until compaction
+or commit-time capacity enforcement reclaims them. Compaction preserves stable `VectorID` values
 and removes stale rows from the new committed in-memory view. Persistence does
 not delete old on-disk generations; retention and garbage collection are
 separate operations. `Compact` publishes the rewritten layout in memory without
@@ -882,6 +914,13 @@ for raw indexes or `semanticpersist.SaveService` for model-backed services
 to persist that layout. A crash before that save restores the previous
 layout; if the current index version was already durable, only the compaction
 work is lost.
+
+For durable maintenance, `CompactAndSave` (raw) and `CompactAndSaveService`
+(model-backed) distinguish two no-ops. A manual empty selection still checks
+`CURRENT` and writes a new generation without advancing the logical content
+version. A policy selecting nothing returns `(Generation{}, nil)` without
+checking `CURRENT` or writing anything. Keep your previous expected token in
+that case.
 
 `CommitAndSave` and `CommitAndSaveService` hold the index mutation gate through preparation, persistence,
 and publication. Concurrent mutations wait, while searches continue against the
@@ -945,7 +984,7 @@ This bundle format is separate from `ftspersist.SaveSegment`: it has no
 filesystem manifest, atomic file replacement, or mmap access mode. New bundles
 store a pipeline descriptor for every field and validate them during restore.
 Use `fts.WithFieldPipelines` when restoring field-specific pipelines. See
-`examples/client-library/segment-bundle` for a complete round-trip example.
+`examples/client-library/lexical/stream-segment-bundle` for a complete round-trip example.
 
 The v6 bundle format requires configuration fingerprints; bundles created by older
 formats must be rebuilt.

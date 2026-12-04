@@ -7,7 +7,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -55,18 +56,18 @@ func TestIndexRejectsMalformedUTF8MetadataWithoutMutation(t *testing.T) {
 	invalidUTF8 := string([]byte{0xff})
 	tests := []struct {
 		name  string
-		docID fts.DocID
+		docID document.ID
 		ref   Ref
 		want  error
 	}{
 		{
-			name: "document ID", docID: fts.DocID(invalidUTF8),
-			ref:  Ref{ID: "chunk", DocID: fts.DocID(invalidUTF8), Field: "body", EndByte: 1},
+			name: "document ID", docID: document.ID(invalidUTF8),
+			ref:  Ref{ID: "chunk", DocID: document.ID(invalidUTF8), Field: "body", EndByte: 1},
 			want: ErrInvalidDocID,
 		},
 		{
 			name: "ref document ID", docID: "doc",
-			ref:  Ref{ID: "chunk", DocID: fts.DocID(invalidUTF8), Field: "body", EndByte: 1},
+			ref:  Ref{ID: "chunk", DocID: document.ID(invalidUTF8), Field: "body", EndByte: 1},
 			want: ErrInvalidBatch,
 		},
 		{
@@ -119,7 +120,7 @@ func TestIndexDocumentLifecycleAndCompaction(t *testing.T) {
 	replaceTestDocument(t, index, "doc-a", testChunk("doc-a", "a-2", 20, 0))
 	assertNearestDocument(t, index, []float32{0, 0}, "doc-a")
 	assertNearestDocument(t, index, []float32{20, 0}, "doc-b")
-	if err := index.Compact(ctx); !errors.Is(err, ErrPendingMutations) {
+	if _, err := index.Compact(ctx, CompactOptions{}); !errors.Is(err, ErrPendingMutations) {
 		t.Fatalf("Compact() with pending replacement error = %v, want %v", err, ErrPendingMutations)
 	}
 	mustCommit(t, index)
@@ -148,7 +149,7 @@ func TestIndexDocumentLifecycleAndCompaction(t *testing.T) {
 	})
 	assertNearestDocument(t, index, []float32{10, 0}, "doc-a")
 
-	if err := index.Compact(ctx); err != nil {
+	if _, err := index.Compact(ctx, CompactOptions{}); err != nil {
 		t.Fatalf("Compact() error = %v", err)
 	}
 	assertStatistics(t, index.Statistics(), Statistics{
@@ -209,7 +210,7 @@ func TestIndexSearchDuringCommit(t *testing.T) {
 	close(start)
 	for n := 0; n < 6; n++ {
 		name := fmt.Sprintf("pending-%d", n)
-		docID := fts.DocID(name)
+		docID := document.ID(name)
 		addTestDocument(
 			t,
 			index,

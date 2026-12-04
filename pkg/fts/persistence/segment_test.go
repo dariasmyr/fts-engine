@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 	ftspersist "github.com/dariasmyr/fts-engine/v2/pkg/fts/persistence"
 	"github.com/dariasmyr/fts-engine/v2/pkg/ftsbuiltin"
@@ -32,10 +34,10 @@ func TestSaveLoadSegmentRoundTripSingleField(t *testing.T) {
 	}
 
 	svc := fts.New(idx, fts.WordKeys, fts.WithFilter(flt), fts.WithScorer(fts.BM25()))
-	if err := svc.Index(context.Background(), fts.Document{ID: "doc-1", Fields: map[string]fts.FieldData{fts.DefaultField: {Text: "segment roundtrip"}}}); err != nil {
+	if err := svc.Index(context.Background(), document.Document{ID: "doc-1", Fields: map[string]document.FieldData{document.DefaultField: {Text: "segment roundtrip"}}}); err != nil {
 		t.Fatalf("Index(doc-1) error = %v", err)
 	}
-	if err := svc.Index(context.Background(), fts.Document{ID: "doc-2", Fields: map[string]fts.Field{fts.DefaultField: {Value: "segment candidate"}}}); err != nil {
+	if err := svc.Index(context.Background(), document.Document{ID: "doc-2", Fields: map[string]document.FieldData{document.DefaultField: {Value: "segment candidate"}}}); err != nil {
 		t.Fatalf("Index(doc-2) error = %v", err)
 	}
 
@@ -67,7 +69,7 @@ func TestSaveLoadSegmentRoundTripSingleField(t *testing.T) {
 		t.Fatalf("TotalResultsCount = %d, want %d", got, want)
 	}
 	candidateResult, err := loaded.Service.SearchText(context.Background(), "segment", fts.SearchOptions{
-		CandidateIDs: []fts.DocID{"doc-2"},
+		CandidateIDs: []document.ID{"doc-2"},
 		MaxResults:   10,
 	})
 	if err != nil {
@@ -77,7 +79,7 @@ func TestSaveLoadSegmentRoundTripSingleField(t *testing.T) {
 		t.Fatalf("candidate results = %+v, want only doc-2", candidateResult.Results)
 	}
 
-	if err := loaded.Service.Index(context.Background(), fts.Document{ID: "doc-3", Fields: map[string]fts.Field{fts.DefaultField: {Value: "should fail"}}}); err == nil {
+	if err := loaded.Service.Index(context.Background(), document.Document{ID: "doc-3", Fields: map[string]document.FieldData{document.DefaultField: {Value: "should fail"}}}); err == nil {
 		t.Fatal("Index(doc-3) after segment restore error = nil, want read-only error")
 	}
 }
@@ -150,8 +152,8 @@ func TestSaveLoadSegmentPreservesMultiFieldModeWithDefaultFieldOnly(t *testing.T
 	svc := fts.NewMultiField(func(string) (fts.MutableIndex, error) {
 		return slicedradix.New(), nil
 	}, fts.WordKeys)
-	if err := svc.Index(context.Background(), fts.Document{ID: "doc-1", Fields: map[string]fts.Field{
-		fts.DefaultField: {Value: "default only"},
+	if err := svc.Index(context.Background(), document.Document{ID: "doc-1", Fields: map[string]document.FieldData{
+		document.DefaultField: {Value: "default only"},
 	}}); err != nil {
 		t.Fatalf("Index() error = %v", err)
 	}
@@ -184,7 +186,7 @@ func TestSaveLoadSegmentRoundTripMultiField(t *testing.T) {
 		fts.WithPipeline(english),
 		fts.WithFieldPipelines(map[string]fts.Pipeline{"body": russian}),
 	)
-	if err := svc.Index(context.Background(), fts.Document{ID: "doc-1", Fields: map[string]fts.Field{
+	if err := svc.Index(context.Background(), document.Document{ID: "doc-1", Fields: map[string]document.FieldData{
 		"title": {Value: "running title"},
 		"body":  {Value: "машины"},
 	}}); err != nil {
@@ -240,7 +242,7 @@ func TestSaveLoadSegmentRoundTripMmap(t *testing.T) {
 		t.Fatalf("BuildIndex() error = %v", err)
 	}
 	svc := fts.New(idx, fts.WordKeys, fts.WithScorer(fts.BM25()))
-	if err := svc.Index(context.Background(), fts.Document{ID: "doc-1", Fields: map[string]fts.FieldData{fts.DefaultField: {Text: "segment mmap roundtrip"}}}); err != nil {
+	if err := svc.Index(context.Background(), document.Document{ID: "doc-1", Fields: map[string]document.FieldData{document.DefaultField: {Text: "segment mmap roundtrip"}}}); err != nil {
 		t.Fatalf("Index(doc-1) error = %v", err)
 	}
 
@@ -274,8 +276,8 @@ func TestSegmentPipelineFingerprintGate(t *testing.T) {
 	registry := fts.NewSnapshotRegistry()
 	pipeline := textproc.ObservabilityPipeline()
 	svc := fts.New(slicedradix.New(), fts.WordKeys, fts.WithPipeline(pipeline))
-	if err := svc.Index(context.Background(), fts.Document{
-		ID: "doc-1", Fields: map[string]fts.FieldData{fts.DefaultField: {Text: "io.EOF"}},
+	if err := svc.Index(context.Background(), document.Document{
+		ID: "doc-1", Fields: map[string]document.FieldData{document.DefaultField: {Text: "io.EOF"}},
 	}); err != nil {
 		t.Fatalf("Index() error = %v", err)
 	}

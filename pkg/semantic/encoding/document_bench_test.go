@@ -5,8 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 )
 
 func BenchmarkEncodeDocumentInputs(b *testing.B) {
@@ -34,7 +35,7 @@ func BenchmarkEncodeDocumentInputs(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			doc := fts.Document{ID: "bench", Fields: map[string]fts.FieldData{
+			doc := document.Document{ID: "bench", Fields: map[string]document.FieldData{
 				"title": {Text: "A title"},
 				"body":  {Text: strings.Repeat("A line of text. ", 40)},
 			}}

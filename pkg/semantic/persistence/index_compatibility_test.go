@@ -29,7 +29,7 @@ func TestCheckSameIndex(t *testing.T) {
 			MaxFields: 4, MaxSourceBytes: 1024, MaxEmbeddingBytes: 64,
 		},
 	}
-	base := statecodec.IndexMetadata{
+	base := statecodec.State{
 		Pipeline: &pipeline,
 		IndexMetadata: index.IndexMetadata{
 			Revision: index.Revision{
@@ -41,89 +41,89 @@ func TestCheckSameIndex(t *testing.T) {
 
 	tests := []struct {
 		name   string
-		mutate func(*statecodec.IndexMetadata)
+		mutate func(*statecodec.State)
 		want   error
 	}{
 		{
 			name: "index identity",
-			mutate: func(metadata *statecodec.IndexMetadata) {
+			mutate: func(metadata *statecodec.State) {
 				metadata.ID[0]++
 			},
 			want: ErrIndexIdentityMismatch,
 		},
 		{
 			name: "index dimensions",
-			mutate: func(metadata *statecodec.IndexMetadata) {
+			mutate: func(metadata *statecodec.State) {
 				metadata.Config.Dimensions++
 			},
 			want: ErrImmutableConfigMismatch,
 		},
 		{
 			name: "index metric",
-			mutate: func(metadata *statecodec.IndexMetadata) {
+			mutate: func(metadata *statecodec.State) {
 				metadata.Config.Metric = vector.MetricCosine
 			},
 			want: ErrImmutableConfigMismatch,
 		},
 		{
 			name: "index build config",
-			mutate: func(metadata *statecodec.IndexMetadata) {
+			mutate: func(metadata *statecodec.State) {
 				metadata.Config.Build.Seed++
 			},
 			want: ErrImmutableConfigMismatch,
 		},
 		{
 			name: "index live vector limit",
-			mutate: func(metadata *statecodec.IndexMetadata) {
+			mutate: func(metadata *statecodec.State) {
 				metadata.Config.Operational.Capacity.MaxLiveVectors++
 			},
 			want: ErrImmutableConfigMismatch,
 		},
 		{
 			name: "index segment limit",
-			mutate: func(metadata *statecodec.IndexMetadata) {
+			mutate: func(metadata *statecodec.State) {
 				metadata.Config.Operational.Capacity.MaxSegments++
 			},
 			want: ErrImmutableConfigMismatch,
 		},
 		{
 			name: "index ingestion limit",
-			mutate: func(metadata *statecodec.IndexMetadata) {
+			mutate: func(metadata *statecodec.State) {
 				metadata.Config.Operational.Ingestion.MaxChunksPerDocument++
 			},
 			want: ErrImmutableConfigMismatch,
 		},
 		{
 			name: "index result limit",
-			mutate: func(metadata *statecodec.IndexMetadata) {
+			mutate: func(metadata *statecodec.State) {
 				metadata.Config.Operational.Search.MaxResults++
 			},
 			want: ErrImmutableConfigMismatch,
 		},
 		{
 			name: "index search ceiling",
-			mutate: func(metadata *statecodec.IndexMetadata) {
+			mutate: func(metadata *statecodec.State) {
 				metadata.Config.Operational.Search.MaxEfSearch++
 			},
 			want: ErrImmutableConfigMismatch,
 		},
 		{
 			name: "index search default",
-			mutate: func(metadata *statecodec.IndexMetadata) {
+			mutate: func(metadata *statecodec.State) {
 				metadata.Config.Operational.SearchDefaults.EfSearch++
 			},
 			want: ErrImmutableConfigMismatch,
 		},
 		{
 			name: "persistence mode",
-			mutate: func(metadata *statecodec.IndexMetadata) {
+			mutate: func(metadata *statecodec.State) {
 				metadata.Pipeline = nil
 			},
 			want: ErrPersistenceModeMismatch,
 		},
 		{
 			name: "pipeline model ID",
-			mutate: func(metadata *statecodec.IndexMetadata) {
+			mutate: func(metadata *statecodec.State) {
 				pipeline := *metadata.Pipeline
 				pipeline.Model.ID = "other-model"
 				metadata.Pipeline = &pipeline
@@ -132,7 +132,7 @@ func TestCheckSameIndex(t *testing.T) {
 		},
 		{
 			name: "pipeline model revision",
-			mutate: func(metadata *statecodec.IndexMetadata) {
+			mutate: func(metadata *statecodec.State) {
 				pipeline := *metadata.Pipeline
 				pipeline.Model.Revision = "v2"
 				metadata.Pipeline = &pipeline
@@ -141,7 +141,7 @@ func TestCheckSameIndex(t *testing.T) {
 		},
 		{
 			name: "pipeline document prefix",
-			mutate: func(metadata *statecodec.IndexMetadata) {
+			mutate: func(metadata *statecodec.State) {
 				pipeline := *metadata.Pipeline
 				pipeline.Model.DocumentPrefix = "doc: "
 				metadata.Pipeline = &pipeline
@@ -150,7 +150,7 @@ func TestCheckSameIndex(t *testing.T) {
 		},
 		{
 			name: "pipeline query prefix",
-			mutate: func(metadata *statecodec.IndexMetadata) {
+			mutate: func(metadata *statecodec.State) {
 				pipeline := *metadata.Pipeline
 				pipeline.Model.QueryPrefix = "search: "
 				metadata.Pipeline = &pipeline
@@ -159,7 +159,7 @@ func TestCheckSameIndex(t *testing.T) {
 		},
 		{
 			name: "pipeline chunking",
-			mutate: func(metadata *statecodec.IndexMetadata) {
+			mutate: func(metadata *statecodec.State) {
 				pipeline := *metadata.Pipeline
 				pipeline.Chunking.TargetBytes++
 				metadata.Pipeline = &pipeline
@@ -168,7 +168,7 @@ func TestCheckSameIndex(t *testing.T) {
 		},
 		{
 			name: "pipeline behavior version",
-			mutate: func(metadata *statecodec.IndexMetadata) {
+			mutate: func(metadata *statecodec.State) {
 				pipeline := *metadata.Pipeline
 				pipeline.EncodingBehaviorVersion++
 				metadata.Pipeline = &pipeline
@@ -177,7 +177,7 @@ func TestCheckSameIndex(t *testing.T) {
 		},
 		{
 			name: "pipeline field limit",
-			mutate: func(metadata *statecodec.IndexMetadata) {
+			mutate: func(metadata *statecodec.State) {
 				pipeline := *metadata.Pipeline
 				pipeline.Limits.MaxFields++
 				metadata.Pipeline = &pipeline
@@ -186,7 +186,7 @@ func TestCheckSameIndex(t *testing.T) {
 		},
 		{
 			name: "pipeline source limit",
-			mutate: func(metadata *statecodec.IndexMetadata) {
+			mutate: func(metadata *statecodec.State) {
 				pipeline := *metadata.Pipeline
 				pipeline.Limits.MaxSourceBytes++
 				metadata.Pipeline = &pipeline
@@ -195,7 +195,7 @@ func TestCheckSameIndex(t *testing.T) {
 		},
 		{
 			name: "pipeline embedding limit",
-			mutate: func(metadata *statecodec.IndexMetadata) {
+			mutate: func(metadata *statecodec.State) {
 				pipeline := *metadata.Pipeline
 				pipeline.Limits.MaxEmbeddingBytes++
 				metadata.Pipeline = &pipeline

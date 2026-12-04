@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/internal/fsio"
 	"github.com/dariasmyr/fts-engine/v2/internal/sealedstate"
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
@@ -46,7 +48,7 @@ type loadedSegment struct {
 	Filter          fts.Filter
 	FilterName      string
 	CollectionStats *fts.CollectionStatsSnapshot
-	Registry        []fts.DocID
+	Registry        []document.ID
 	Tombstones      []uint64
 	Pipelines       map[string]fts.PipelineDescriptor
 	KeyGenerator    *fts.KeyGeneratorDescriptor
@@ -59,7 +61,7 @@ type segmentManifest struct {
 	MultiField      bool
 	Fields          []segmentFieldMeta
 	CollectionStats *fts.CollectionStatsSnapshot
-	Registry        []fts.DocID
+	Registry        []document.ID
 	Tombstones      []uint64
 	Filter          *filterMeta
 	Pipelines       map[string]fts.PipelineDescriptor
@@ -88,38 +90,38 @@ const (
 	defaultMaxFilterBytes          = int64(512 << 20)
 )
 
-var errInvalidSegmentGeneration = errors.New("fts/persistence: invalid segment generation")
+var errInvalidSegmentGeneration = errors.New("ftspersist: invalid segment generation")
 
 // SaveSegment writes an immutable generation and atomically publishes it
 // through the segment directory's CURRENT file. The service must not be mutated
 // during the call; searches may continue concurrently.
 func SaveSegment(ctx context.Context, paths SegmentPaths, svc *fts.Service, filterName string, opts SaveOptions) (err error) {
 	if ctx == nil {
-		return fmt.Errorf("fts/persistence: save segment: nil context")
+		return fmt.Errorf("ftspersist: save segment: nil context")
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if svc == nil {
-		return fmt.Errorf("fts/persistence: save segment: nil service")
+		return fmt.Errorf("ftspersist: save segment: nil service")
 	}
 	if paths.Dir == "" {
-		return fmt.Errorf("fts/persistence: save segment: empty dir")
+		return fmt.Errorf("ftspersist: save segment: empty dir")
 	}
 	if opts.Registry == nil {
-		return fmt.Errorf("fts/persistence: save segment: nil snapshot registry")
+		return fmt.Errorf("ftspersist: save segment: nil snapshot registry")
 	}
 	keyGenerator, ok := svc.KeyGeneratorDescriptor()
 	if !ok {
-		return fmt.Errorf("fts/persistence: save segment: key generator descriptor is unavailable")
+		return fmt.Errorf("ftspersist: save segment: key generator descriptor is unavailable")
 	}
 	pipelines, err := svc.PipelineDescriptors()
 	if err != nil {
-		return fmt.Errorf("fts/persistence: save segment: %w", err)
+		return fmt.Errorf("ftspersist: save segment: %w", err)
 	}
 	fields, searchFilter := svc.SnapshotFields()
 	if len(fields) == 0 && !svc.IsMultiField() {
-		return fmt.Errorf("fts/persistence: save segment: no fields")
+		return fmt.Errorf("ftspersist: save segment: no fields")
 	}
 	multiField := svc.IsMultiField()
 	collectionStats := svc.SnapshotCollectionStats()
@@ -127,22 +129,22 @@ func SaveSegment(ctx context.Context, paths SegmentPaths, svc *fts.Service, filt
 	tombstones := svc.SnapshotTombstones()
 
 	if err := os.MkdirAll(paths.Dir, 0o755); err != nil {
-		return fmt.Errorf("fts/persistence: save segment: create root: %w", err)
+		return fmt.Errorf("ftspersist: save segment: create root: %w", err)
 	}
 	rootLock, _, err := fsio.AcquireFileLock(filepath.Join(paths.Dir, segmentLockFile), fsio.LockOptions{Create: true})
 	if err != nil {
-		return fmt.Errorf("fts/persistence: save segment: lock root: %w", err)
+		return fmt.Errorf("ftspersist: save segment: lock root: %w", err)
 	}
 	defer func() {
 		err = errors.Join(err, rootLock.Close())
 	}()
 	generationsDir := filepath.Join(paths.Dir, segmentGenerationsDir)
 	if err := os.MkdirAll(generationsDir, 0o755); err != nil {
-		return fmt.Errorf("fts/persistence: save segment: create generations: %w", err)
+		return fmt.Errorf("ftspersist: save segment: create generations: %w", err)
 	}
 	generationDir, err := os.MkdirTemp(generationsDir, "generation-")
 	if err != nil {
-		return fmt.Errorf("fts/persistence: save segment: create generation: %w", err)
+		return fmt.Errorf("ftspersist: save segment: create generation: %w", err)
 	}
 	published := false
 	defer func() {
@@ -153,10 +155,10 @@ func SaveSegment(ctx context.Context, paths SegmentPaths, svc *fts.Service, filt
 	leasePath := filepath.Join(generationDir, segmentLeaseFile)
 	leaseFile, err := os.OpenFile(leasePath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return fmt.Errorf("fts/persistence: save segment: create generation lease: %w", err)
+		return fmt.Errorf("ftspersist: save segment: create generation lease: %w", err)
 	}
 	if err := leaseFile.Close(); err != nil {
-		return fmt.Errorf("fts/persistence: save segment: close generation lease: %w", err)
+		return fmt.Errorf("ftspersist: save segment: close generation lease: %w", err)
 	}
 
 	fieldNames := make([]string, 0, len(fields))
@@ -169,7 +171,7 @@ func SaveSegment(ctx context.Context, paths SegmentPaths, svc *fts.Service, filt
 		MultiField:      multiField,
 		Fields:          make([]segmentFieldMeta, 0, len(fieldNames)),
 		CollectionStats: collectionStats,
-		Registry:        append([]fts.DocID(nil), registry...),
+		Registry:        append([]document.ID(nil), registry...),
 		Tombstones:      append([]uint64(nil), tombstones...),
 		Pipelines:       pipelines,
 		KeyGenerator:    &keyGenerator,
@@ -182,14 +184,14 @@ func SaveSegment(ctx context.Context, paths SegmentPaths, svc *fts.Service, filt
 		fieldIndex := fields[fieldName]
 		source, ok := fieldIndex.(posting.Exporter)
 		if !ok {
-			return fmt.Errorf("fts/persistence: save segment: field %q does not support segment export", fieldName)
+			return fmt.Errorf("ftspersist: save segment: field %q does not support segment export", fieldName)
 		}
 		fileName := segmentFieldFileName(fieldName)
 		path := filepath.Join(generationDir, fileName)
 		if err := saveAtomicWithOptions(path, opts, func(w io.Writer) error {
 			return ftse.WriteFromSourceWithTombstones(ctx, w, source, manifest.Tombstones)
 		}); err != nil {
-			return fmt.Errorf("fts/persistence: save segment field %q: %w", fieldName, err)
+			return fmt.Errorf("ftspersist: save segment field %q: %w", fieldName, err)
 		}
 		manifest.Fields = append(manifest.Fields, segmentFieldMeta{FieldName: fieldName, FileName: fileName})
 	}
@@ -200,7 +202,7 @@ func SaveSegment(ctx context.Context, paths SegmentPaths, svc *fts.Service, filt
 		if err := saveAtomicWithOptions(filterPath, opts, func(w io.Writer) error {
 			return opts.Registry.SaveFilterSnapshot(w, filterName, searchFilter)
 		}); err != nil {
-			return fmt.Errorf("fts/persistence: save segment filter: %w", err)
+			return fmt.Errorf("ftspersist: save segment filter: %w", err)
 		}
 	}
 
@@ -208,12 +210,12 @@ func SaveSegment(ctx context.Context, paths SegmentPaths, svc *fts.Service, filt
 	if err := saveAtomicWithOptions(manifestPath, opts, func(w io.Writer) error {
 		return gob.NewEncoder(w).Encode(manifest)
 	}); err != nil {
-		return fmt.Errorf("fts/persistence: save segment manifest: %w", err)
+		return fmt.Errorf("ftspersist: save segment manifest: %w", err)
 	}
 
 	if opts.SyncFile {
 		if err := fsio.SyncDirectory(generationDir); err != nil {
-			return fmt.Errorf("fts/persistence: save segment: sync generation: %w", err)
+			return fmt.Errorf("ftspersist: save segment: sync generation: %w", err)
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -231,12 +233,12 @@ func SaveSegment(ctx context.Context, paths SegmentPaths, svc *fts.Service, filt
 	}
 	if canPrune {
 		if err := pruneSegmentGenerations(ctx, generationsDir, keepGenerations); err != nil {
-			return fmt.Errorf("fts/persistence: save segment: prune generations: %w", err)
+			return fmt.Errorf("ftspersist: save segment: prune generations: %w", err)
 		}
 	}
 	if opts.SyncFile {
 		if err := fsio.SyncDirectory(generationsDir); err != nil {
-			return fmt.Errorf("fts/persistence: save segment: sync generations directory: %w", err)
+			return fmt.Errorf("ftspersist: save segment: sync generations directory: %w", err)
 		}
 	}
 	currentPath := filepath.Join(paths.Dir, segmentCurrentFile)
@@ -246,7 +248,7 @@ func SaveSegment(ctx context.Context, paths SegmentPaths, svc *fts.Service, filt
 	}); err != nil {
 		current, readErr := os.ReadFile(currentPath)
 		published = readErr == nil && strings.TrimSpace(string(current)) == generation
-		return fmt.Errorf("fts/persistence: publish segment generation: %w", err)
+		return fmt.Errorf("ftspersist: publish segment generation: %w", err)
 	}
 	published = true
 	return nil
@@ -254,16 +256,16 @@ func SaveSegment(ctx context.Context, paths SegmentPaths, svc *fts.Service, filt
 
 func loadSegmentData(paths SegmentPaths, load SegmentLoadOptions) (*loadedSegment, error) {
 	if paths.Dir == "" {
-		return nil, fmt.Errorf("fts/persistence: load segment: empty dir")
+		return nil, fmt.Errorf("ftspersist: load segment: empty dir")
 	}
 	if load.Registry == nil {
-		return nil, fmt.Errorf("fts/persistence: load segment: nil snapshot registry")
+		return nil, fmt.Errorf("ftspersist: load segment: nil snapshot registry")
 	}
 	if load.Access == "" {
 		load.Access = AccessFile
 	}
 	if load.Access != AccessFile && load.Access != AccessMmap {
-		return nil, fmt.Errorf("fts/persistence: load segment: unsupported access mode %q", load.Access)
+		return nil, fmt.Errorf("ftspersist: load segment: unsupported access mode %q", load.Access)
 	}
 
 	dataDir, generation, err := resolveSegmentDataDir(paths.Dir)
@@ -273,39 +275,39 @@ func loadSegmentData(paths SegmentPaths, load SegmentLoadOptions) (*loadedSegmen
 	manifestPath := filepath.Join(dataDir, segmentManifestFile)
 	manifestBytes, err := readFileLimited(manifestPath, load.MaxManifestBytes, defaultMaxManifestBytes)
 	if err != nil {
-		return nil, fmt.Errorf("fts/persistence: load segment manifest %q: %w", manifestPath, err)
+		return nil, fmt.Errorf("ftspersist: load segment manifest %q: %w", manifestPath, err)
 	}
 	var manifest segmentManifest
 	if err := gob.NewDecoder(bytes.NewReader(manifestBytes)).Decode(&manifest); err != nil {
-		return nil, fmt.Errorf("fts/persistence: decode segment manifest: %w", err)
+		return nil, fmt.Errorf("ftspersist: decode segment manifest: %w", err)
 	}
 	if manifest.Version != segmentManifestVersion {
 		if manifest.Version > 0 && manifest.Version < segmentManifestVersion {
 			if manifest.Version == segmentManifestVersion-1 {
-				return nil, fmt.Errorf("fts/persistence: load segment: legacy manifest version %d uses analyzer metadata: %w", manifest.Version, fts.ErrPersistenceRebuildRequired)
+				return nil, fmt.Errorf("ftspersist: load segment: legacy manifest version %d uses analyzer metadata: %w", manifest.Version, fts.ErrPersistenceRebuildRequired)
 			}
-			return nil, fmt.Errorf("fts/persistence: load segment: legacy manifest version %d: %w", manifest.Version, fts.ErrPersistenceRebuildRequired)
+			return nil, fmt.Errorf("ftspersist: load segment: legacy manifest version %d: %w", manifest.Version, fts.ErrPersistenceRebuildRequired)
 		}
-		return nil, fmt.Errorf("fts/persistence: load segment: unsupported manifest version %d", manifest.Version)
+		return nil, fmt.Errorf("ftspersist: load segment: unsupported manifest version %d", manifest.Version)
 	}
 	if len(manifest.Fields) == 0 && !manifest.MultiField {
-		return nil, fmt.Errorf("fts/persistence: load segment: manifest has no fields")
+		return nil, fmt.Errorf("ftspersist: load segment: manifest has no fields")
 	}
 	seenFields := make(map[string]struct{}, len(manifest.Fields))
 	seenFiles := make(map[string]struct{}, len(manifest.Fields))
 	for _, field := range manifest.Fields {
 		if field.FieldName == "" {
-			return nil, fmt.Errorf("fts/persistence: load segment: empty field name in manifest")
+			return nil, fmt.Errorf("ftspersist: load segment: empty field name in manifest")
 		}
 		if _, exists := seenFields[field.FieldName]; exists {
-			return nil, fmt.Errorf("fts/persistence: load segment: duplicate field %q", field.FieldName)
+			return nil, fmt.Errorf("ftspersist: load segment: duplicate field %q", field.FieldName)
 		}
 		seenFields[field.FieldName] = struct{}{}
 		if err := validateSegmentFileName(field.FileName); err != nil {
-			return nil, fmt.Errorf("fts/persistence: load segment: invalid file for field %q: %w", field.FieldName, err)
+			return nil, fmt.Errorf("ftspersist: load segment: invalid file for field %q: %w", field.FieldName, err)
 		}
 		if _, exists := seenFiles[field.FileName]; exists {
-			return nil, fmt.Errorf("fts/persistence: load segment: duplicate file %q", field.FileName)
+			return nil, fmt.Errorf("ftspersist: load segment: duplicate file %q", field.FileName)
 		}
 		seenFiles[field.FileName] = struct{}{}
 	}
@@ -314,14 +316,14 @@ func loadSegmentData(paths SegmentPaths, load SegmentLoadOptions) (*loadedSegmen
 		fieldNames = append(fieldNames, field.FieldName)
 	}
 	if err := fts.ValidatePipelineFields(fieldNames, manifest.Pipelines); err != nil {
-		return nil, fmt.Errorf("fts/persistence: load segment: %w", err)
+		return nil, fmt.Errorf("ftspersist: load segment: %w", err)
 	}
 	if manifest.Filter != nil {
 		if manifest.Filter.FilterName == "" {
-			return nil, fmt.Errorf("fts/persistence: load segment: empty filter name")
+			return nil, fmt.Errorf("ftspersist: load segment: empty filter name")
 		}
 		if err := validateSegmentFileName(manifest.Filter.FileName); err != nil {
-			return nil, fmt.Errorf("fts/persistence: load segment: invalid filter file: %w", err)
+			return nil, fmt.Errorf("ftspersist: load segment: invalid filter file: %w", err)
 		}
 	}
 
@@ -329,7 +331,7 @@ func loadSegmentData(paths SegmentPaths, load SegmentLoadOptions) (*loadedSegmen
 		Fields:          make(map[string]*ftse.Reader, len(manifest.Fields)),
 		MultiField:      manifest.MultiField,
 		CollectionStats: manifest.CollectionStats,
-		Registry:        append([]fts.DocID(nil), manifest.Registry...),
+		Registry:        append([]document.ID(nil), manifest.Registry...),
 		Tombstones:      append([]uint64(nil), manifest.Tombstones...),
 		Pipelines:       clonePipelineDescriptors(manifest.Pipelines),
 		KeyGenerator:    cloneKeyGeneratorDescriptor(manifest.KeyGenerator),
@@ -347,8 +349,8 @@ func loadSegmentData(paths SegmentPaths, load SegmentLoadOptions) (*loadedSegmen
 			if err != nil {
 				closeErr := closeAllReverse(closers)
 				return nil, errors.Join(
-					fmt.Errorf("fts/persistence: load segment field %q from %q: %w", field.FieldName, segmentPath, err),
-					wrapError(closeErr, "fts/persistence: clean up opened segment fields"),
+					fmt.Errorf("ftspersist: load segment field %q from %q: %w", field.FieldName, segmentPath, err),
+					wrapError(closeErr, "ftspersist: clean up opened segment fields"),
 				)
 			}
 			reader = fileReader.Reader
@@ -358,8 +360,8 @@ func loadSegmentData(paths SegmentPaths, load SegmentLoadOptions) (*loadedSegmen
 			if err != nil {
 				closeErr := closeAllReverse(closers)
 				return nil, errors.Join(
-					fmt.Errorf("fts/persistence: load segment field %q from %q: %w", field.FieldName, segmentPath, err),
-					wrapError(closeErr, "fts/persistence: clean up opened segment fields"),
+					fmt.Errorf("ftspersist: load segment field %q from %q: %w", field.FieldName, segmentPath, err),
+					wrapError(closeErr, "ftspersist: clean up opened segment fields"),
 				)
 			}
 			reader = mapped.Reader
@@ -379,7 +381,7 @@ func loadSegmentData(paths SegmentPaths, load SegmentLoadOptions) (*loadedSegmen
 		filterFile, err := os.Open(filterPath)
 		if err != nil {
 			return nil, errors.Join(
-				fmt.Errorf("fts/persistence: load segment filter %q: %w", filterPath, err),
+				fmt.Errorf("ftspersist: load segment filter %q: %w", filterPath, err),
 				loaded.Close(),
 			)
 		}
@@ -392,17 +394,17 @@ func loadSegmentData(paths SegmentPaths, load SegmentLoadOptions) (*loadedSegmen
 			closeErr := filterFile.Close()
 			cleanupErr := loaded.Close()
 			if statErr != nil {
-				return nil, errors.Join(fmt.Errorf("fts/persistence: stat segment filter %q: %w", filterPath, statErr), closeErr, cleanupErr)
+				return nil, errors.Join(fmt.Errorf("ftspersist: stat segment filter %q: %w", filterPath, statErr), closeErr, cleanupErr)
 			}
-			return nil, errors.Join(fmt.Errorf("fts/persistence: segment filter %q size %d exceeds limit %d", filterPath, info.Size(), maxFilterBytes), closeErr, cleanupErr)
+			return nil, errors.Join(fmt.Errorf("ftspersist: segment filter %q size %d exceeds limit %d", filterPath, info.Size(), maxFilterBytes), closeErr, cleanupErr)
 		}
 		loadedFilter, loadErr := load.Registry.LoadFilterSnapshot(io.LimitReader(filterFile, maxFilterBytes+1))
 		closeErr := filterFile.Close()
 		if loadErr != nil || closeErr != nil {
 			cleanupErr := loaded.Close()
 			return nil, errors.Join(
-				wrapError(loadErr, "fts/persistence: decode segment filter %q", filterPath),
-				wrapError(closeErr, "fts/persistence: close segment filter %q", filterPath),
+				wrapError(loadErr, "ftspersist: decode segment filter %q", filterPath),
+				wrapError(closeErr, "ftspersist: close segment filter %q", filterPath),
 				cleanupErr,
 			)
 		}
@@ -431,7 +433,7 @@ func readCurrentSegmentGeneration(root string) (string, bool, error) {
 		return "", false, nil
 	}
 	if err != nil {
-		return "", false, fmt.Errorf("fts/persistence: read segment generation: %w", err)
+		return "", false, fmt.Errorf("ftspersist: read segment generation: %w", err)
 	}
 	generation := strings.TrimSpace(string(data))
 	if generation == "" || filepath.Base(generation) != generation || !strings.HasPrefix(generation, "generation-") {
@@ -495,7 +497,7 @@ func validateSegmentFileName(fileName string) error {
 
 func restoreSegmentService(loaded *loadedSegment, keyGen fts.KeyGenerator, opts ...*fts.Option) (*fts.Service, error) {
 	if loaded == nil {
-		return nil, fmt.Errorf("fts/persistence: restore segment service: nil segment")
+		return nil, fmt.Errorf("ftspersist: restore segment service: nil segment")
 	}
 	indexes := make(map[string]fts.Index, len(loaded.Fields))
 	for fieldName, reader := range loaded.Fields {
@@ -512,7 +514,7 @@ func restoreSegmentService(loaded *loadedSegment, keyGen fts.KeyGenerator, opts 
 		KeyGenerator:    loaded.KeyGenerator,
 	}, keyGen, opts...)
 	if err != nil {
-		return nil, fmt.Errorf("fts/persistence: restore segment service: %w", err)
+		return nil, fmt.Errorf("ftspersist: restore segment service: %w", err)
 	}
 	return service, nil
 }
@@ -530,17 +532,17 @@ func clonePipelineDescriptors(descriptors map[string]fts.PipelineDescriptor) map
 
 func LoadSegment(paths SegmentPaths, keyGen fts.KeyGenerator, load SegmentLoadOptions, opts ...*fts.Option) (*LoadedService, error) {
 	if paths.Dir == "" {
-		return nil, fmt.Errorf("fts/persistence: load segment: empty dir")
+		return nil, fmt.Errorf("ftspersist: load segment: empty dir")
 	}
 	if load.Registry == nil {
-		return nil, fmt.Errorf("fts/persistence: load segment: nil snapshot registry")
+		return nil, fmt.Errorf("ftspersist: load segment: nil snapshot registry")
 	}
 	if load.Access != "" && load.Access != AccessFile && load.Access != AccessMmap {
-		return nil, fmt.Errorf("fts/persistence: load segment: unsupported access mode %q", load.Access)
+		return nil, fmt.Errorf("ftspersist: load segment: unsupported access mode %q", load.Access)
 	}
 	rootLock, _, err := fsio.AcquireFileLock(filepath.Join(paths.Dir, segmentLockFile), fsio.LockOptions{Create: true, Shared: true})
 	if err != nil {
-		return nil, fmt.Errorf("fts/persistence: load segment: lock root: %w", err)
+		return nil, fmt.Errorf("ftspersist: load segment: lock root: %w", err)
 	}
 	loadedSegment, err := loadSegmentData(paths, load)
 	if err != nil {
@@ -557,7 +559,7 @@ func LoadSegment(paths SegmentPaths, keyGen fts.KeyGenerator, load SegmentLoadOp
 			closeErr := loadedSegment.Close()
 			lockErr := rootLock.Close()
 			return nil, errors.Join(
-				fmt.Errorf("fts/persistence: load segment: lease generation: %w", err),
+				fmt.Errorf("ftspersist: load segment: lease generation: %w", err),
 				closeErr,
 				lockErr,
 			)
@@ -574,7 +576,7 @@ func LoadSegment(paths SegmentPaths, keyGen fts.KeyGenerator, load SegmentLoadOp
 	rootLockErr := rootLock.Close()
 	if rootLockErr != nil {
 		return nil, errors.Join(
-			fmt.Errorf("fts/persistence: load segment: unlock root: %w", rootLockErr),
+			fmt.Errorf("ftspersist: load segment: unlock root: %w", rootLockErr),
 			loadedSegment.Close(),
 		)
 	}
@@ -587,7 +589,7 @@ func LoadSegment(paths SegmentPaths, keyGen fts.KeyGenerator, load SegmentLoadOp
 }
 
 func segmentFieldFileName(fieldName string) string {
-	if fieldName == "" || fieldName == fts.DefaultField {
+	if fieldName == "" || fieldName == document.DefaultField {
 		return "_default.ftse.fidx"
 	}
 	return url.PathEscape(fieldName) + ".ftse.fidx"

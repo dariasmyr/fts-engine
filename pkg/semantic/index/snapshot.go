@@ -31,48 +31,9 @@ func (s Snapshot) Metadata() IndexMetadata {
 	return IndexMetadata{Revision: s.Revision, Segments: segments}
 }
 
-// Snapshot returns the committed state, rejecting pending mutations. Physical
-// indexes are shared; rows and liveness are detached from the searchable view.
-func (i *Index) Snapshot(ctx context.Context) (Snapshot, error) {
-	if ctx == nil {
-		return Snapshot{}, vector.ErrNilContext
-	}
-	if err := ctx.Err(); err != nil {
-		return Snapshot{}, err
-	}
-	i.stateMu.RLock()
-	// Validation boundary: a standalone save never changes search visibility.
-	// It therefore rejects state that still requires Commit.
-	if !i.pending.empty() || i.version != i.view.version {
-		i.stateMu.RUnlock()
-		return Snapshot{}, ErrPendingMutations
-	}
-
-	view := i.view
-	config := i.config
-	version := i.version
-	maxAllocatedVectorID := i.maxAllocatedVectorID
-	nextSegmentID := i.nextSegmentID
-	i.stateMu.RUnlock()
-
-	return snapshotRevision(
-		ctx,
-		i.id,
-		config,
-		version,
-		maxAllocatedVectorID,
-		nextSegmentID,
-		view,
-	)
-}
-
 func snapshotRevision(
 	ctx context.Context,
-	id IndexID,
-	config Config,
-	version IndexVersion,
-	maxAllocatedVectorID VectorID,
-	nextSegmentID SegmentID,
+	revision Revision,
 	view *IndexView,
 ) (Snapshot, error) {
 	segments := make([]SegmentSnapshot, len(view.segments))
@@ -89,13 +50,7 @@ func snapshotRevision(
 		}}
 	}
 
-	return Snapshot{
-		Revision: Revision{
-			ID: id, Config: config, IndexVersion: version,
-			MaxAllocatedVectorID: maxAllocatedVectorID, NextSegmentID: nextSegmentID,
-		},
-		Segments: segments,
-	}, nil
+	return Snapshot{Revision: revision, Segments: segments}, nil
 }
 
 // Restore reconstructs a writable index from a snapshot. It validates the

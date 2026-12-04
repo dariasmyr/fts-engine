@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 )
 
 func TestCompactSelectedReusesUnselectedSegments(t *testing.T) {
@@ -27,7 +27,7 @@ func TestCompactSelectedReusesUnselectedSegments(t *testing.T) {
 	}
 	// Select by ID, but build and place the replacement in VectorID order.
 	selected := []SegmentID{snapshot.Segments[4].ID, snapshot.Segments[3].ID}
-	if err := idx.Compact(ctx, CompactOptions{SegmentIDs: selected}); err != nil {
+	if _, err := idx.Compact(ctx, CompactOptions{SegmentIDs: selected}); err != nil {
 		t.Fatal(err)
 	}
 	after, err := idx.Snapshot(ctx)
@@ -86,10 +86,10 @@ func TestCompactSelectedReusesUnselectedSegments(t *testing.T) {
 
 	// The replacement has a larger ID than the segments after it. Another
 	// selection must therefore follow view order, not numeric segment IDs.
-	if err := idx.Compact(ctx, CompactOptions{SegmentIDs: []SegmentID{after.Segments[4].ID, after.Segments[3].ID}}); err != nil {
+	if _, err := idx.Compact(ctx, CompactOptions{SegmentIDs: []SegmentID{after.Segments[4].ID, after.Segments[3].ID}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := idx.Compact(ctx); err != nil {
+	if _, err := idx.Compact(ctx, CompactOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if stats := idx.Statistics(); stats.Segments != 1 || stats.PhysicalVectors != 9 || stats.LiveVectors != 9 {
@@ -114,26 +114,26 @@ func TestCompactSelectionValidation(t *testing.T) {
 		{name: "nonadjacent", ids: []SegmentID{1, 3}, want: ErrInvalidSegment},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if err := idx.Compact(ctx, CompactOptions{SegmentIDs: tt.ids}); !errors.Is(err, tt.want) || idx.View() != base {
+			if _, err := idx.Compact(ctx, CompactOptions{SegmentIDs: tt.ids}); !errors.Is(err, tt.want) || idx.View() != base {
 				t.Fatalf("compact(%v) = %v, want %v and unchanged view", tt.ids, err, tt.want)
 			}
 		})
 	}
-	if err := idx.Compact(ctx, CompactOptions{}, CompactOptions{}); !errors.Is(err, ErrInvalidConfig) || idx.View() != base {
-		t.Fatalf("multiple options = %v, want invalid config and unchanged view", err)
+	if _, err := idx.Compact(ctx, CompactOptions{Policy: &CompactionPolicy{}, SegmentIDs: []SegmentID{}}); !errors.Is(err, ErrInvalidConfig) || idx.View() != base {
+		t.Fatalf("mixed manual and policy options = %v, want invalid config and unchanged view", err)
 	}
 	plan, err := planCompaction(ctx, base, []SegmentID{1, 2})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := idx.Compact(ctx, CompactOptions{SegmentIDs: []SegmentID{1, 2}}); err != nil {
+	if _, err := idx.Compact(ctx, CompactOptions{SegmentIDs: []SegmentID{1, 2}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, _, err := compactView(ctx, idx.View(), idx.locations, plan, idx.nextSegmentID, idx.config.hnswConfig()); !errors.Is(err, ErrInternalState) {
 		t.Fatalf("executor accepted stale plan: %v", err)
 	}
 	addTestDocument(t, idx, "pending", testChunk("pending", "chunk", 10, 0))
-	if err := idx.Compact(ctx, CompactOptions{SegmentIDs: []SegmentID{3}}); !errors.Is(err, ErrPendingMutations) {
+	if _, err := idx.Compact(ctx, CompactOptions{SegmentIDs: []SegmentID{3}}); !errors.Is(err, ErrPendingMutations) {
 		t.Fatalf("compact with pending mutations = %v", err)
 	}
 }
@@ -142,7 +142,7 @@ func TestCompactAllStaleSelectionDoesNotConsumeID(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	idx := compactionTestIndex(t, 3)
-	for _, id := range []fts.DocID{"doc-00", "doc-01"} {
+	for _, id := range []document.ID{"doc-00", "doc-01"} {
 		if err := idx.DeleteDocument(ctx, id); err != nil {
 			t.Fatal(err)
 		}
@@ -158,10 +158,10 @@ func TestCompactAllStaleSelectionDoesNotConsumeID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := idx.Compact(ctx); !errors.Is(err, ErrSegmentIDExhausted) {
+	if _, err := idx.Compact(ctx, CompactOptions{}); !errors.Is(err, ErrSegmentIDExhausted) {
 		t.Fatalf("full compact at ID exhaustion = %v", err)
 	}
-	if err := idx.Compact(ctx, CompactOptions{SegmentIDs: []SegmentID{1, 2}}); err != nil {
+	if _, err := idx.Compact(ctx, CompactOptions{SegmentIDs: []SegmentID{1, 2}}); err != nil {
 		t.Fatal(err)
 	}
 	if idx.nextSegmentID != snapshot.Revision.NextSegmentID || len(idx.View().segments) != 1 ||
@@ -176,7 +176,7 @@ func TestCompactCancellationBeforePublication(t *testing.T) {
 	base, nextID := idx.View(), idx.nextSegmentID
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := idx.Compact(ctx, CompactOptions{SegmentIDs: []SegmentID{1, 2}}); !errors.Is(err, context.Canceled) {
+	if _, err := idx.Compact(ctx, CompactOptions{SegmentIDs: []SegmentID{1, 2}}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled compaction = %v", err)
 	}
 	plan, err := planCompaction(t.Context(), base, []SegmentID{1, 2})
@@ -201,7 +201,7 @@ func TestCompactPublicationCallback(t *testing.T) {
 		SegmentIDs:    ids,
 		BeforePublish: func(Snapshot) error { return want },
 	}
-	if err := idx.Compact(t.Context(), options); !errors.Is(err, want) || idx.View() != base || idx.nextSegmentID != nextID {
+	if _, err := idx.Compact(t.Context(), options); !errors.Is(err, want) || idx.View() != base || idx.nextSegmentID != nextID {
 		t.Fatalf("failed callback published compaction: %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -214,7 +214,7 @@ func TestCompactPublicationCallback(t *testing.T) {
 		cancel()
 		return nil // An accepted candidate must publish even on cancellation.
 	}
-	if err := idx.Compact(ctx, options); err != nil || idx.View() == base || idx.nextSegmentID != nextID+1 {
+	if _, err := idx.Compact(ctx, options); err != nil || idx.View() == base || idx.nextSegmentID != nextID+1 {
 		t.Fatalf("accepted callback did not publish compaction: %v", err)
 	}
 }
@@ -228,7 +228,7 @@ func compactionTestIndex(t *testing.T, segments int) *Index {
 		t.Fatal(err)
 	}
 	for i := range segments {
-		id := fts.DocID(fmt.Sprintf("doc-%02d", i))
+		id := document.ID(fmt.Sprintf("doc-%02d", i))
 		addTestDocument(t, idx, id, testChunk(id, "chunk", float32(i), float32(math.Copysign(0, -1))))
 		mustCommit(t, idx)
 	}

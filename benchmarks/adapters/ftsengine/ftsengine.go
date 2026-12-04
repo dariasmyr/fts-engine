@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 	ftspersist "github.com/dariasmyr/fts-engine/v2/pkg/fts/persistence"
 	"github.com/dariasmyr/fts-engine/v2/pkg/ftsbuiltin"
@@ -116,10 +118,10 @@ func (a *Adapter) Open(_ context.Context, dir string) error {
 
 func (a *Adapter) Index(ctx context.Context, docs []harness.Document) error {
 	for _, doc := range docs {
-		if err := a.svc.Index(ctx, fts.Document{
-			ID: fts.DocID(doc.ID),
-			Fields: map[string]fts.FieldData{
-				fts.DefaultField: {Text: doc.Body},
+		if err := a.svc.Index(ctx, document.Document{
+			ID: document.ID(doc.ID),
+			Fields: map[string]document.FieldData{
+				document.DefaultField: {Text: doc.Body},
 			},
 		}); err != nil {
 			return fmt.Errorf("index %q: %w", doc.ID, err)

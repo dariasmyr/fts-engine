@@ -2,7 +2,8 @@ package statecodec
 
 import (
 	"github.com/dariasmyr/fts-engine/v2/internal/binio/record"
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 )
 
@@ -16,5 +17,5 @@ func encodeRef(e *record.Output, ref index.Ref, maxString int) {
 }
 
 func decodeRef(d *record.Input) index.Ref {
-	return index.Ref{ID: index.ChunkID(d.ReadString()), DocID: fts.DocID(d.ReadString()), Field: d.ReadString(), Ordinal: d.ReadUint32(), StartByte: d.ReadUint64(), EndByte: d.ReadUint64()}
+	return index.Ref{ID: index.ChunkID(d.ReadString()), DocID: document.ID(d.ReadString()), Field: d.ReadString(), Ordinal: d.ReadUint32(), StartByte: d.ReadUint64(), EndByte: d.ReadUint64()}
 }

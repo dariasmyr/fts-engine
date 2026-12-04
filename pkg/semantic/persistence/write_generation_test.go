@@ -9,7 +9,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
@@ -50,7 +51,7 @@ func TestSegmentReuseAcrossDivergedStorageCopies(t *testing.T) {
 		t.Fatalf("branches did not reach the same generation ID: %d and %d", otherNext.ID, second.ID)
 	}
 
-	// The number matches, but the matrix and graph hashes do not. Branch A's
+	// The number matches, but the vector and graph file hashes do not. Branch A's
 	// new segment is not yet present in the copy.
 	if _, err := Save(ctx, copyRoot, base, SaveOptions{ExpectedCurrentGeneration: &second}); err != nil {
 		t.Fatal(err)
@@ -109,9 +110,9 @@ func TestSaveDoesNotReuseDifferentGraphForSameVectors(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
 	idx := newTestIndex(t)
-	for i, doc := range []fts.DocID{"a", "b", "c"} {
+	for i, doc := range []document.ID{"a", "b", "c"} {
 		if err := idx.AddDocument(ctx, doc, []index.ChunkEmbedding{{
-			Ref:       index.Ref{ID: index.ChunkID(doc), DocID: doc, Field: fts.DefaultField, EndByte: 1},
+			Ref:       index.Ref{ID: index.ChunkID(doc), DocID: doc, Field: document.DefaultField, EndByte: 1},
 			Embedding: []float32{float32(i), 2},
 		}}); err != nil {
 			t.Fatal(err)

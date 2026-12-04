@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
@@ -24,13 +26,13 @@ type Service struct {
 
 // DocumentEncoder prepares source documents for indexing.
 type DocumentEncoder interface {
-	EncodeDocument(context.Context, fts.Document) ([]index.ChunkEmbedding, error)
+	EncodeDocument(context.Context, document.Document) ([]index.ChunkEmbedding, error)
 }
 
 // QueryEncoder prepares text and document queries for search.
 type QueryEncoder interface {
 	EncodeQuery(context.Context, string) ([][]float32, error)
-	EncodeQueryDocument(context.Context, fts.Document) ([][]float32, error)
+	EncodeQueryDocument(context.Context, document.Document) ([][]float32, error)
 }
 
 // New constructs a model-backed service with the built-in chunk splitter.
@@ -148,7 +150,7 @@ func (s *Service) Config() (Config, bool) {
 
 // DocumentIDs returns each document in the committed semantic view exactly
 // once. Pending mutations are intentionally excluded. The order is unspecified.
-func (s *Service) DocumentIDs(ctx context.Context) ([]fts.DocID, error) {
+func (s *Service) DocumentIDs(ctx context.Context) ([]document.ID, error) {
 	return s.index.DocumentIDs(ctx)
 }
 
@@ -171,68 +173,53 @@ func (s *Service) Snapshot(ctx context.Context) (index.Snapshot, error) {
 // Changes become searchable after Commit.
 func (s *Service) AddDocument(
 	ctx context.Context,
-	document fts.Document,
+	doc document.Document,
 ) error {
-	batch, err := s.encodeDocument(ctx, document)
+	batch, err := s.encodeDocument(ctx, doc)
 	if err != nil {
 		return err
 	}
 
-	return s.index.AddDocument(ctx, document.ID, batch)
+	return s.index.AddDocument(ctx, doc.ID, batch)
 }
 
 // ReplaceDocument encodes and stages a replacement document.
 // Changes become searchable after Commit.
 func (s *Service) ReplaceDocument(
 	ctx context.Context,
-	document fts.Document,
+	doc document.Document,
 ) error {
-	batch, err := s.encodeDocument(ctx, document)
+	batch, err := s.encodeDocument(ctx, doc)
 	if err != nil {
 		return err
 	}
 
-	return s.index.ReplaceDocument(ctx, document.ID, batch)
+	return s.index.ReplaceDocument(ctx, doc.ID, batch)
 }
 
-func (s *Service) encodeDocument(ctx context.Context, document fts.Document) ([]index.ChunkEmbedding, error) {
+func (s *Service) encodeDocument(ctx context.Context, doc document.Document) ([]index.ChunkEmbedding, error) {
 	if ctx == nil {
 		return nil, vector.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return s.documentEncoder.EncodeDocument(ctx, document)
+	return s.documentEncoder.EncodeDocument(ctx, doc)
 }
 
 // DeleteDocument stages deletion of an indexed document.
 func (s *Service) DeleteDocument(
 	ctx context.Context,
-	docID fts.DocID,
+	docID document.ID,
 ) error {
 	return s.index.DeleteDocument(ctx, docID)
 }
 
-// SearchDocuments encodes the query document and searches
-// the committed semantic view.
-func (s *Service) SearchDocuments(
-	ctx context.Context,
-	query fts.Document,
-	maxResultCount int,
-) (index.DocumentSearchResult, error) {
-	return s.SearchDocumentsWithConfig(
-		ctx,
-		query,
-		maxResultCount,
-		index.QueryConfig{},
-	)
-}
-
-// SearchDocumentsWithConfig encodes the query and searches with explicit
+// SearchDocument encodes the query and searches with explicit
 // request-local query configuration.
-func (s *Service) SearchDocumentsWithConfig(
+func (s *Service) SearchDocument(
 	ctx context.Context,
-	query fts.Document,
+	query document.Document,
 	maxResultCount int,
 	config index.QueryConfig,
 ) (index.DocumentSearchResult, error) {
@@ -253,18 +240,9 @@ func (s *Service) SearchDocumentsWithConfig(
 	)
 }
 
-// Search embeds one text query and searches the committed semantic view.
-func (s *Service) Search(
-	ctx context.Context,
-	query string,
-	maxResultCount int,
-) (index.DocumentSearchResult, error) {
-	return s.SearchWithConfig(ctx, query, maxResultCount, index.QueryConfig{})
-}
-
-// SearchWithConfig searches one text query with explicit request-local query
+// Search searches one text query with explicit request-local query
 // configuration.
-func (s *Service) SearchWithConfig(
+func (s *Service) Search(
 	ctx context.Context,
 	query string,
 	maxResultCount int,
@@ -288,20 +266,26 @@ func (s *Service) Commit(ctx context.Context, beforePublish ...index.BeforePubli
 	return s.index.Commit(ctx, beforePublish...)
 }
 
+// PrepareCommit prepares a service revision for external persistence without
+// exposing the mutable index. The caller must defer Close on success.
+func (s *Service) PrepareCommit(ctx context.Context) (index.PreparedChange, error) {
+	return s.index.PrepareCommit(ctx)
+}
+
 // Compact compacts committed segments in memory, using the same options as
 // [index.Index.Compact]. Pending mutations must be committed first.
-func (s *Service) Compact(ctx context.Context, options ...index.CompactOptions) error {
-	return s.index.Compact(ctx, options...)
+func (s *Service) Compact(ctx context.Context, options index.CompactOptions) (index.CompactionSelection, error) {
+	return s.index.Compact(ctx, options)
 }
 
-// RecommendCompaction estimates maintenance work on the committed index.
-func (s *Service) RecommendCompaction(ctx context.Context, policy index.CompactionPolicy) (index.CompactionRecommendation, error) {
-	return s.index.RecommendCompaction(ctx, policy)
+// PrepareCompaction follows Index.PrepareCompaction without exposing the writable index.
+func (s *Service) PrepareCompaction(ctx context.Context, options index.CompactOptions) (*index.PreparedChange, error) {
+	return s.index.PrepareCompaction(ctx, options)
 }
 
-// CompactIfNeeded runs one in-memory maintenance pass using policy.
-func (s *Service) CompactIfNeeded(ctx context.Context, policy index.CompactionPolicy) (index.CompactionRecommendation, error) {
-	return s.index.CompactIfNeeded(ctx, policy)
+// SelectCompaction previews maintenance on the committed index.
+func (s *Service) SelectCompaction(ctx context.Context, policy index.CompactionPolicy) (index.CompactionSelection, error) {
+	return s.index.SelectCompaction(ctx, policy)
 }
 
 // Statistics returns a snapshot of index counters.

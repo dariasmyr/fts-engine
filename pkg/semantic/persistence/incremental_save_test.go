@@ -6,7 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 )
 
@@ -14,7 +15,7 @@ func TestIncrementalSaveWritesOnlyNewSegmentFiles(t *testing.T) {
 	t.Parallel()
 	ctx, root := t.Context(), t.TempDir()
 	idx := newTestIndex(t)
-	for i, doc := range []fts.DocID{"deleted", "kept"} {
+	for i, doc := range []document.ID{"deleted", "kept"} {
 		if err := stageTestDocument(ctx, idx, doc, []float32{float32(i + 1), 2}); err != nil {
 			t.Fatal(err)
 		}
@@ -54,10 +55,10 @@ func TestIncrementalSaveWritesOnlyNewSegmentFiles(t *testing.T) {
 		}
 		return nil
 	}, nil)
-	readCurrent := func() generationDescriptor {
+	readCurrent := func() storedGeneration {
 		t.Helper()
-		result, err := withOperationResult(root, existing, cfg, func(op *operation) (generationDescriptor, error) {
-			return op.readCurrentGeneration(ctx)
+		result, err := withLockedDirectory(root, requireExisting, cfg, func(op *lockedDirectory) (storedGeneration, error) {
+			return readCurrentGeneration(ctx, op.layout, op.limits)
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -68,7 +69,7 @@ func TestIncrementalSaveWritesOnlyNewSegmentFiles(t *testing.T) {
 	if len(first.manifest.Segments) != 1 {
 		t.Fatalf("initial segment count = %d, want 1", len(first.manifest.Segments))
 	}
-	current, err = saveCommitted(ctx, root, idx.Snapshot, nil, current, cfg)
+	current, err = saveSnapshot(ctx, root, testSnapshot(t, ctx, idx), nil, current, cfg)
 	if err != nil || writes != 0 || graphWrites != 0 || reuses != 1 {
 		t.Fatalf("unchanged save: %v, vector writes=%d, graph writes=%d, reuses=%d", err, writes, graphWrites, reuses)
 	}
@@ -81,7 +82,7 @@ func TestIncrementalSaveWritesOnlyNewSegmentFiles(t *testing.T) {
 	if err := idx.DeleteDocument(ctx, "deleted"); err != nil {
 		t.Fatal(err)
 	}
-	current, err = commitAndSave(ctx, root, idx.Commit, nil, current, cfg)
+	current, err = commitWithCheckpoints(ctx, root, idx, current, cfg)
 	if err != nil || writes != 0 || graphWrites != 0 || reuses != 2 {
 		t.Fatalf("liveness-only save: %v, vector writes=%d, graph writes=%d, reuses=%d", err, writes, graphWrites, reuses)
 	}
@@ -94,7 +95,7 @@ func TestIncrementalSaveWritesOnlyNewSegmentFiles(t *testing.T) {
 	if err := stageTestDocument(ctx, idx, "new", []float32{7, 8}); err != nil {
 		t.Fatal(err)
 	}
-	current, err = commitAndSave(ctx, root, idx.Commit, nil, current, cfg)
+	current, err = commitWithCheckpoints(ctx, root, idx, current, cfg)
 	if err != nil || writes != 1 || graphWrites != 1 || reuses != 3 {
 		t.Fatalf("save with one new segment: %v, vector writes=%d, graph writes=%d, reuses=%d", err, writes, graphWrites, reuses)
 	}
@@ -156,7 +157,7 @@ func TestIncrementalSaveRejectsReuseFailureBeforePublication(t *testing.T) {
 				}
 				return nil
 			}, nil)
-			if next, err := saveCommitted(ctx, root, idx.Snapshot, nil, current, cfg); !errors.Is(err, tt.want) || next != (Generation{}) {
+			if next, err := saveSnapshot(ctx, root, testSnapshot(t, ctx, idx), nil, current, cfg); !errors.Is(err, tt.want) || next != (Generation{}) {
 				t.Fatalf("save = %+v, %v; want %v", next, err, tt.want)
 			}
 			after, err := readTestCurrent(ctx, root, cfg)

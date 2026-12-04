@@ -24,7 +24,7 @@ func BenchmarkSearchWorkspacePool(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				workspace := pool.acquire()
-				workspace.resetSearch(test.nodes, 384, test.visitLimit, 64)
+				workspace.resetSearch(test.nodes, test.visitLimit, 64)
 				retainedBytes = benchmarkWorkspaceRetainedBytes(workspace)
 				pool.release(workspace)
 			}
@@ -40,7 +40,6 @@ func benchmarkWorkspaceRetainedBytes(workspace *searchWorkspace) uintptr {
 		uintptr(cap(workspace.nodes.seenEpoch))*unsafe.Sizeof(uint32(0)) +
 		uintptr(cap(workspace.scoredNodes))*unsafe.Sizeof(nodeOrdinal(0)) +
 		uintptr(cap(workspace.queryBuffer))*unsafe.Sizeof(float32(0)) +
-		uintptr(cap(workspace.vector))*unsafe.Sizeof(float32(0)) +
 		uintptr(cap(workspace.frontier))*unsafe.Sizeof(candidate{}) +
 		uintptr(cap(workspace.results))*unsafe.Sizeof(candidate{})
 }

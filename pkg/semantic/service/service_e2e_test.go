@@ -8,9 +8,13 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding/ollama"
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 )
 
@@ -84,18 +88,18 @@ func TestDocumentPipelineFromProviderToSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, document := range []fts.Document{
-		{ID: "hotel", Fields: map[string]fts.FieldData{"body": {Text: "A quiet hotel near a river."}}},
-		{ID: "shipping", Fields: map[string]fts.FieldData{"body": {Text: "Cargo shipping on European rivers."}}},
+	for _, doc := range []document.Document{
+		{ID: "hotel", Fields: map[string]document.FieldData{"body": {Text: "A quiet hotel near a river."}}},
+		{ID: "shipping", Fields: map[string]document.FieldData{"body": {Text: "Cargo shipping on European rivers."}}},
 	} {
-		if err := service.AddDocument(t.Context(), document); err != nil {
+		if err := service.AddDocument(t.Context(), doc); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := service.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	result, err := service.Search(t.Context(), "hotel by a river", 1)
+	result, err := service.Search(t.Context(), "hotel by a river", 1, index.QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}

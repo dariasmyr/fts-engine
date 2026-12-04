@@ -4,6 +4,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
+
 	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 )
@@ -31,7 +33,7 @@ func TestCommitAndSaveServiceRetriesStaleGeneration(t *testing.T) {
 	if _, err := semanticpersist.CommitAndSaveService(ctx, root, svc, first); !errors.Is(err, semanticpersist.ErrStaleGeneration) {
 		t.Fatalf("CommitAndSaveService() error = %v, want ErrStaleGeneration", err)
 	}
-	result, err := svc.Search(ctx, "beta", 2)
+	result, err := svc.Search(ctx, "beta", 2, index.QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}

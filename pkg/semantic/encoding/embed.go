@@ -4,16 +4,18 @@ import (
 	"context"
 	"fmt"
 	"math"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 )
 
-func (e *Pipeline) embedTexts(
+func embedTexts(
 	ctx context.Context,
-	inputs []string,
+	client embedding.Client, dimensions int, inputs []string,
 	prefix string,
 	limits InputLimits,
 ) ([][]float32, error) {
-	bytesPerVector := uint64(e.dimensions) * 4
-	if e.dimensions <= 0 || uint64(e.dimensions) > math.MaxUint64/4 ||
+	bytesPerVector := uint64(dimensions) * 4
+	if dimensions <= 0 || uint64(dimensions) > math.MaxUint64/4 ||
 		uint64(len(inputs)) > math.MaxUint64/bytesPerVector ||
 		uint64(len(inputs))*bytesPerVector > limits.MaxEmbeddingBytes {
 		return nil, fmt.Errorf(
@@ -32,7 +34,7 @@ func (e *Pipeline) embedTexts(
 			texts[i] = prefix + input
 		}
 	}
-	vectors, err := e.client.Embed(ctx, texts)
+	vectors, err := client.Embed(ctx, texts)
 	if err != nil {
 		return nil, err
 	}

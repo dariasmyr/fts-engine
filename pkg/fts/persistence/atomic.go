@@ -17,10 +17,10 @@ const (
 
 func saveAtomicWithOptions(path string, opts SaveOptions, write func(w io.Writer) error) error {
 	if path == "" {
-		return fmt.Errorf("fts/persistence: save atomic: empty path")
+		return fmt.Errorf("ftspersist: save atomic: empty path")
 	}
 	if write == nil {
-		return fmt.Errorf("fts/persistence: save atomic: nil writer callback")
+		return fmt.Errorf("ftspersist: save atomic: nil writer callback")
 	}
 
 	if opts.BufferSize <= 0 {
@@ -32,7 +32,7 @@ func saveAtomicWithOptions(path string, opts SaveOptions, write func(w io.Writer
 
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("fts/persistence: save atomic: mkdir %q: %w", dir, err)
+		return fmt.Errorf("ftspersist: save atomic: mkdir %q: %w", dir, err)
 	}
 
 	tmpPath, err := fsio.WriteTempFile(
@@ -46,16 +46,16 @@ func saveAtomicWithOptions(path string, opts SaveOptions, write func(w io.Writer
 		write,
 	)
 	if err != nil {
-		return fmt.Errorf("fts/persistence: save atomic: %w", err)
+		return fmt.Errorf("ftspersist: save atomic: %w", err)
 	}
 	defer os.Remove(tmpPath)
 
 	if err = os.Rename(tmpPath, path); err != nil {
-		return fmt.Errorf("fts/persistence: save atomic: rename temp file: %w", err)
+		return fmt.Errorf("ftspersist: save atomic: rename temp file: %w", err)
 	}
 	if opts.SyncFile {
 		if err = fsio.SyncDirectory(dir); err != nil {
-			return fmt.Errorf("fts/persistence: save atomic: sync directory %q: %w", dir, err)
+			return fmt.Errorf("ftspersist: save atomic: sync directory %q: %w", dir, err)
 		}
 	}
 

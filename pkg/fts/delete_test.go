@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 )
 
 type ordAwareMemoryIndex struct {
@@ -84,7 +86,7 @@ func (m *ordAwareMemoryIndex) SearchPositional(key string) ([]PositionalPosting,
 	return out, nil
 }
 
-func hasResultID(res *SearchResult, id DocID) bool {
+func hasResultID(res *SearchResult, id document.ID) bool {
 	for _, item := range res.Results {
 		if item.ID == id {
 			return true
@@ -97,7 +99,7 @@ func TestDeleteFiltersAllSearchPathsAndUpdatesStats(t *testing.T) {
 	svc := New(newOrdAwareMemoryIndex(), WordKeys, WithScorer(TFIDF()))
 	ctx := context.Background()
 	for _, doc := range []struct {
-		id      DocID
+		id      document.ID
 		content string
 	}{
 		{id: "doc-a", content: "alpha beta james doe barge"},
@@ -163,10 +165,10 @@ func TestDeleteFiltersAllSearchPathsAndUpdatesStats(t *testing.T) {
 	if got := svc.collection.TotalDocs(); got != 2 {
 		t.Fatalf("TotalDocs() after delete = %d, want 2", got)
 	}
-	if got := svc.collection.FieldDocCount(DefaultField); got != 2 {
+	if got := svc.collection.FieldDocCount(document.DefaultField); got != 2 {
 		t.Fatalf("FieldDocCount(default) after delete = %d, want 2", got)
 	}
-	if got := svc.collection.AvgDocLen(DefaultField); got != 3 {
+	if got := svc.collection.AvgDocLen(document.DefaultField); got != 3 {
 		t.Fatalf("AvgDocLen(default) after delete = %v, want 3", got)
 	}
 }
@@ -202,13 +204,13 @@ func TestUpdateDocumentReplacesMultiFieldDocument(t *testing.T) {
 	factory := func(name string) (MutableIndex, error) { return newOrdAwareMemoryIndex(), nil }
 	svc := NewMultiField(factory, WordKeys)
 	ctx := context.Background()
-	if err := svc.Index(ctx, Document{ID: "doc-a", Fields: map[string]FieldData{
+	if err := svc.Index(ctx, document.Document{ID: "doc-a", Fields: map[string]document.FieldData{
 		"title": {Text: "oldtitle"},
 		"body":  {Text: "oldbody"},
 	}}); err != nil {
 		t.Fatalf("Index(doc-a) error = %v", err)
 	}
-	if err := svc.Update(ctx, Document{ID: "doc-a", Fields: map[string]FieldData{
+	if err := svc.Update(ctx, document.Document{ID: "doc-a", Fields: map[string]document.FieldData{
 		"title": {Text: "newtitle"},
 		"body":  {Text: "newbody"},
 	}}); err != nil {

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 	"github.com/dariasmyr/fts-engine/v2/pkg/index/hamt"
 	"github.com/dariasmyr/fts-engine/v2/pkg/index/slicedradix"
@@ -36,7 +38,7 @@ func TestPropertyAndFastPathMatchesSetSemantics(t *testing.T) {
 				}
 
 				got := propertyIDSet(res)
-				want := make(map[fts.DocID]bool)
+				want := make(map[document.ID]bool)
 				for id, tokens := range corpus {
 					if propertyContains(tokens, a) && propertyContains(tokens, b) {
 						want[id] = true
@@ -73,7 +75,7 @@ func TestPropertyOrFastPathMatchesSetSemantics(t *testing.T) {
 				}
 
 				got := propertyIDSet(res)
-				want := make(map[fts.DocID]bool)
+				want := make(map[document.ID]bool)
 				for id, tokens := range corpus {
 					if propertyContains(tokens, a) || propertyContains(tokens, b) {
 						want[id] = true
@@ -148,11 +150,11 @@ func propertyVocab(n int) []string {
 	return out
 }
 
-func propertyCorpus(seed int64, nDocs int, vocab []string) map[fts.DocID][]string {
+func propertyCorpus(seed int64, nDocs int, vocab []string) map[document.ID][]string {
 	rng := rand.New(rand.NewSource(seed))
-	out := make(map[fts.DocID][]string, nDocs)
+	out := make(map[document.ID][]string, nDocs)
 	for i := 0; i < nDocs; i++ {
-		id := fts.DocID(fmt.Sprintf("d%04d", i))
+		id := document.ID(fmt.Sprintf("d%04d", i))
 		nTokens := 1 + rng.Intn(10)
 		seen := make(map[string]struct{}, nTokens)
 		tokens := make([]string, 0, nTokens)
@@ -169,10 +171,10 @@ func propertyCorpus(seed int64, nDocs int, vocab []string) map[fts.DocID][]strin
 	return out
 }
 
-func buildPropertyService(t *testing.T, index fts.Index, corpus map[fts.DocID][]string) *fts.Service {
+func buildPropertyService(t *testing.T, index fts.Index, corpus map[document.ID][]string) *fts.Service {
 	t.Helper()
 	svc := fts.New(index, fts.WordKeys, fts.WithScorer(fts.BM25()))
-	ids := make([]fts.DocID, 0, len(corpus))
+	ids := make([]document.ID, 0, len(corpus))
 	for id := range corpus {
 		ids = append(ids, id)
 	}
@@ -180,14 +182,14 @@ func buildPropertyService(t *testing.T, index fts.Index, corpus map[fts.DocID][]
 
 	ctx := context.Background()
 	for _, id := range ids {
-		if err := svc.Index(ctx, fts.Document{ID: id, Fields: map[string]fts.FieldData{fts.DefaultField: {Text: strings.Join(corpus[id], " ")}}}); err != nil {
+		if err := svc.Index(ctx, document.Document{ID: id, Fields: map[string]document.FieldData{document.DefaultField: {Text: strings.Join(corpus[id], " ")}}}); err != nil {
 			t.Fatalf("Index(%q) error = %v", id, err)
 		}
 	}
 	return svc
 }
 
-func pickTwoPresentPropertyTerms(seed int64, corpus map[fts.DocID][]string, vocab []string) (string, string) {
+func pickTwoPresentPropertyTerms(seed int64, corpus map[document.ID][]string, vocab []string) (string, string) {
 	seen := map[string]bool{}
 	for _, tokens := range corpus {
 		for _, token := range tokens {
@@ -216,15 +218,15 @@ func propertyContains(tokens []string, token string) bool {
 	return slices.Contains(tokens, token)
 }
 
-func propertyIDSet(res *fts.SearchResult) map[fts.DocID]bool {
-	out := make(map[fts.DocID]bool, len(res.Results))
+func propertyIDSet(res *fts.SearchResult) map[document.ID]bool {
+	out := make(map[document.ID]bool, len(res.Results))
 	for _, r := range res.Results {
 		out[r.ID] = true
 	}
 	return out
 }
 
-func propertySetsEqual(a, b map[fts.DocID]bool) bool {
+func propertySetsEqual(a, b map[document.ID]bool) bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -236,7 +238,7 @@ func propertySetsEqual(a, b map[fts.DocID]bool) bool {
 	return true
 }
 
-func propertySortedKeys(m map[fts.DocID]bool) []string {
+func propertySortedKeys(m map[document.ID]bool) []string {
 	out := make([]string, 0, len(m))
 	for id := range m {
 		out = append(out, string(id))

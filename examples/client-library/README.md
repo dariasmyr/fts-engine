@@ -2,6 +2,8 @@
 
 This directory shows how to use `fts-engine` as a library from another Go project.
 
+**Start here:** [find documents by keyword](lexical/keyword-search/main.go) or [find a help article from a customer's question](semantic/help-center-search/main.go). If you already have embeddings, start with [searching by vector](semantic/search-precomputed-embeddings/main.go).
+
 ## Quick start from another repository
 
 1. Create a new module:
@@ -30,59 +32,59 @@ If you want to test against local source, add a `replace` to your project's `go.
 replace github.com/dariasmyr/fts-engine/v2 => /absolute/path/to/fts-engine
 ```
 
-## Example groups
+## Semantic search: find a help article from a customer's question
 
-Standalone examples:
+Start with [help-center search](semantic/help-center-search/main.go). A customer asks “Can I get my
+money back?” The help center describes a “refund” alongside unrelated shipping and
+billing articles. The example indexes the articles, commits them, and searches the
+customer's question. It prints the nearest article IDs, their text from the help
+center, and the distance (smaller means closer). The embedding model determines
+the ranking. See the Ollama setup below to run it.
 
-- `default/main.go` - minimal in-memory setup with defaults
-- `preset/main.go` - in-memory setup with a language preset from `pkg/ftspreset`
-- `custom-options/main.go` - in-memory setup with a custom pipeline and filter
-- `field-clauses/main.go` - field-specific query clauses
-- `flat-observability/main.go` - flat index with observability-oriented tokenization
-- `filtered-search/main.go` - high-level candidate filtering through `fts.SearchOptions`
-- `filtered-presence/main.go` - low-level Amber-style FPR1 search with store-owned IDs, a candidate bitmap and streaming intersection
-- `segment-pipeline-compatibility/main.go` - self-contained segment save and pipeline-compatible restore
-- `segment-bundle/main.go` - save and restore one sealed segment as an `io.Writer`/`io.Reader` blob
-- `rank-profile/main.go` - multi-field ranking with weighted field scoring
-- `hnsw-store/main.go` - direct HNSW use with the concrete in-memory `store.Dense`
-- `semantic-commit/main.go` - mutable document search and explicit `Commit` visibility
-- `semantic-persistence/main.go` - `service.New`, `CommitAndSaveService` with the service's own pipeline, `ReadCurrentMetadata`, mismatch rejection, and `semanticpersist.Load` with a client
-- `semantic-index-persistence/main.go` - raw `Index` persistence with `CommitAndSave`, `Load`, and request-local `QueryConfig`
-- `semantic-ollama/main.go` - external Ollama embeddings with separate document and query prompts
+Use `Search` for a text query and `SearchDocument` when the query itself has fields,
+for example to find articles similar to an existing article. For long documents,
+hits can identify the matching chunks by field and byte range, so the application
+can show the relevant passage from its own source text.
 
-Snapshot examples:
+The other semantic service examples run without Ollama:
 
-- `snapshot-save-files/main.go` - save a mutable snapshot
-- `snapshot-load-files/main.go` - restore it with the high-level `ftspersist.LoadSnapshot(...)` API
-- `snapshot-load-files-low-level/main.go` - restore it with `LoadSnapshotData(...)` and assemble `fts.New(...)` manually
+- [Publish document changes](semantic/publish-updates/main.go): compare search results before and after `Commit`.
+- [Resume search after a restart](semantic/reopen-and-rollback/main.go): reopen the model-backed service, compact it, then roll back to a retained generation.
 
-Segment examples:
+If your application supplies its own embeddings or encoders:
 
-- `segment-save-files/main.go` - export a sealed read-only segment directory
-- `segment-load-files/main.go` - restore it with the high-level `ftspersist.LoadSegment(...)` API
-- `segment-load-mmap/main.go` - restore it with `ftspersist.LoadSegment(...)` using `mmap`
+- [Find documents using precomputed embeddings](semantic/search-precomputed-embeddings/main.go).
+- [Persist and reopen a raw index without an embedding client](semantic/persist-precomputed-embeddings/main.go).
+- [Split text by paragraph and wire a custom encoding pipeline](semantic/custom-encoding-pipeline/main.go).
+
+## Lexical search: match words and control which documents rank first
+
+- [Search documents in memory](lexical/keyword-search/main.go), [use a language preset](lexical/language-preset/main.go), or [configure your own text pipeline and filter](lexical/custom-pipeline/main.go).
+- [Search specific fields](lexical/field-queries/main.go) or [give matches in one field more weight](lexical/weight-fields/main.go).
+- [Restrict results to eligible document IDs](lexical/filter-by-document-id/main.go) supplied by your application.
+- [Search observability events](lexical/search-log-events/main.go) using tokenization suited to their fields.
+
+### Lexical persistence: reopen a writable index or serve a read-only copy
+
+- **Continue indexing after restart:** [save a snapshot](lexical/snapshot/save/main.go), then [open it as a writable service](lexical/snapshot/reopen/main.go).
+- **Serve a read-only index:** [export a sealed segment](lexical/segment/export/main.go), then [load it from files](lexical/segment/open-files/main.go) or [open it using mmap](lexical/segment/open-mmap/main.go).
+- **Keep text processing compatible on restore:** [save and reopen a segment with the same pipeline](lexical/segment/restore-with-pipeline/main.go).
+
+For integration with your own storage, [intersect matches with a candidate bitmap](lexical/intersect-candidate-bitmap/main.go), [restore a snapshot manually](lexical/restore-snapshot-data/main.go), or [stream a segment bundle](lexical/stream-segment-bundle/main.go).
+
+## Vector search: find nearest neighbors
+
+[Search a dense vector store with HNSW](vector/nearest-neighbors/main.go) when you need the nearest vectors without grouping them into documents or chunks.
 
 ## Running from this repository
 
 Run examples from repository root.
 
-Standalone examples can be run independently:
+Use the directory from any example link above. For instance, to try keyword search or semantic search with ready-made vectors:
 
 ```bash
-go run ./examples/client-library/default
-go run ./examples/client-library/preset
-go run ./examples/client-library/custom-options
-go run ./examples/client-library/field-clauses
-go run ./examples/client-library/flat-observability
-go run ./examples/client-library/filtered-search
-go run ./examples/client-library/filtered-presence
-go run ./examples/client-library/segment-pipeline-compatibility
-go run ./examples/client-library/segment-bundle
-go run ./examples/client-library/rank-profile
-go run ./examples/client-library/hnsw-store
-go run ./examples/client-library/semantic-commit
-go run ./examples/client-library/semantic-persistence
-go run ./examples/client-library/semantic-index-persistence
+go run ./examples/client-library/lexical/keyword-search
+go run ./examples/client-library/semantic/search-precomputed-embeddings
 ```
 
 The Ollama example additionally requires a running model:
@@ -91,7 +93,7 @@ The Ollama example additionally requires a running model:
 ollama pull nomic-embed-text
 OLLAMA_MODEL=nomic-embed-text:latest \
 OLLAMA_DIMENSIONS=768 OLLAMA_CONTEXT_TOKENS=2048 \
-  go run ./examples/client-library/semantic-ollama
+  go run ./examples/client-library/semantic/help-center-search
 ```
 
 The client obtains the immutable model digest from Ollama automatically. It
@@ -102,17 +104,17 @@ accepting requests. The resolved digest is available through
 Snapshot restore examples depend on files created by the snapshot save example:
 
 ```bash
-go run ./examples/client-library/snapshot-save-files
-go run ./examples/client-library/snapshot-load-files
-go run ./examples/client-library/snapshot-load-files-low-level
+go run ./examples/client-library/lexical/snapshot/save
+go run ./examples/client-library/lexical/snapshot/reopen
+go run ./examples/client-library/lexical/restore-snapshot-data
 ```
 
 Segment restore examples depend on files created by the segment save example:
 
 ```bash
-go run ./examples/client-library/segment-save-files
-go run ./examples/client-library/segment-load-files
-go run ./examples/client-library/segment-load-mmap
+go run ./examples/client-library/lexical/segment/export
+go run ./examples/client-library/lexical/segment/open-files
+go run ./examples/client-library/lexical/segment/open-mmap
 ```
 
 Notes:

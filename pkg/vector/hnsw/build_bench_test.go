@@ -12,9 +12,9 @@ import (
 
 var buildBenchmarkIndex *Index
 
-// BenchmarkBuildMatrix measures the temporary HNSW build allocation separately
-// from the already-materialized immutable source matrix.
-func BenchmarkBuildMatrix(b *testing.B) {
+// BenchmarkBuildDense measures the temporary HNSW build allocation separately
+// from the already-materialized immutable vector store.
+func BenchmarkBuildDense(b *testing.B) {
 	tests := []struct {
 		rows       int
 		dimensions int
@@ -44,7 +44,7 @@ func BenchmarkBuildMatrix(b *testing.B) {
 	}
 }
 
-func BenchmarkBuildMatrixCosine(b *testing.B) {
+func BenchmarkBuildDenseCosine(b *testing.B) {
 	const (
 		rows       = 1_000
 		dimensions = 768
@@ -91,7 +91,7 @@ func newBuildBenchmarkStoreForMetric(
 			tb.Fatal(err)
 		}
 	}
-	store, err := newCanonicalTestMatrix(spec.Dimensions(), spec.Metric(), values)
+	store, err := newCanonicalTestDense(spec.Dimensions(), spec.Metric(), values)
 	if err != nil {
 		tb.Fatal(err)
 	}

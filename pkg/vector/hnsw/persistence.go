@@ -39,29 +39,6 @@ type DecodeLimits struct {
 	MaxVectors     int
 }
 
-// WriteGraph writes the index graph in the stable HNSW graph format.
-func (i *Index) WriteGraph(
-	ctx context.Context,
-	writer io.Writer,
-	vectors FileRef,
-) (GraphMetadata, error) {
-	if ctx == nil {
-		return GraphMetadata{}, vector.ErrNilContext
-	}
-	if err := ctx.Err(); err != nil {
-		return GraphMetadata{}, err
-	}
-	if i == nil || writer == nil || !vectors.Valid() {
-		return GraphMetadata{}, ErrCorruptGraph
-	}
-	metadata, err := graphcodec.Write(
-		contextWriter{ctx: ctx, writer: writer},
-		i.graph,
-		vectors,
-	)
-	return GraphMetadata{FileRef: metadata.FileRef, CRC32: metadata.CRC32}, err
-}
-
 // DecodeGraph decodes and validates a persisted graph and returns its index.
 func DecodeGraph(
 	ctx context.Context,

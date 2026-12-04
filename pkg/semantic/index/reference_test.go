@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 )
 
 func TestRefValidateMetadata(t *testing.T) {
@@ -18,7 +18,7 @@ func TestRefValidateMetadata(t *testing.T) {
 		{name: "empty document ID", ref: Ref{ID: "chunk", Field: "body"}, want: ErrInvalidDocID},
 		{name: "empty chunk ID", ref: Ref{DocID: "doc", Field: "body"}, want: ErrInvalidChunkID},
 		{name: "empty field", ref: Ref{ID: "chunk", DocID: "doc"}, want: ErrInvalidField},
-		{name: "invalid document ID UTF-8", ref: Ref{ID: "chunk", DocID: fts.DocID(invalidUTF8), Field: "body"}, want: ErrInvalidUTF8},
+		{name: "invalid document ID UTF-8", ref: Ref{ID: "chunk", DocID: document.ID(invalidUTF8), Field: "body"}, want: ErrInvalidUTF8},
 		{name: "invalid chunk ID UTF-8", ref: Ref{ID: ChunkID(invalidUTF8), DocID: "doc", Field: "body"}, want: ErrInvalidUTF8},
 		{name: "invalid field UTF-8", ref: Ref{ID: "chunk", DocID: "doc", Field: invalidUTF8}, want: ErrInvalidUTF8},
 		{name: "reversed range", ref: Ref{ID: "chunk", DocID: "doc", Field: "body", StartByte: 2, EndByte: 1}, want: ErrInvalidRange},

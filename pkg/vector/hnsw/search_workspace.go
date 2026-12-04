@@ -20,7 +20,7 @@ type searchWorkspace struct {
 
 	scoredNodes []nodeOrdinal
 	queryBuffer []float32
-	vector      []float32
+
 	frontier    []candidate
 	results     []candidate
 	trackScored bool
@@ -68,12 +68,11 @@ func (w *searchWorkspace) prepareQuery(dimensions int) {
 	w.queryBuffer = resetFloat32s(w.queryBuffer, dimensions)
 }
 
-func (w *searchWorkspace) resetSearch(nodeCount, dimensions, visitLimit, efSearch int) {
+func (w *searchWorkspace) resetSearch(nodeCount, visitLimit, efSearch int) {
 	w.scoredNodes = w.scoredNodes[:0]
 	w.trackScored = true
 	w.frontier = prepareEmptyBuffer(w.frontier, min(nodeCount, efSearch))
 	w.results = prepareEmptyBuffer(w.results, min(nodeCount, efSearch))
-	w.vector = resetFloat32s(w.vector, dimensions)
 
 	denseLimit := maxDenseSearchNodes
 	if visitLimit < maxDenseSearchNodes/denseSearchVisitRatio {
@@ -156,7 +155,7 @@ func (w *searchWorkspace) markSeen(node nodeOrdinal) bool {
 }
 
 func (w *searchWorkspace) retainable() bool {
-	if cap(w.queryBuffer) > maxPooledSearchDimensions || cap(w.vector) > maxPooledSearchDimensions {
+	if cap(w.queryBuffer) > maxPooledSearchDimensions {
 		return false
 	}
 	if w.nodes.dense {

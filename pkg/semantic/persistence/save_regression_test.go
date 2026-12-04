@@ -4,7 +4,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
@@ -81,8 +82,8 @@ func TestRound4SaveDoesNotSilentlyReuseDifferentPhysicalSegment(t *testing.T) {
 	}
 }
 
-func round4Embedding(id fts.DocID, values []float32) []index.ChunkEmbedding {
+func round4Embedding(id document.ID, values []float32) []index.ChunkEmbedding {
 	return []index.ChunkEmbedding{{Ref: index.Ref{
-		ID: index.ChunkID(id + "-chunk"), DocID: id, Field: fts.DefaultField, EndByte: 1,
+		ID: index.ChunkID(id + "-chunk"), DocID: id, Field: document.DefaultField, EndByte: 1,
 	}, Embedding: values}}
 }

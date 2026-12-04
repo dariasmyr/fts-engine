@@ -88,13 +88,13 @@ func TestSetCurrentGenerationRejectsDifferentIndexLineage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, err := prepareIndexMetadata(ctx, candidateMetadata, nil, cfg.limits)
+	state, err := prepareState(ctx, candidateMetadata, nil, cfg.limits)
 	if err != nil {
 		t.Fatal(err)
 	}
 	const candidateID = 2
-	if err := withOperation(root, existing, cfg, func(op *operation) error {
-		_, err := op.installGeneration(ctx, candidateID, state, nil)
+	if err := withTestLock(root, requireExisting, cfg, func(op *lockedDirectory) error {
+		_, err := installGeneration(ctx, op.layout, op.limits, op.checkpoints, candidateID, state, nil)
 		return err
 	}); err != nil {
 		t.Fatal(err)

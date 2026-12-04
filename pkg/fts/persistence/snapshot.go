@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 )
 
@@ -61,7 +63,7 @@ type LoadedSnapshot struct {
 	Filter          fts.Filter
 	FilterName      string
 	CollectionStats *fts.CollectionStatsSnapshot
-	Registry        []fts.DocID
+	Registry        []document.ID
 	Tombstones      []uint64
 	Pipelines       map[string]fts.PipelineDescriptor
 	KeyGenerator    *fts.KeyGeneratorDescriptor
@@ -80,27 +82,27 @@ type LoadedService struct {
 // service must not be mutated during the call; searches may continue.
 func SaveSnapshot(paths SnapshotPaths, svc *fts.Service, indexName string, filterName string, opts SaveOptions) error {
 	if svc == nil {
-		return fmt.Errorf("fts/persistence: save snapshot: nil service")
+		return fmt.Errorf("ftspersist: save snapshot: nil service")
 	}
 	if paths.IndexPath == "" {
-		return fmt.Errorf("fts/persistence: save snapshot: empty index path")
+		return fmt.Errorf("ftspersist: save snapshot: empty index path")
 	}
 	if indexName == "" {
-		return fmt.Errorf("fts/persistence: save snapshot: empty index name")
+		return fmt.Errorf("ftspersist: save snapshot: empty index name")
 	}
 	if opts.Registry == nil {
-		return fmt.Errorf("fts/persistence: save snapshot: nil snapshot registry")
+		return fmt.Errorf("ftspersist: save snapshot: nil snapshot registry")
 	}
 	if paths.FilterPath != "" && samePath(paths.IndexPath, paths.FilterPath) {
-		return fmt.Errorf("fts/persistence: save snapshot: index and filter paths must differ")
+		return fmt.Errorf("ftspersist: save snapshot: index and filter paths must differ")
 	}
 	keyGenerator, ok := svc.KeyGeneratorDescriptor()
 	if !ok {
-		return fmt.Errorf("fts/persistence: save snapshot: key generator descriptor is unavailable")
+		return fmt.Errorf("ftspersist: save snapshot: key generator descriptor is unavailable")
 	}
 	pipelines, err := svc.PipelineDescriptors()
 	if err != nil {
-		return fmt.Errorf("fts/persistence: save snapshot: %w", err)
+		return fmt.Errorf("ftspersist: save snapshot: %w", err)
 	}
 
 	fields, searchFilter := svc.SnapshotFields()
@@ -114,7 +116,7 @@ func SaveSnapshot(paths SnapshotPaths, svc *fts.Service, indexName string, filte
 			fieldCodecs[fieldName] = indexName
 		}
 		if err := opts.Registry.SaveMultiIndexSnapshotWithState(&indexPayload, fieldCodecs, fields, stats, registry, tombstones, pipelines, &keyGenerator); err != nil {
-			return fmt.Errorf("fts/persistence: save snapshot index: %w", err)
+			return fmt.Errorf("ftspersist: save snapshot index: %w", err)
 		}
 	} else {
 		index, _ := svc.SnapshotComponents()
@@ -125,17 +127,17 @@ func SaveSnapshot(paths SnapshotPaths, svc *fts.Service, indexName string, filte
 			}
 		}
 		if index == nil {
-			return fmt.Errorf("fts/persistence: save snapshot: nil index")
+			return fmt.Errorf("ftspersist: save snapshot: nil index")
 		}
 		if err := opts.Registry.SaveIndexSnapshotWithState(&indexPayload, indexName, index, stats, registry, tombstones, pipelines, &keyGenerator); err != nil {
-			return fmt.Errorf("fts/persistence: save snapshot index: %w", err)
+			return fmt.Errorf("ftspersist: save snapshot index: %w", err)
 		}
 	}
 
 	var filterPayload bytes.Buffer
 	if searchFilter != nil && filterName != "" {
 		if err := opts.Registry.SaveFilterSnapshot(&filterPayload, filterName, searchFilter); err != nil {
-			return fmt.Errorf("fts/persistence: save snapshot filter: %w", err)
+			return fmt.Errorf("ftspersist: save snapshot filter: %w", err)
 		}
 	}
 
@@ -150,22 +152,22 @@ func SaveSnapshot(paths SnapshotPaths, svc *fts.Service, indexName string, filte
 		}
 		return gob.NewEncoder(w).Encode(bundle)
 	}); err != nil {
-		return fmt.Errorf("fts/persistence: save snapshot bundle: %w", err)
+		return fmt.Errorf("ftspersist: save snapshot bundle: %w", err)
 	}
 	return nil
 }
 
 func LoadSnapshotData(paths SnapshotPaths, opts SnapshotLoadOptions) (*LoadedSnapshot, error) {
 	if paths.IndexPath == "" {
-		return nil, fmt.Errorf("fts/persistence: load snapshot: empty index path")
+		return nil, fmt.Errorf("ftspersist: load snapshot: empty index path")
 	}
 	if opts.Registry == nil {
-		return nil, fmt.Errorf("fts/persistence: load snapshot: nil snapshot registry")
+		return nil, fmt.Errorf("ftspersist: load snapshot: nil snapshot registry")
 	}
 
 	indexPayload, filterPayload, isBundle, err := loadSnapshotPayload(paths.IndexPath, opts.MaxBytes)
 	if err != nil {
-		return nil, fmt.Errorf("fts/persistence: load snapshot index %q: %w", paths.IndexPath, err)
+		return nil, fmt.Errorf("ftspersist: load snapshot index %q: %w", paths.IndexPath, err)
 	}
 
 	type snapshotHeader struct {
@@ -178,7 +180,7 @@ func LoadSnapshotData(paths SnapshotPaths, opts SnapshotLoadOptions) (*LoadedSna
 	}
 	var header snapshotHeader
 	if err := gob.NewDecoder(bytes.NewReader(indexPayload)).Decode(&header); err != nil {
-		return nil, fmt.Errorf("fts/persistence: decode snapshot header: %w", err)
+		return nil, fmt.Errorf("ftspersist: decode snapshot header: %w", err)
 	}
 	kind := header.Kind
 	if kind == "" {
@@ -188,7 +190,7 @@ func LoadSnapshotData(paths SnapshotPaths, opts SnapshotLoadOptions) (*LoadedSna
 		case header.IndexName != "":
 			kind = "single"
 		default:
-			return nil, fmt.Errorf("fts/persistence: load snapshot: cannot determine snapshot kind")
+			return nil, fmt.Errorf("ftspersist: load snapshot: cannot determine snapshot kind")
 		}
 	}
 
@@ -196,7 +198,7 @@ func LoadSnapshotData(paths SnapshotPaths, opts SnapshotLoadOptions) (*LoadedSna
 	switch kind {
 	case "multi":
 		if header.IndexName != "" {
-			return nil, fmt.Errorf("fts/persistence: load snapshot: multi-field header contains single-field index name %q", header.IndexName)
+			return nil, fmt.Errorf("ftspersist: load snapshot: multi-field header contains single-field index name %q", header.IndexName)
 		}
 		loadedMulti, err := opts.Registry.LoadMultiIndexSnapshot(bytes.NewReader(indexPayload))
 		if err != nil {
@@ -211,14 +213,14 @@ func LoadSnapshotData(paths SnapshotPaths, opts SnapshotLoadOptions) (*LoadedSna
 		loaded.Fields = indexes
 		loaded.FieldIndexNames = fieldIndexNames
 		loaded.CollectionStats = loadedMulti.CollectionStats
-		loaded.Registry = append([]fts.DocID(nil), loadedMulti.Registry...)
+		loaded.Registry = append([]document.ID(nil), loadedMulti.Registry...)
 		loaded.Tombstones = append([]uint64(nil), loadedMulti.Tombstones...)
 		loaded.Pipelines = loadedMulti.Pipelines
 		loaded.KeyGenerator = loadedMulti.KeyGenerator
 		loaded.MultiField = true
 	case "single":
 		if len(header.Fields) > 0 {
-			return nil, fmt.Errorf("fts/persistence: load snapshot: single-field header contains %d multi-field entries", len(header.Fields))
+			return nil, fmt.Errorf("ftspersist: load snapshot: single-field header contains %d multi-field entries", len(header.Fields))
 		}
 		loadedIndex, err := opts.Registry.LoadIndexSnapshot(bytes.NewReader(indexPayload))
 		if err != nil {
@@ -227,32 +229,32 @@ func LoadSnapshotData(paths SnapshotPaths, opts SnapshotLoadOptions) (*LoadedSna
 		loaded.Index = loadedIndex.Index
 		loaded.IndexName = loadedIndex.IndexName
 		loaded.CollectionStats = loadedIndex.CollectionStats
-		loaded.Registry = append([]fts.DocID(nil), loadedIndex.Registry...)
+		loaded.Registry = append([]document.ID(nil), loadedIndex.Registry...)
 		loaded.Tombstones = append([]uint64(nil), loadedIndex.Tombstones...)
 		loaded.Pipelines = loadedIndex.Pipelines
 		loaded.KeyGenerator = loadedIndex.KeyGenerator
 	default:
-		return nil, fmt.Errorf("fts/persistence: load snapshot: unsupported snapshot kind %q", kind)
+		return nil, fmt.Errorf("ftspersist: load snapshot: unsupported snapshot kind %q", kind)
 	}
 
 	if len(filterPayload) > 0 {
 		loadedFilter, err := opts.Registry.LoadFilterSnapshot(bytes.NewReader(filterPayload))
 		if err != nil {
-			return nil, fmt.Errorf("fts/persistence: decode bundled snapshot filter: %w", err)
+			return nil, fmt.Errorf("ftspersist: decode bundled snapshot filter: %w", err)
 		}
 		loaded.FilterName = loadedFilter.FilterName
 		loaded.Filter = loadedFilter.Filter
 	} else if !isBundle && paths.FilterPath != "" {
 		filterFile, err := os.Open(paths.FilterPath)
 		if err != nil {
-			return nil, fmt.Errorf("fts/persistence: load snapshot filter %q: %w", paths.FilterPath, err)
+			return nil, fmt.Errorf("ftspersist: load snapshot filter %q: %w", paths.FilterPath, err)
 		}
 		loadedFilter, loadErr := opts.Registry.LoadFilterSnapshot(filterFile)
 		closeErr := filterFile.Close()
 		if loadErr != nil || closeErr != nil {
 			return nil, errors.Join(
-				wrapError(loadErr, "fts/persistence: decode snapshot filter %q", paths.FilterPath),
-				wrapError(closeErr, "fts/persistence: close snapshot filter %q", paths.FilterPath),
+				wrapError(loadErr, "ftspersist: decode snapshot filter %q", paths.FilterPath),
+				wrapError(closeErr, "ftspersist: close snapshot filter %q", paths.FilterPath),
 			)
 		}
 		loaded.FilterName = loadedFilter.FilterName
@@ -329,12 +331,12 @@ func loadSnapshotPayload(path string, configuredMax int64) ([]byte, []byte, bool
 
 func RestoreSnapshotService(snapshot *LoadedSnapshot, keyGen fts.KeyGenerator, opts ...*fts.Option) (*fts.Service, error) {
 	if snapshot == nil {
-		return nil, fmt.Errorf("fts/persistence: restore snapshot service: nil snapshot")
+		return nil, fmt.Errorf("ftspersist: restore snapshot service: nil snapshot")
 	}
 	if snapshot.KeyGenerator == nil {
-		return nil, fmt.Errorf("fts/persistence: restore snapshot service: key generator descriptor is unavailable")
+		return nil, fmt.Errorf("ftspersist: restore snapshot service: key generator descriptor is unavailable")
 	}
-	fieldNames := []string{fts.DefaultField}
+	fieldNames := []string{document.DefaultField}
 	if snapshot.MultiField {
 		fieldNames = make([]string, 0, len(snapshot.Fields))
 		for fieldName := range snapshot.Fields {
@@ -342,7 +344,7 @@ func RestoreSnapshotService(snapshot *LoadedSnapshot, keyGen fts.KeyGenerator, o
 		}
 	}
 	if err := fts.ValidatePipelineFields(fieldNames, snapshot.Pipelines); err != nil {
-		return nil, fmt.Errorf("fts/persistence: restore snapshot service: %w", err)
+		return nil, fmt.Errorf("ftspersist: restore snapshot service: %w", err)
 	}
 
 	builtOpts := append([]*fts.Option(nil), opts...)
@@ -364,7 +366,7 @@ func RestoreSnapshotService(snapshot *LoadedSnapshot, keyGen fts.KeyGenerator, o
 		var service *fts.Service
 		if len(snapshot.Fields) == 0 {
 			if snapshot.IndexFactory == nil {
-				return nil, fmt.Errorf("fts/persistence: restore snapshot service: empty multi-field snapshot requires an index factory")
+				return nil, fmt.Errorf("ftspersist: restore snapshot service: empty multi-field snapshot requires an index factory")
 			}
 			service = fts.NewMultiField(snapshot.IndexFactory, keyGen, builtOpts...)
 		} else {
@@ -374,19 +376,19 @@ func RestoreSnapshotService(snapshot *LoadedSnapshot, keyGen fts.KeyGenerator, o
 			return nil, err
 		}
 		if err := service.ValidatePipelineDescriptors(snapshot.Pipelines); err != nil {
-			return nil, fmt.Errorf("fts/persistence: restore snapshot service: %w", err)
+			return nil, fmt.Errorf("ftspersist: restore snapshot service: %w", err)
 		}
 		return service, nil
 	}
 	if snapshot.Index == nil {
-		return nil, fmt.Errorf("fts/persistence: restore snapshot service: nil index")
+		return nil, fmt.Errorf("ftspersist: restore snapshot service: nil index")
 	}
 	service := fts.New(snapshot.Index, keyGen, builtOpts...)
 	if err := validateSnapshotKeyGenerator(service, snapshot.KeyGenerator); err != nil {
 		return nil, err
 	}
 	if err := service.ValidatePipelineDescriptors(snapshot.Pipelines); err != nil {
-		return nil, fmt.Errorf("fts/persistence: restore snapshot service: %w", err)
+		return nil, fmt.Errorf("ftspersist: restore snapshot service: %w", err)
 	}
 	return service, nil
 }
@@ -394,7 +396,7 @@ func RestoreSnapshotService(snapshot *LoadedSnapshot, keyGen fts.KeyGenerator, o
 func validateSnapshotKeyGenerator(service *fts.Service, expected *fts.KeyGeneratorDescriptor) error {
 	got, ok := service.KeyGeneratorDescriptor()
 	if !ok || got.Fingerprint != expected.Fingerprint {
-		return fmt.Errorf("fts/persistence: restore snapshot service: key generator fingerprint mismatch")
+		return fmt.Errorf("ftspersist: restore snapshot service: key generator fingerprint mismatch")
 	}
 	return nil
 }

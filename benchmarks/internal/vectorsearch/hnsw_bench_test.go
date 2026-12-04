@@ -11,7 +11,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
-func BenchmarkBuildMatrixSource(b *testing.B) {
+func BenchmarkBuildDenseSource(b *testing.B) {
 	for _, rows := range []int{1_000, 10_000} {
 		b.Run(fmt.Sprintf("rows=%d", rows), func(b *testing.B) {
 			const dimensions = 32

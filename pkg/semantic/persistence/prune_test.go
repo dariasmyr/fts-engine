@@ -8,8 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/internal/fsio"
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
@@ -318,7 +320,7 @@ func addTestSegment(t *testing.T, ctx context.Context, idx *index.Index) {
 	t.Helper()
 
 	err := idx.AddDocument(ctx, "doc", []index.ChunkEmbedding{{
-		Ref:       index.Ref{ID: "chunk", DocID: fts.DocID("doc"), Field: fts.DefaultField, EndByte: 1},
+		Ref:       index.Ref{ID: "chunk", DocID: document.ID("doc"), Field: document.DefaultField, EndByte: 1},
 		Embedding: []float32{1, 2},
 	}})
 	if err != nil {

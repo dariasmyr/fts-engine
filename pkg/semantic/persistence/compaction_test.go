@@ -1,7 +1,10 @@
 package persistence
 
 import (
+	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -58,6 +61,37 @@ func TestCompactAndSavePublishesSelectedSegments(t *testing.T) {
 	}
 }
 
+func TestDurablePolicySkipsDiskAndKeepsReuse(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	_, gen := setupCompactionSave(t, root)
+	cache := new(ReuseCache)
+	loaded, err := Load(ctx, root, LoadOptions{Reuse: cache})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := cache.generation.Load()
+	missing := filepath.Join(root, "missing")
+	opts := CompactAndSaveOptions{SaveOptions: SaveOptions{ExpectedCurrentGeneration: &Generation{ID: 99}, Reuse: cache}, Policy: &index.CompactionPolicy{}}
+	got, err := CompactAndSave(ctx, missing, loaded.Index, opts)
+	if err != nil || got.ID != 0 || cache.generation.Load() != entry {
+		t.Fatalf("unexpected no-op: %v %v", got, err)
+	}
+	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	opts.Policy.MergeSegmentThreshold = 2
+	old := loaded.Index.View()
+	if _, err := CompactAndSave(ctx, root, loaded.Index, opts); !errors.Is(err, ErrStaleGeneration) || loaded.Index.View() != old {
+		t.Fatalf("wrong stale-token handling: %v", err)
+	}
+	opts.ExpectedCurrentGeneration = &gen
+	got, err = CompactAndSave(ctx, root, loaded.Index, opts)
+	if err != nil || got.ID != gen.ID+1 || loaded.Index.Statistics().Segments != 2 {
+		t.Fatalf("policy publication: %v %v", got, err)
+	}
+}
+
 func TestCompactAndSaveFaultsAroundCurrent(t *testing.T) {
 	t.Parallel()
 	for _, afterReplace := range []bool{false, true} {
@@ -100,10 +134,7 @@ func TestCompactAndSaveFaultsAroundCurrent(t *testing.T) {
 				return nil
 			})
 
-			gen, err := compactAndSave(ctx, root, idx, CompactAndSaveOptions{
-				SaveOptions: SaveOptions{ExpectedCurrentGeneration: &first},
-				SegmentIDs:  []index.SegmentID{1, 2},
-			}, cfg)
+			gen, err := compactWithCheckpoints(ctx, root, idx, []index.SegmentID{1, 2}, first, cfg)
 			wantErr, wantGeneration, wantSegments := injected, first, 3
 			if afterReplace {
 				wantErr, wantGeneration, wantSegments = ErrIndeterminate, Generation{ID: first.ID + 1}, 2
@@ -171,4 +202,13 @@ func setupCompactionSave(t *testing.T, root string) (*index.Index, Generation) {
 	addTestDocumentSegment(t, t.Context(), idx, "second", []float32{3, 4})
 	addTestDocumentSegment(t, t.Context(), idx, "third", []float32{5, 6})
 	return idx, saveTestGenerations(t, t.Context(), root, idx, 1)[0]
+}
+
+func compactWithCheckpoints(ctx context.Context, root string, idx *index.Index, ids []index.SegmentID, expected Generation, cfg settings) (Generation, error) {
+	change, err := idx.PrepareCompaction(ctx, index.CompactOptions{SegmentIDs: ids})
+	if err != nil {
+		return Generation{}, err
+	}
+	defer change.Close()
+	return saveAndPublish(ctx, root, *change, nil, expected, cfg)
 }
