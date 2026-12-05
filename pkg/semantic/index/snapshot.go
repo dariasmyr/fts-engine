@@ -31,6 +31,39 @@ func (s Snapshot) Metadata() IndexMetadata {
 	return IndexMetadata{Revision: s.Revision, Segments: segments}
 }
 
+func (i *Index) snapshotCandidate(
+	ctx context.Context,
+	candidate stateCandidate,
+) (Snapshot, error) {
+	preconditions := candidate.preconditions
+	revision := Revision{ID: i.id, Config: i.config, IndexVersion: preconditions.version,
+		MaxAllocatedVectorID: preconditions.maxAllocatedVectorID, NextSegmentID: candidate.nextSegmentID}
+	return snapshotRevision(ctx, revision, candidate.view)
+}
+
+// Snapshot returns the committed state, rejecting pending mutations. Physical
+// indexes are shared; rows and liveness are detached from the searchable view.
+func (i *Index) Snapshot(ctx context.Context) (Snapshot, error) {
+	if ctx == nil {
+		return Snapshot{}, vector.ErrNilContext
+	}
+	if err := ctx.Err(); err != nil {
+		return Snapshot{}, err
+	}
+	i.stateMu.RLock()
+	// Validation boundary: a standalone save never changes search visibility.
+	// It therefore rejects state that still requires Commit.
+	if !i.pending.empty() || i.version != i.view.version {
+		i.stateMu.RUnlock()
+		return Snapshot{}, ErrPendingMutations
+	}
+
+	view := i.view
+	revision := Revision{ID: i.id, Config: i.config, IndexVersion: i.version, MaxAllocatedVectorID: i.maxAllocatedVectorID, NextSegmentID: i.nextSegmentID}
+	i.stateMu.RUnlock()
+	return snapshotRevision(ctx, revision, view)
+}
+
 func snapshotRevision(
 	ctx context.Context,
 	revision Revision,

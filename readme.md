@@ -58,11 +58,13 @@ Neither engine imports the other. `semantic/index` pairs each segment's rows and
 
 **Follow a semantic operation:**
 
-- **Commit:** A mutation stages rows or marks documents for removal. `Commit` builds a candidate from the pending batch, enforces capacity, then publishes one immutable view. Searches already using the previous view can finish on it.
+- **Commit:** [`mutation.go`](pkg/semantic/index/mutation.go) stages changes. [`commit.go`](pkg/semantic/index/commit.go) builds a candidate from the pending batch and enforces capacity. [`publication.go`](pkg/semantic/index/publication.go) validates the candidate, runs `BeforePublish` if supplied, and publishes one immutable view. Searches already using the previous view can finish on it.
 - **Search:** A model-backed service encodes text or a structured document; a raw index accepts query vectors directly. On one committed view, HNSW retrieves live chunks under the query budget, then the index groups them by document. The HNSW result heap keeps only the best accepted candidates, separate from the traversal frontier; batched distance evaluation scores up to four neighbors together.
 - **Save:** [`save.go`](pkg/semantic/persistence/save.go) takes a committed snapshot and checks the expected generation under the root lock. [`segment_write.go`](pkg/semantic/persistence/segment_write.go) writes new objects or verifies reusable ones. After installing the manifest and metadata, persistence atomically replaces `CURRENT` and syncs the root. [`withLockedDirectory`](pkg/semantic/persistence/lock.go) keeps validation, lock release and post-replacement error handling consistent. A failure after replacement can return `ErrIndeterminate`; use `Load` to resolve the disk state.
 - **Load:** [`load.go`](pkg/semantic/persistence/load.go) follows `CURRENT`, validates the manifest, resource budget and optional model contract, then reads each segment's vectors and bound graph. `index.Restore` reconstructs a searchable in-memory index. Streaming avoids an extra full-file buffer; the restored segments still reside in RAM.
 - **Compact:** [`index/compaction.go`](pkg/semantic/index/compaction.go) rebuilds the selected contiguous segments from live rows and preserves their vector IDs. With `CompactAndSave`, searches keep using the previous view while the candidate is built and saved. [`Prune`](pkg/semantic/persistence/prune.go) is a separate operation: it deletes a segment object only when no retained generation references it.
+
+Search entry points are in [`search.go`](pkg/semantic/index/search.go); [`view.go`](pkg/semantic/index/view.go) owns the immutable view, and [`snapshot.go`](pkg/semantic/index/snapshot.go) handles snapshot creation and restore. For generation publication and rollback, follow [`current.go`](pkg/semantic/persistence/current.go).
 
 ## Requirements
 

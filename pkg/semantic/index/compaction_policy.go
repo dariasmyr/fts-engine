@@ -6,6 +6,7 @@ import (
 	"math/bits"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 // CompactionPolicy selects at most one segment to clean up or one adjacent pair
@@ -42,6 +43,22 @@ const (
 	mergePair
 	removeStale
 )
+
+// SelectCompaction previews one maintenance pass on the current committed view.
+// Pending changes are ignored. Compact selects again under the mutation gate.
+func (i *Index) SelectCompaction(ctx context.Context, policy CompactionPolicy) (CompactionSelection, error) {
+	if ctx == nil {
+		return CompactionSelection{}, vector.ErrNilContext
+	}
+	if err := ctx.Err(); err != nil {
+		return CompactionSelection{}, err
+	}
+	plan, err := selectCompaction(ctx, i.View(), policy)
+	if err != nil {
+		return CompactionSelection{}, err
+	}
+	return plan.selection(), nil
+}
 
 func selectCompaction(ctx context.Context, view *IndexView, p CompactionPolicy) (compactionPlan, error) {
 	if p.MergeSegmentThreshold < 0 || p.MergeSegmentThreshold == 1 || p.StaleRowThreshold < 0 || p.MaxRebuildRows < 0 {

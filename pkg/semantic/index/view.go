@@ -3,10 +3,8 @@ package index
 import (
 	"context"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-
 	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
-
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
@@ -54,6 +52,18 @@ func (v *IndexView) DocumentIDs(ctx context.Context) ([]document.ID, error) {
 	return documentIDs, nil
 }
 
+// DocumentIDs returns each document in the current committed view exactly once.
+// Pending mutations are intentionally excluded. The order is unspecified.
+func (i *Index) DocumentIDs(ctx context.Context) ([]document.ID, error) {
+	if ctx == nil {
+		return nil, vector.ErrNilContext
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return i.View().DocumentIDs(ctx)
+}
+
 func newIndexView(
 	ctx context.Context,
 	version IndexVersion,
@@ -91,57 +101,4 @@ func newIndexView(
 		return nil, err
 	}
 	return view, nil
-}
-
-// Search validates and prepares raw query embeddings, then searches the
-// immutable view.
-func (s *IndexView) Search(
-	ctx context.Context,
-	queries [][]float32,
-	k int,
-	config QueryConfig,
-) (DocumentSearchResult, error) {
-	if s == nil {
-		return DocumentSearchResult{}, ErrInvalidSegment
-	}
-	request, err := resolveSearchRequest(ctx, k, config, s.searchLimits, s.searchConfig)
-	if err != nil {
-		return DocumentSearchResult{}, err
-	}
-	if len(queries) == 0 || len(queries) > s.searchLimits.MaxQueryChunks {
-		return DocumentSearchResult{}, ErrInvalidQuery
-	}
-
-	values := make([]vector.Value, len(queries))
-	for i, query := range queries {
-		if err := ctx.Err(); err != nil {
-			return DocumentSearchResult{}, err
-		}
-		value, err := s.spec.Prepare(query)
-		if err != nil {
-			return DocumentSearchResult{}, err
-		}
-		values[i] = value
-	}
-
-	if s.liveCount == 0 {
-		return DocumentSearchResult{
-			Hits:  []DocumentHit{},
-			Stats: hnsw.SearchStats{Termination: hnsw.TerminationComplete},
-		}, nil
-	}
-	candidates, result, err := collectCandidates(ctx, s.segments, s.liveCount, values, request)
-	if err != nil {
-		return DocumentSearchResult{}, err
-	}
-	result.Hits, result.DistinctDocuments, err = groupDocumentHits(
-		ctx,
-		candidates,
-		request.k,
-		s.searchLimits.MaxChunksPerResult,
-	)
-	if err != nil {
-		return DocumentSearchResult{}, err
-	}
-	return result, nil
 }

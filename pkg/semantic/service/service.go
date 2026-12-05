@@ -65,7 +65,7 @@ func New(client embedding.Client, config Config) (*Service, error) {
 // On success ownership of idx transfers to the service: callers must not
 // mutate it afterward. The caller asserts that its existing and pending
 // vectors were prepared by saved; model identity cannot be inferred from
-// vector values. Use semanticpersist.Load for a normal persisted restore.
+// vector values. Use Load in pkg/semantic/persistence for a normal persisted restore.
 func Restore(
 	idx *index.Index,
 	client embedding.Client,
@@ -260,8 +260,8 @@ func (s *Service) Search(
 
 // Commit publishes pending document mutations to the in-memory searchable view.
 // It performs no persistence I/O itself. The optional callback follows the
-// contract of [index.Index.Commit]. Use semanticpersist.CommitAndSaveService
-// for a durable model-backed commit.
+// contract of [index.Index.Commit]. Use CommitAndSaveService in
+// pkg/semantic/persistence for a durable model-backed commit.
 func (s *Service) Commit(ctx context.Context, beforePublish index.BeforePublish) error {
 	return s.index.Commit(ctx, beforePublish)
 }

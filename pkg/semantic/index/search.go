@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
@@ -64,6 +63,83 @@ type DocumentSearchResult struct {
 }
 
 type searchRequest struct{ k, efSearch, candidateChunks, visitLimit int }
+
+// Search queries the current in-memory committed view. It performs no
+// persistence I/O.
+func (i *Index) Search(
+	ctx context.Context,
+	queries [][]float32,
+	k int,
+	config QueryConfig,
+) (DocumentSearchResult, error) {
+	if ctx == nil {
+		return DocumentSearchResult{}, vector.ErrNilContext
+	}
+
+	if err := ctx.Err(); err != nil {
+		return DocumentSearchResult{}, err
+	}
+	return i.View().Search(ctx, queries, k, config)
+}
+
+// ValidateSearchRequest checks request-local search budgets without executing a search.
+func (i *Index) ValidateSearchRequest(ctx context.Context, k int, config QueryConfig) error {
+	_, err := resolveSearchRequest(ctx, k, config, i.config.Operational.Search, i.config.Operational.SearchDefaults)
+	return err
+}
+
+// Search validates and prepares raw query embeddings, then searches the
+// immutable view.
+func (s *IndexView) Search(
+	ctx context.Context,
+	queries [][]float32,
+	k int,
+	config QueryConfig,
+) (DocumentSearchResult, error) {
+	if s == nil {
+		return DocumentSearchResult{}, ErrInvalidSegment
+	}
+	request, err := resolveSearchRequest(ctx, k, config, s.searchLimits, s.searchConfig)
+	if err != nil {
+		return DocumentSearchResult{}, err
+	}
+	if len(queries) == 0 || len(queries) > s.searchLimits.MaxQueryChunks {
+		return DocumentSearchResult{}, ErrInvalidQuery
+	}
+
+	values := make([]vector.Value, len(queries))
+	for i, query := range queries {
+		if err := ctx.Err(); err != nil {
+			return DocumentSearchResult{}, err
+		}
+		value, err := s.spec.Prepare(query)
+		if err != nil {
+			return DocumentSearchResult{}, err
+		}
+		values[i] = value
+	}
+
+	if s.liveCount == 0 {
+		return DocumentSearchResult{
+			Hits:  []DocumentHit{},
+			Stats: hnsw.SearchStats{Termination: hnsw.TerminationComplete},
+		}, nil
+	}
+	candidates, result, err := collectCandidates(ctx, s.segments, s.liveCount, values, request)
+	if err != nil {
+		return DocumentSearchResult{}, err
+	}
+	result.Hits, result.DistinctDocuments, err = groupDocumentHits(
+		ctx,
+		candidates,
+		request.k,
+		s.searchLimits.MaxChunksPerResult,
+	)
+	if err != nil {
+		return DocumentSearchResult{}, err
+	}
+	return result, nil
+}
 
 func resolveSearchRequest(ctx context.Context, maxResultCount int, config QueryConfig, limits SearchLimits, defaults hnsw.SearchConfig) (searchRequest, error) {
 	if ctx == nil {

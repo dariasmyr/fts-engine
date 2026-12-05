@@ -3,6 +3,7 @@ package index
 import (
 	"context"
 	"fmt"
+	"math"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
 	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
@@ -11,44 +12,103 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
-// BeforePublish is an optional callback for [Index.Commit] and [Index.Compact].
-// The index passes it a [Snapshot] of the proposed new view while searches
-// still use the old view. Return nil to publish the new view, or an error to
-// keep the old one. A rejected commit leaves its pending changes available for retry.
-//
-// For example, an application can reject a commit that exceeds its segment budget:
-//
-//	err := idx.Commit(ctx, func(next index.Snapshot) error {
-//		if len(next.Segments) > maxSegments {
-//			return fmt.Errorf("segment budget exceeded: %d > %d", len(next.Segments), maxSegments)
-//		}
-//		return nil
-//	})
-//
-// Snapshot metadata is detached; the underlying HNSW indexes are immutable.
-// Mutations wait until the callback returns. It may search the same index,
-// but must not mutate it or call Commit or Compact on it.
-type BeforePublish func(Snapshot) error
-
 type commitState struct {
 	candidatePreconditions
 	pending   pendingBatch
 	locations locationTable
 }
 
-type candidatePreconditions struct {
-	version              IndexVersion
-	segmentID            SegmentID
-	maxAllocatedVectorID VectorID
-	base                 *IndexView
+// Commit publishes the pending batch in memory. It performs no persistence
+// I/O itself. An optional BeforePublish callback may establish an external
+// commit point. If it returns an error, the previous view remains searchable
+// and the batch stays pending for retry. Pass nil to commit without constructing a snapshot.
+//
+// After the callback returns nil, publication cannot be canceled or fail.
+// Searches continue against the previous immutable view until publication.
+func (i *Index) Commit(ctx context.Context, beforePublish BeforePublish) error {
+	if err := i.lockMutations(ctx); err != nil {
+		return err
+	}
+	defer i.unlockMutations()
+
+	candidate, err := i.prepareCommitCandidate(ctx)
+	if err != nil {
+		return err
+	}
+	return i.publishCandidate(ctx, candidate, beforePublish)
 }
 
-type stateCandidate struct {
-	preconditions candidatePreconditions
-	view          *IndexView
-	locations     locationTable
-	nextSegmentID SegmentID
-	resetPending  bool
+func (i *Index) prepareCommitCandidate(ctx context.Context) (stateCandidate, error) {
+	state, err := i.captureCommitState(ctx)
+	if err != nil {
+		return stateCandidate{}, err
+	}
+	if state.version == state.base.version {
+		return stateCandidate{
+			preconditions: state.candidatePreconditions,
+			view:          state.base,
+			nextSegmentID: state.segmentID,
+			locations:     state.locations,
+			resetPending:  true,
+		}, nil
+	}
+	if len(state.pending.additions) > 0 && state.segmentID == SegmentID(math.MaxUint64) {
+		return stateCandidate{}, ErrSegmentIDExhausted
+	}
+	hnswConfig := i.config.hnswConfig()
+	pendingSegment, err := buildPendingSegment(
+		ctx,
+		state.segmentID,
+		state.pending.additions,
+		i.spec,
+		hnswConfig,
+	)
+	if err != nil {
+		return stateCandidate{}, err
+	}
+	view, locations, err := buildCommittedView(
+		ctx,
+		state.base,
+		state.locations,
+		state.pending.removals,
+		pendingSegment,
+		state.version,
+	)
+	if err != nil {
+		return stateCandidate{}, err
+	}
+	nextSegmentID := state.segmentID
+	if pendingSegment != nil {
+		nextSegmentID++
+	}
+	view, locations, nextSegmentID, err = enforceCapacity(ctx, view, locations, nextSegmentID, i.config.Operational.Capacity, hnswConfig)
+	if err != nil {
+		return stateCandidate{}, err
+	}
+	return stateCandidate{
+		preconditions: state.candidatePreconditions,
+		view:          view,
+		locations:     locations,
+		nextSegmentID: nextSegmentID,
+		resetPending:  true,
+	}, nil
+}
+
+func (i *Index) captureCommitState(ctx context.Context) (commitState, error) {
+	if err := ctx.Err(); err != nil {
+		return commitState{}, err
+	}
+	i.stateMu.RLock()
+	defer i.stateMu.RUnlock()
+
+	return commitState{
+		candidatePreconditions: i.candidatePreconditionsLocked(),
+		pending: pendingBatch{
+			additions: append([]pendingVector(nil), i.pending.additions...),
+			removals:  append([]VectorID(nil), i.pending.removals...),
+		},
+		locations: i.locations,
+	}, nil
 }
 
 func staleRowCount(view *IndexView) int {

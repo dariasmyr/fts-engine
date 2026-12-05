@@ -47,6 +47,74 @@ func (p compactionPlan) noChange() bool {
 	return p.end-p.start <= 1 && p.live == p.physical
 }
 
+// Compact applies a manual range or policy to the current committed view.
+// On success the selection describes the input range in view order, including
+// for a manual no-op. On error the selection is zero and the view is unchanged.
+func (i *Index) Compact(ctx context.Context, opts CompactOptions) (CompactionSelection, error) {
+	if err := i.lockMutations(ctx); err != nil {
+		return CompactionSelection{}, err
+	}
+	defer i.unlockMutations()
+	plan, err := i.planCommittedCompaction(ctx, opts)
+	if err != nil {
+		return CompactionSelection{}, err
+	}
+	if opts.Policy != nil && plan.start == plan.end {
+		return CompactionSelection{SegmentIDs: []SegmentID{}}, nil
+	}
+	selection := plan.selection()
+	if plan.noChange() && opts.BeforePublish == nil {
+		return selection, nil
+	}
+	candidate, err := i.prepareCompactCandidate(ctx, plan)
+	if err != nil {
+		return CompactionSelection{}, err
+	}
+	if err := i.publishCandidate(ctx, candidate, opts.BeforePublish); err != nil {
+		return CompactionSelection{}, err
+	}
+	return selection, nil
+}
+
+// The caller holds the mutation gate from planning through publication.
+func (i *Index) planCommittedCompaction(ctx context.Context, opts CompactOptions) (compactionPlan, error) {
+	if opts.Policy != nil && opts.SegmentIDs != nil {
+		return compactionPlan{}, ErrInvalidConfig
+	}
+	view := i.View()
+	if i.version != view.version {
+		return compactionPlan{}, ErrPendingMutations
+	}
+	if opts.Policy != nil {
+		return selectCompaction(ctx, view, *opts.Policy)
+	}
+	return planCompaction(ctx, view, opts.SegmentIDs)
+}
+
+func (i *Index) prepareCompactCandidate(ctx context.Context, plan compactionPlan) (stateCandidate, error) {
+	i.stateMu.RLock()
+	preconditions := i.candidatePreconditionsLocked()
+	locations := i.locations
+	i.stateMu.RUnlock()
+	view := preconditions.base
+	compactedView, locations, nextSegmentID, err := compactView(
+		ctx, view, locations, plan, preconditions.segmentID, i.config.hnswConfig(),
+	)
+	if err != nil {
+		return stateCandidate{}, err
+	}
+
+	if err := ctx.Err(); err != nil {
+		return stateCandidate{}, err
+	}
+	return stateCandidate{
+		preconditions: preconditions,
+		view:          compactedView,
+		locations:     locations,
+		nextSegmentID: nextSegmentID,
+	}, nil
+}
+
 func planCompaction(ctx context.Context, view *IndexView, ids []SegmentID) (compactionPlan, error) {
 	if err := ctx.Err(); err != nil {
 		return compactionPlan{}, err
