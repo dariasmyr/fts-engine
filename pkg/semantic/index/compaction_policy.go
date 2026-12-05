@@ -21,11 +21,12 @@ type CompactionPolicy struct {
 	// StaleRowThreshold is the minimum number of stale rows in a single segment
 	// to consider cleaning it up. Stale rows belong to deleted or replaced
 	// documents. Cleanup rebuilds only the live rows; if none remain, it removes
-	// the segment. Set to 0 to disable this threshold.
+	// the segment. If no adjacent pair fits MaxRebuildRows, an eligible single
+	// segment can still be cleaned. Set to 0 to disable this threshold.
 	StaleRowThreshold int
 	// MaxRebuildRows limits how many live rows may be rebuilt in one call,
 	// counting both segments together for a merge. Candidates above this limit
-	// are skipped. Set to 0 for no limit.
+	// are skipped. This is a row limit, not a time or memory budget. Set to 0 for no limit.
 	MaxRebuildRows int
 }
 
@@ -64,13 +65,13 @@ func selectCompaction(ctx context.Context, view *IndexView, p CompactionPolicy) 
 	if p.MergeSegmentThreshold < 0 || p.MergeSegmentThreshold == 1 || p.StaleRowThreshold < 0 || p.MaxRebuildRows < 0 {
 		return compactionPlan{}, ErrInvalidConfig
 	}
-	merge := p.MergeSegmentThreshold > 0 && len(view.segments) >= p.MergeSegmentThreshold
-	return chooseRange(ctx, view, p, merge, false)
+	considerNeighboringSegmentPairs := p.MergeSegmentThreshold > 0 && len(view.segments) >= p.MergeSegmentThreshold
+	return chooseRange(ctx, view, p, considerNeighboringSegmentPairs, false)
 }
 
-func chooseRange(ctx context.Context, view *IndexView, p CompactionPolicy, merge, preferStalePair bool) (compactionPlan, error) {
+func chooseRange(ctx context.Context, view *IndexView, p CompactionPolicy, considerNeighboringSegmentPairs, preferStalePair bool) (compactionPlan, error) {
 	best := compactionPlan{base: view}
-	if !merge && p.StaleRowThreshold == 0 {
+	if !considerNeighboringSegmentPairs && p.StaleRowThreshold == 0 {
 		return best, ctx.Err()
 	}
 	rank := noMaintenance
@@ -103,6 +104,7 @@ func chooseRange(ctx context.Context, view *IndexView, p CompactionPolicy, merge
 		best = compactionPlan{base: view, start: start, end: start + width, live: live, physical: live + stale}
 		rank = priority
 	}
+	allowCleanup := !considerNeighboringSegmentPairs || p.MaxRebuildRows > 0
 	prevLive, prevStale := 0, 0
 	for j, s := range view.segments {
 		if err := contextcheck.PeriodicError(ctx, j); err != nil {
@@ -111,12 +113,12 @@ func chooseRange(ctx context.Context, view *IndexView, p CompactionPolicy, merge
 		live := s.liveness.AllowedOrdinalCount()
 		stale := s.segment.len() - live
 		reclaim := p.StaleRowThreshold > 0 && stale >= p.StaleRowThreshold
-		if live == 0 && (merge || reclaim) {
+		if live == 0 && (considerNeighboringSegmentPairs || reclaim) {
 			consider(j, 1, removeStale, 0, stale)
-		} else if !merge && reclaim {
+		} else if allowCleanup && reclaim {
 			consider(j, 1, cleanSegment, live, stale)
 		}
-		if merge && j > 0 {
+		if considerNeighboringSegmentPairs && j > 0 {
 			consider(j-1, 2, mergePair, prevLive+live, prevStale+stale)
 		}
 		prevLive, prevStale = live, stale

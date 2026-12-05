@@ -219,7 +219,10 @@ For bounded maintenance, preview `SelectCompaction(ctx, policy)` or apply
 `selection, err := semanticService.Compact(ctx, index.CompactOptions{Policy: &policy})`.
 The latter selects and applies under one mutation gate. A policy can remove a
 fully stale segment, merge one adjacent pair under segment pressure, or clean
-one stale segment. `MaxRebuildRows` caps the selected live rows. Commit does
+one stale segment. If no pair fits `MaxRebuildRows`, a segment meeting the stale
+threshold can still be cleaned within that same cap. This reclaims stale rows
+without reducing the segment count. The cap limits live rows rebuilt, not time
+or memory. Commit does
 not run this soft policy: if its candidate exceeds `MaxSegments` or
 `MaxStaleVectors`, it tries at most two partial rebuilds before a full rebuild
 if necessary. The soft cap does not override those hard limits.

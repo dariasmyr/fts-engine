@@ -38,13 +38,25 @@ func TestCleanupSelection(t *testing.T) {
 	if !slices.Equal(sel.SegmentIDs, []SegmentID{2}) || sel.LiveRows != 1 || sel.StaleRows != 4 {
 		t.Fatal(sel)
 	}
-	// With segment pressure, a cleanup must not bypass the pair rebuild cap.
-	p.MergeSegmentThreshold, p.MaxRebuildRows = 2, 9
-	blocked, err := i.SelectCompaction(ctx, p)
-	if err != nil || len(blocked.SegmentIDs) != 0 {
-		t.Fatalf("blocked merge: %+v, %v", blocked, err)
+	for _, tc := range []struct {
+		name           string
+		cap, threshold int
+		ids            []SegmentID
+	}{
+		{"blocked pair picks most efficient cleanup", 9, 4, []SegmentID{2}},
+		{"cleanup exactly at cap", 1, 4, []SegmentID{2}},
+		{"eligible stale segment also too large", 8, 5, nil},
+		{"neither segment stale enough", 9, 6, nil},
+		{"pair exactly at cap wins", 10, 4, []SegmentID{1, 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := i.SelectCompaction(ctx, CompactionPolicy{MergeSegmentThreshold: 2, MaxRebuildRows: tc.cap, StaleRowThreshold: tc.threshold})
+			if err != nil || !slices.Equal(got.SegmentIDs, tc.ids) {
+				t.Fatalf("got %+v, %v; want %v", got, err, tc.ids)
+			}
+		})
 	}
-	p.MaxRebuildRows = 10
+	p.MergeSegmentThreshold, p.MaxRebuildRows = 2, 10
 	pair, err := i.Compact(ctx, CompactOptions{Policy: &p})
 	if err != nil || !slices.Equal(pair.SegmentIDs, []SegmentID{1, 2}) || pair.LiveRows != 10 || pair.StaleRows != 9 {
 		t.Fatalf("merge: %+v, %v", pair, err)
@@ -58,6 +70,21 @@ func TestCleanupEfficiencyComparison(t *testing.T) {
 		if got := compareCleanupEfficiency(tt.a, tt.b, tt.c, tt.d); got != tt.want {
 			t.Fatalf("%+v: got %d", tt, got)
 		}
+	}
+}
+
+func TestPolicyRemovesLastFullyStaleSegment(t *testing.T) {
+	i := compactionTestIndex(t, 1)
+	ctx := t.Context()
+	if err := i.DeleteDocument(ctx, "doc-00"); err != nil {
+		t.Fatal(err)
+	}
+	mustCommit(t, i)
+	nextID := i.nextSegmentID
+	p := CompactionPolicy{MergeSegmentThreshold: 2, StaleRowThreshold: 1, MaxRebuildRows: 1}
+	s, err := i.Compact(ctx, CompactOptions{Policy: &p})
+	if err != nil || !slices.Equal(s.SegmentIDs, []SegmentID{1}) || s.LiveRows != 0 || s.StaleRows != 1 || i.Statistics().Segments != 0 || i.nextSegmentID != nextID {
+		t.Fatalf("selection %+v, stats %+v, next ID %d: %v", s, i.Statistics(), i.nextSegmentID, err)
 	}
 }
 

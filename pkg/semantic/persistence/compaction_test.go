@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 )
 
@@ -89,6 +90,59 @@ func TestDurablePolicySkipsDiskAndKeepsReuse(t *testing.T) {
 	got, err = CompactAndSave(ctx, root, loaded.Index, opts)
 	if err != nil || got.ID != gen.ID+1 || loaded.Index.Statistics().Segments != 2 {
 		t.Fatalf("policy publication: %v %v", got, err)
+	}
+}
+
+func TestDurableCleanupWhenMergeExceedsCap(t *testing.T) {
+	ctx, root := t.Context(), t.TempDir()
+	idx := newTestIndex(t)
+	for _, ids := range [][]document.ID{{"a", "b"}, {"c", "d"}} {
+		for _, id := range ids {
+			if err := stageTestDocument(ctx, idx, id, []float32{float32(id[0]), 0}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := idx.Commit(ctx, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []document.ID{"a", "c"} {
+		if err := idx.DeleteDocument(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gen, err := CommitAndSave(ctx, root, idx, SaveOptions{ExpectedCurrentGeneration: &Generation{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := CompactAndSaveOptions{SaveOptions: SaveOptions{ExpectedCurrentGeneration: &gen}, Policy: &index.CompactionPolicy{MergeSegmentThreshold: 2, StaleRowThreshold: 1, MaxRebuildRows: 1}}
+	for pass := range 2 {
+		old := idx.View()
+		before := testSnapshot(t, ctx, idx)
+		next, err := CompactAndSave(ctx, root, idx, opts)
+		if err != nil || next.ID != gen.ID+1 {
+			t.Fatalf("pass %d: generation %v, %v", pass, next, err)
+		}
+		gen = next
+		after := testSnapshot(t, ctx, idx)
+		if len(after.Segments) != 2 || after.Segments[1-pass].Index != before.Segments[1-pass].Index || after.Segments[pass].ID != before.Revision.NextSegmentID || after.Revision.NextSegmentID != before.Revision.NextSegmentID+1 || !reflect.DeepEqual(after.Segments[pass].Rows, before.Segments[pass].Rows[1:]) || idx.Statistics().StaleVectors != 1-pass {
+			t.Fatalf("pass %d: wrong rebuilt rows, cursor or unchanged graph", pass)
+		}
+		loaded, err := Load(ctx, root, LoadOptions{})
+		if err != nil || loaded.Generation != gen || !reflect.DeepEqual(testSnapshot(t, ctx, loaded.Index).Metadata(), after.Metadata()) {
+			t.Fatalf("pass %d: reload mismatch: %v", pass, err)
+		}
+		for _, view := range []*index.IndexView{old, idx.View(), loaded.Index.View()} {
+			for _, id := range []document.ID{"b", "d"} {
+				r, err := view.Search(ctx, [][]float32{{float32(id[0]), 0}}, 1, index.QueryConfig{})
+				if err != nil || len(r.Hits) != 1 || r.Hits[0].DocID != id {
+					t.Fatalf("query %s: %+v, %v", id, r, err)
+				}
+			}
+		}
+	}
+	if skip, err := CompactAndSave(ctx, root, idx, opts); err != nil || skip != (Generation{}) {
+		t.Fatalf("after cleanup: %v, %v", skip, err)
 	}
 }
 

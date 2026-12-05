@@ -3,6 +3,8 @@ package index
 import (
 	"fmt"
 	"testing"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 )
 
 func BenchmarkSegmentQueryMatrix(b *testing.B) {
@@ -37,6 +39,57 @@ func BenchmarkSegmentQueryMatrix(b *testing.B) {
 				b.ReportMetric(float64(r.Stats.VisitedNodes), "visited/op")
 			})
 		}
+	}
+}
+
+func BenchmarkBlockedMerge(b *testing.B) {
+	ctx := b.Context()
+	i := newBenchmarkIndex(b, 256, 256, 2)
+	for s := range 2 {
+		addBenchmarkDocuments(b, i, 128*s, 128)
+		if err := i.Commit(ctx, nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+	for n := range 64 {
+		if err := i.DeleteDocument(ctx, document.ID(fmt.Sprintf("doc-%06d", n))); err != nil {
+			b.Fatal(err)
+		}
+	}
+	if err := i.Commit(ctx, nil); err != nil {
+		b.Fatal(err)
+	}
+	base, err := i.Snapshot(ctx)
+	if err != nil {
+		b.Fatal(err)
+	}
+	opts := CompactOptions{Policy: &CompactionPolicy{MergeSegmentThreshold: 2, StaleRowThreshold: 64, MaxRebuildRows: 64}}
+	b.ResetTimer()
+	for range b.N {
+		b.StopTimer()
+		idx, err := Restore(ctx, base)
+		if err != nil {
+			b.Fatal(err)
+		}
+		b.StartTimer()
+		sel, err := idx.Compact(ctx, opts)
+		b.StopTimer()
+		if err != nil {
+			b.Fatal(err)
+		}
+		b.ReportMetric(float64(sel.LiveRows), "rebuilt-rows/op")
+		b.ReportMetric(float64(64-idx.Statistics().StaleVectors), "reclaimed-rows/op")
+		hits := 0
+		for n := 64; n < 256; n++ {
+			r, err := idx.Search(ctx, [][]float32{benchmarkEmbedding(n)}, 1, QueryConfig{})
+			if err != nil {
+				b.Fatal(err)
+			}
+			if len(r.Hits) > 0 && r.Hits[0].DocID == document.ID(fmt.Sprintf("doc-%06d", n)) {
+				hits++
+			}
+		}
+		b.ReportMetric(float64(hits)/192, "self-recall@1")
 	}
 }
 
