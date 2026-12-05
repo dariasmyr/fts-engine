@@ -1,0 +1,443 @@
+package vectorsearch
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"slices"
+	"time"
+
+	"github.com/dariasmyr/fts-engine/v2/benchmarks/internal/vectorsearch/exact"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
+)
+
+const (
+	buildOrderAscending = "ascending"
+	buildPathProduction = "hnsw.Build"
+)
+
+type Config struct {
+	DatasetKinds        []DatasetKind
+	Metrics             []vector.Metric
+	Dimensions          int
+	VectorCount         int
+	QueryCount          int
+	DatasetSeed         uint64
+	Clusters            int
+	ChunksPerDocument   int
+	K                   int
+	MaxNeighbors        []int
+	EfConstruction      []int
+	EfSearch            []int
+	BuildSeeds          []uint64
+	FilterSelectivities []float64
+	FilterSeed          uint64
+	VisitLimit          int
+	Progress            func(Progress)
+}
+
+type Progress struct {
+	Dataset        DatasetKind
+	Metric         string
+	Build          int
+	Builds         int
+	MaxNeighbors   int
+	EfConstruction int
+	Seed           uint64
+	Order          BuildOrder
+	BuildPath      string
+}
+
+type buildTiming struct {
+	Duration         time.Duration
+	WallDuration     time.Duration
+	ProgressDuration time.Duration
+}
+
+type truthSweep struct {
+	filter resultFilter
+	report FilterParametersReport
+	hits   [][]vector.Hit
+}
+
+type indexStatsReport struct {
+	build   BuildInfoReport
+	graph   GraphStatsReport
+	storage StorageStatsReport
+}
+
+func DefaultConfig() Config {
+	return Config{
+		DatasetKinds:        []DatasetKind{DatasetUniform, DatasetClustered, DatasetDuplicate},
+		Metrics:             []vector.Metric{vector.MetricL2Squared, vector.MetricCosine},
+		Dimensions:          32,
+		VectorCount:         1_000,
+		QueryCount:          100,
+		DatasetSeed:         1,
+		Clusters:            8,
+		ChunksPerDocument:   4,
+		K:                   10,
+		MaxNeighbors:        []int{8, 16},
+		EfConstruction:      []int{32, 64},
+		EfSearch:            []int{16, 32, 64},
+		BuildSeeds:          []uint64{1, 2},
+		FilterSelectivities: []float64{1, 0.5, 0.1, 0.01, 0.001},
+		FilterSeed:          1,
+		VisitLimit:          1_000,
+	}
+}
+
+func Run(ctx context.Context, config Config) (Report, error) {
+	if ctx == nil {
+		return Report{}, vector.ErrNilContext
+	}
+	if err := validateConfig(config); err != nil {
+		return Report{}, err
+	}
+	report := Report{SchemaVersion: SchemaVersion, Benchmark: BenchmarkName}
+	builds := len(config.DatasetKinds) * len(config.Metrics) * len(config.MaxNeighbors) * len(config.EfConstruction) * len(config.BuildSeeds)
+	buildNumber := 0
+	for _, kind := range config.DatasetKinds {
+		dataset, err := GenerateDataset(DatasetConfig{
+			Kind: kind, Dimensions: config.Dimensions, Vectors: config.VectorCount,
+			Queries: config.QueryCount, Seed: config.DatasetSeed, Clusters: config.Clusters,
+			ChunksPerDocument: config.ChunksPerDocument,
+		})
+		if err != nil {
+			return Report{}, err
+		}
+		for _, metric := range config.Metrics {
+			searcher, err := exact.New(dataset.Vectors, config.Dimensions, metric, config.VectorCount)
+			if err != nil {
+				return Report{}, fmt.Errorf("vectorsearch: build exact searcher: %w", err)
+			}
+			truth, err := exactTruthSweeps(ctx, searcher, dataset.Queries, config)
+			if err != nil {
+				return Report{}, err
+			}
+			for _, maxNeighbors := range config.MaxNeighbors {
+				for _, efConstruction := range config.EfConstruction {
+					for _, seed := range config.BuildSeeds {
+						buildNumber++
+						runs, err := runBuild(ctx, config, dataset, metric, searcher, truth, maxNeighbors, efConstruction, seed, buildNumber, builds)
+						if err != nil {
+							return Report{}, err
+						}
+						report.Runs = append(report.Runs, runs...)
+					}
+				}
+			}
+		}
+	}
+	return report, nil
+}
+
+func runBuild(ctx context.Context, config Config, dataset Dataset, metric vector.Metric, searcher *exact.Searcher, truth []truthSweep, maxNeighbors, efConstruction int, seed uint64, buildNumber, builds int) ([]RunReport, error) {
+	hnswConfig := hnsw.Config{
+		Build: hnsw.BuildConfig{
+			MaxNeighbors: maxNeighbors, EfConstruction: efConstruction, Seed: seed,
+		},
+		Search: hnsw.SearchConfig{
+			EfSearch: max(config.K, config.EfSearch[0]), VisitLimit: config.VisitLimit,
+		},
+	}
+	progress := Progress{
+		Dataset: dataset.Config.Kind, Metric: metric.String(), Build: buildNumber, Builds: builds,
+		MaxNeighbors: maxNeighbors, EfConstruction: efConstruction, Seed: seed,
+		Order: BuildOrder{Name: buildOrderAscending}, BuildPath: buildPathProduction,
+	}
+	reader, timing, err := buildReader(ctx, searcher, hnswConfig, progress, config.Progress)
+	if err != nil {
+		return nil, err
+	}
+	indexStats, err := benchmarkIndexStats(reader)
+	if err != nil {
+		return nil, err
+	}
+
+	runs := make([]RunReport, 0, len(config.EfSearch)*len(truth))
+	for _, configuredEfSearch := range config.EfSearch {
+		for _, filteredTruth := range truth {
+			run, err := runQueries(ctx, config, dataset, metric, reader, filteredTruth, hnswConfig, timing, indexStats, configuredEfSearch)
+			if err != nil {
+				return nil, err
+			}
+			runs = append(runs, run)
+		}
+	}
+	return runs, nil
+}
+
+func buildReader(ctx context.Context, searcher *exact.Searcher, config hnsw.Config, progress Progress, callback func(Progress)) (*hnsw.Index, buildTiming, error) {
+	var callbackDuration time.Duration
+	started := time.Now()
+	reader, err := hnsw.Build(ctx, searcher.Store(), config)
+	if callback != nil {
+		callbackStarted := time.Now()
+		callback(progress)
+		callbackDuration = time.Since(callbackStarted)
+	}
+	wallDuration := time.Since(started)
+	timing := buildTiming{
+		Duration: wallDuration - callbackDuration, WallDuration: wallDuration, ProgressDuration: callbackDuration,
+	}
+	if timing.Duration < 0 {
+		timing.Duration = 0
+	}
+	if err != nil {
+		return nil, timing, fmt.Errorf("vectorsearch: %s build: %w", buildPathProduction, err)
+	}
+	return reader, timing, nil
+}
+
+func ordinalOrder(count int, seed uint64) []int {
+	order := make([]int, count)
+	for i := range order {
+		order[i] = i
+	}
+	rng := newRNG(seed, 0x6275696c646f7264)
+	rng.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
+	return order
+}
+
+func runQueries(ctx context.Context, config Config, dataset Dataset, metric vector.Metric, reader *hnsw.Index, truth truthSweep, hnswConfig hnsw.Config, timing buildTiming, indexStats indexStatsReport, configuredEfSearch int) (RunReport, error) {
+	latencies := make([]time.Duration, len(dataset.Queries))
+	var recall, documentRecall, exactDocuments, annDocuments float64
+	var visited, expanded, distances, rejected, incomplete, visitLimit int
+	var appliedEfSearch int
+	request := hnsw.QueryConfig{EfSearch: configuredEfSearch, VisitLimit: config.VisitLimit, ResultFilter: truth.filter}
+	for i, query := range dataset.Queries {
+		started := time.Now()
+		result, err := reader.Search(ctx, query, config.K, request)
+		latencies[i] = time.Since(started)
+		if err != nil {
+			return RunReport{}, fmt.Errorf("vectorsearch: search query %d: %w", i, err)
+		}
+		recall += StrictRecallAtK(result.Hits, truth.hits[i], config.K)
+		documentRecall += DocumentRecallAtK(result.Hits, truth.hits[i], config.K, config.ChunksPerDocument)
+		exactDocuments += float64(documentCardinality(truth.hits[i], config.K, config.ChunksPerDocument))
+		annDocuments += float64(documentCardinality(result.Hits, config.K, config.ChunksPerDocument))
+		visited += result.Stats.VisitedNodes
+		expanded += result.Stats.ExpandedNodes
+		distances += result.Stats.DistanceComputations
+		rejected += result.Stats.RejectedNodes
+		appliedEfSearch = result.Stats.AppliedEfSearch
+		if result.Incomplete {
+			incomplete++
+		}
+		if result.Stats.Termination == hnsw.TerminationVisitLimit {
+			visitLimit++
+		}
+	}
+	count := float64(len(dataset.Queries))
+	run := RunReport{
+		Dataset: DatasetReport{
+			Kind: dataset.Config.Kind, Hash: dataset.Hash, Metric: metric.String(), Dimensions: dataset.Config.Dimensions,
+			VectorCount: len(dataset.Vectors), QueryCount: len(dataset.Queries), Seed: dataset.Config.Seed, Clusters: dataset.Config.Clusters,
+			GeneratorVersion: SyntheticGeneratorVersion, ChunksPerDocument: dataset.Config.ChunksPerDocument,
+			DocumentCount: (len(dataset.Vectors) + dataset.Config.ChunksPerDocument - 1) / dataset.Config.ChunksPerDocument,
+		},
+		BuildOrder: BuildOrder{Name: buildOrderAscending},
+		BuildPath:  buildPathProduction,
+		BuildParameters: BuildParameters{
+			Dimensions: dataset.Config.Dimensions, Metric: metric.String(), MaxVectors: config.VectorCount,
+			MaxVectorBytes: uint64(config.VectorCount) * uint64(dataset.Config.Dimensions) * 4, MaxNeighbors: hnswConfig.Build.MaxNeighbors,
+			EfConstruction: hnswConfig.Build.EfConstruction, Seed: hnswConfig.Build.Seed,
+		},
+		BuildInfo: indexStats.build,
+		SearchParameters: SearchParameters{
+			DefaultEfSearch: hnswConfig.Search.EfSearch, MaxEfSearch: slices.Max(config.EfSearch),
+			DefaultVisitLimit: hnswConfig.Search.VisitLimit, MaxVisitLimit: config.VisitLimit, MaxK: config.K,
+		},
+		Request: RequestParameters{
+			K: config.K, ConfiguredEfSearch: configuredEfSearch, AppliedEfSearch: appliedEfSearch,
+			VisitLimit: config.VisitLimit, ResultFilter: truth.report,
+		},
+		GraphStats:      indexStats.graph.clone(),
+		StorageStats:    indexStats.storage,
+		BuildDurationNS: timing.Duration.Nanoseconds(), BuildWallDurationNS: timing.WallDuration.Nanoseconds(),
+		ProgressCallbackDurationNS: timing.ProgressDuration.Nanoseconds(),
+		Latency: LatencyReport{
+			P50NS: Percentile(latencies, 0.50).Nanoseconds(), P95NS: Percentile(latencies, 0.95).Nanoseconds(),
+			P99NS: Percentile(latencies, 0.99).Nanoseconds(),
+		},
+		Quality: QualityReport{
+			K: config.K, QueryCount: len(dataset.Queries), MeanRecallAtK: recall / count,
+			MeanDocumentRecallAtK: documentRecall / count, MeanExactDocumentCardinalityAtK: exactDocuments / count,
+			MeanANNDocumentCardinalityAtK: annDocuments / count,
+		},
+		SearchWork: SearchWorkReport{
+			AverageVisitedNodes: float64(visited) / count, AverageExpandedNodes: float64(expanded) / count,
+			AverageDistanceComputations: float64(distances) / count, AverageRejectedNodes: float64(rejected) / count,
+		},
+		SearchOutcome: SearchOutcomeReport{
+			IncompleteRate: float64(incomplete) / count, VisitLimitTerminationRate: float64(visitLimit) / count,
+		},
+		Mode: "hnsw_ann",
+	}
+	return run, nil
+}
+
+func exactTruthSweeps(ctx context.Context, searcher *exact.Searcher, queries [][]float32, config Config) ([]truthSweep, error) {
+	truth := make([]truthSweep, 0, len(config.FilterSelectivities))
+	for _, selectivity := range config.FilterSelectivities {
+		filter, report, err := deterministicFilter(searcher.Len(), selectivity, config.FilterSeed)
+		if err != nil {
+			return nil, err
+		}
+		hits := make([][]vector.Hit, len(queries))
+		for i, query := range queries {
+			result, err := searcher.Search(ctx, query, searcher.Len(), exact.Options{ResultFilter: filter})
+			if err != nil {
+				return nil, fmt.Errorf("vectorsearch: exact query %d at selectivity %g: %w", i, selectivity, err)
+			}
+			hits[i] = result.Hits
+		}
+		truth = append(truth, truthSweep{filter: filter, report: report, hits: hits})
+	}
+	return truth, nil
+}
+
+func deterministicFilter(count int, selectivity float64, seed uint64) (resultFilter, FilterParametersReport, error) {
+	eligible := min(count, max(1, int(math.Ceil(float64(count)*selectivity))))
+	report := FilterParametersReport{
+		RequestedSelectivity: selectivity, EffectiveSelectivity: float64(eligible) / float64(count),
+		EligibleOrdinals: eligible, Seed: seed, Method: "deterministic_ordinal_permutation_prefix",
+	}
+	if eligible == count {
+		report.Seed = 0
+		report.Method = "all_ordinals"
+		filter := newFullOrdinalFilter(uint32(count))
+		return filter, report, nil
+	}
+	order := ordinalOrder(count, seed^0x66696c746572)
+	allowed := make([]vector.Ordinal, eligible)
+	for i, ordinal := range order[:eligible] {
+		allowed[i] = vector.Ordinal(ordinal)
+	}
+	filter, err := newOrdinalFilter(uint32(count), allowed...)
+	if err != nil {
+		return nil, FilterParametersReport{}, fmt.Errorf("vectorsearch: construct result filter: %w", err)
+	}
+	return filter, report, nil
+}
+
+func DocumentRecallAtK(got, want []vector.Hit, k, chunksPerDocument int) float64 {
+	if k <= 0 || chunksPerDocument <= 0 {
+		return 0
+	}
+	wantDocuments := topDocumentSet(want, k, chunksPerDocument)
+	if len(wantDocuments) == 0 {
+		return 1
+	}
+	gotDocuments := topDocumentSet(got, k, chunksPerDocument)
+	matches := 0
+	for document := range wantDocuments {
+		if _, ok := gotDocuments[document]; ok {
+			matches++
+		}
+	}
+	return float64(matches) / float64(len(wantDocuments))
+}
+
+func documentCardinality(hits []vector.Hit, k, chunksPerDocument int) int {
+	return len(topDocumentSet(hits, k, chunksPerDocument))
+}
+
+// topDocumentSet groups the distance-ordered chunk stream by the best chunk per
+// document, then retains the first k documents.
+func topDocumentSet(hits []vector.Hit, k, chunksPerDocument int) map[int]struct{} {
+	documents := make(map[int]struct{}, min(k, len(hits)))
+	for _, hit := range hits {
+		documents[int(hit.Ordinal)/chunksPerDocument] = struct{}{}
+		if len(documents) == k {
+			break
+		}
+	}
+	return documents
+}
+
+func validateConfig(config Config) error {
+	if configListsEmpty(config) {
+		return fmt.Errorf("vectorsearch: dataset, metric, filter, and parameter sweeps must not be empty")
+	}
+	if config.Dimensions <= 0 || config.VectorCount <= 0 || config.QueryCount <= 0 || config.K <= 0 || config.K > config.VectorCount {
+		return fmt.Errorf("vectorsearch: invalid dimensions, counts, or k")
+	}
+	if config.ChunksPerDocument <= 0 {
+		return fmt.Errorf("vectorsearch: chunks per document must be positive")
+	}
+	if config.VisitLimit <= 0 || config.VisitLimit > config.VectorCount {
+		return fmt.Errorf("vectorsearch: visit limit must be in [1, vector count]")
+	}
+	for _, metric := range config.Metrics {
+		if !metric.Valid() {
+			return fmt.Errorf("vectorsearch: invalid metric %d", metric)
+		}
+	}
+	for _, maxNeighbors := range config.MaxNeighbors {
+		for _, efConstruction := range config.EfConstruction {
+			if maxNeighbors < 2 || efConstruction < maxNeighbors {
+				return fmt.Errorf("vectorsearch: ef construction must be >= max neighbors >= 2")
+			}
+		}
+	}
+	for _, efSearch := range config.EfSearch {
+		if efSearch <= 0 {
+			return fmt.Errorf("vectorsearch: configured ef search must be positive")
+		}
+	}
+	for _, selectivity := range config.FilterSelectivities {
+		if selectivity <= 0 || selectivity > 1 || math.IsNaN(selectivity) {
+			return fmt.Errorf("vectorsearch: filter selectivity must be in (0, 1]")
+		}
+	}
+	return nil
+}
+
+func configListsEmpty(config Config) bool {
+	return len(config.DatasetKinds) == 0 || len(config.Metrics) == 0 || len(config.MaxNeighbors) == 0 ||
+		len(config.EfConstruction) == 0 || len(config.EfSearch) == 0 || len(config.BuildSeeds) == 0 ||
+		len(config.FilterSelectivities) == 0
+}
+
+func benchmarkIndexStats(index *hnsw.Index) (indexStatsReport, error) {
+	diagnostics := index.Diagnostics()
+	graphFileBytes, err := hnsw.GraphFileSize(diagnostics.Graph)
+	if err != nil {
+		return indexStatsReport{}, fmt.Errorf("vectorsearch: graph file size: %w", err)
+	}
+	build := BuildInfoReport{
+		BuildVersion:          diagnostics.Build.BuildVersion,
+		LevelGeneratorVersion: diagnostics.Build.LevelGeneratorVersion,
+		MaxNeighbors:          diagnostics.Build.MaxNeighbors,
+		LevelZeroMaxNeighbors: diagnostics.Build.LevelZeroMaxNeighbors,
+		EfConstruction:        diagnostics.Build.EfConstruction,
+		Seed:                  diagnostics.Build.Seed,
+	}
+	graphStats := GraphStatsReport{
+		NodeCount:        diagnostics.Graph.NodeCount,
+		VectorCount:      diagnostics.Graph.NodeCount,
+		MaxLevel:         diagnostics.MaxLevel,
+		LevelNodeCounts:  diagnostics.LevelNodeCounts,
+		LevelLinkCounts:  diagnostics.LevelLinkCounts,
+		ZeroDegreeNodes:  diagnostics.ZeroDegreeNodes,
+		ReachableNodes:   diagnostics.ReachableNodes,
+		UnreachableNodes: diagnostics.UnreachableNodes,
+	}
+	storage := StorageStatsReport{
+		VectorRows:        index.Len(),
+		GraphNodes:        index.Len(),
+		LevelPlacements:   diagnostics.LevelPlacements,
+		DirectedLinks:     diagnostics.Graph.Level0LinkCount + diagnostics.Graph.UpperLinkCount,
+		VectorBytes:       diagnostics.VectorBytes,
+		NodeMetadataBytes: diagnostics.NodeMetadataBytes,
+		OffsetBytes:       diagnostics.OffsetBytes,
+		LinkBytes:         diagnostics.LinkBytes,
+		GraphFileBytes:    graphFileBytes,
+		TotalBytes: diagnostics.VectorBytes + diagnostics.NodeMetadataBytes +
+			diagnostics.OffsetBytes + diagnostics.LinkBytes,
+	}
+	return indexStatsReport{build: build, graph: graphStats, storage: storage}, nil
+}

@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"sync"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 )
 
 type docAccum struct {
@@ -31,7 +33,7 @@ type Service struct {
 	collection                     *collectionStats
 	registry                       *DocRegistry
 	tombstones                     *Tombstones
-	pendingRegistrySnapshot        []DocID
+	pendingRegistrySnapshot        []document.ID
 	pendingTombstonesSnapshot      []uint64
 	pendingCollectionStatsSnapshot *CollectionStatsSnapshot
 	singleField                    bool
@@ -57,8 +59,8 @@ func New(index Index, keyGen KeyGenerator, opts ...*Option) *Service {
 		return nil, fmt.Errorf("fts: field %q is not available (service was built with fts.New; use fts.NewMultiField to index arbitrary fields)", name)
 	}
 	if index != nil {
-		s.indexes[DefaultField] = index
-		s.setInitialFieldPipelineDescriptor(DefaultField)
+		s.indexes[document.DefaultField] = index
+		s.setInitialFieldPipelineDescriptor(document.DefaultField)
 	}
 	return s
 }
@@ -215,11 +217,11 @@ func newService(keyGen KeyGenerator, opts ...*Option) *Service {
 	return s
 }
 
-func (s *Service) Delete(docID DocID) bool {
+func (s *Service) Delete(docID document.ID) bool {
 	return s.delete(docID, true)
 }
 
-func (s *Service) delete(docID DocID, checkCompaction bool) bool {
+func (s *Service) delete(docID document.ID, checkCompaction bool) bool {
 	if s == nil || docID == "" {
 		return false
 	}
@@ -240,7 +242,7 @@ func (s *Service) delete(docID DocID, checkCompaction bool) bool {
 	return true
 }
 
-func (s *Service) Update(ctx context.Context, doc Document) error {
+func (s *Service) Update(ctx context.Context, doc document.Document) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -296,7 +298,7 @@ func (s *Service) SnapshotComponents() (Index, Filter) {
 	}
 
 	s.mu.RLock()
-	idx := s.indexes[DefaultField]
+	idx := s.indexes[document.DefaultField]
 	s.mu.RUnlock()
 	return idx, s.filter
 }
@@ -308,7 +310,7 @@ func (s *Service) SnapshotCollectionStats() *CollectionStatsSnapshot {
 	return s.collection.snapshot(s.registry)
 }
 
-func (s *Service) SnapshotRegistry() []DocID {
+func (s *Service) SnapshotRegistry() []document.ID {
 	if s == nil || s.registry == nil {
 		return nil
 	}

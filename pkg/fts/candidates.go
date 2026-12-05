@@ -6,6 +6,8 @@ import (
 	"math"
 	"slices"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/posting"
 )
 
@@ -18,7 +20,7 @@ type candidateSet struct {
 
 const candidateMapThreshold = 64
 
-func (s *Service) newCandidateSet(ctx context.Context, ids []DocID) (*candidateSet, error) {
+func (s *Service) newCandidateSet(ctx context.Context, ids []document.ID) (*candidateSet, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

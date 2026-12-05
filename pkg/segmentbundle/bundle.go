@@ -3,7 +3,7 @@
 //
 // Use this package when a complete sealed index should be encoded as one
 // io.Writer/io.Reader-backed object. For filesystem persistence with manifests,
-// separate field files, filters, and mmap support, use pkg/ftspersist.
+// separate field files, filters, and mmap support, use pkg/fts/persistence.
 package segmentbundle
 
 import (
@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"io"
 	"slices"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/sealedstate"
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
@@ -32,7 +34,7 @@ type LoadedBundle struct {
 	Fields          map[string]*ftse.Reader
 	MultiField      bool
 	CollectionStats *fts.CollectionStatsSnapshot
-	Registry        []fts.DocID
+	Registry        []document.ID
 	Tombstones      []uint64
 	Pipelines       map[string]fts.PipelineDescriptor
 	KeyGenerator    *fts.KeyGeneratorDescriptor
@@ -49,23 +51,23 @@ type bundleEnvelope struct {
 	SegmentPayload  []byte
 	Fields          []bundleField
 	CollectionStats *fts.CollectionStatsSnapshot
-	Registry        []fts.DocID
+	Registry        []document.ID
 	Tombstones      []uint64
 	Pipelines       map[string]fts.PipelineDescriptor
 	KeyGenerator    *fts.KeyGeneratorDescriptor
 }
 
 // SaveBundle writes a single-field sealed segment bundle to w.
-func SaveBundle(w io.Writer, source posting.Exporter, stats *fts.CollectionStatsSnapshot, registry []fts.DocID, tombstones []uint64, opts BundleSaveOptions) error {
-	return saveBundle(w, map[string]posting.Exporter{fts.DefaultField: source}, false, stats, registry, tombstones, opts)
+func SaveBundle(w io.Writer, source posting.Exporter, stats *fts.CollectionStatsSnapshot, registry []document.ID, tombstones []uint64, opts BundleSaveOptions) error {
+	return saveBundle(w, map[string]posting.Exporter{document.DefaultField: source}, false, stats, registry, tombstones, opts)
 }
 
 // SaveMultiFieldBundle writes a multi-field sealed segment bundle to w.
-func SaveMultiFieldBundle(w io.Writer, fields map[string]posting.Exporter, stats *fts.CollectionStatsSnapshot, registry []fts.DocID, tombstones []uint64, opts BundleSaveOptions) error {
+func SaveMultiFieldBundle(w io.Writer, fields map[string]posting.Exporter, stats *fts.CollectionStatsSnapshot, registry []document.ID, tombstones []uint64, opts BundleSaveOptions) error {
 	return saveBundle(w, fields, true, stats, registry, tombstones, opts)
 }
 
-func saveBundle(w io.Writer, fields map[string]posting.Exporter, multiField bool, stats *fts.CollectionStatsSnapshot, registry []fts.DocID, tombstones []uint64, opts BundleSaveOptions) error {
+func saveBundle(w io.Writer, fields map[string]posting.Exporter, multiField bool, stats *fts.CollectionStatsSnapshot, registry []document.ID, tombstones []uint64, opts BundleSaveOptions) error {
 	if w == nil {
 		return fmt.Errorf("segmentbundle: save bundle: nil writer")
 	}
@@ -105,7 +107,7 @@ func saveBundle(w io.Writer, fields map[string]posting.Exporter, multiField bool
 		MultiField:      multiField,
 		Fields:          bundleFields,
 		CollectionStats: stats,
-		Registry:        append([]fts.DocID(nil), registry...),
+		Registry:        append([]document.ID(nil), registry...),
 		Tombstones:      append([]uint64(nil), tombstones...),
 		Pipelines:       clonePipelineDescriptors(opts.Pipelines),
 		KeyGenerator:    cloneKeyGeneratorDescriptor(opts.KeyGenerator),
@@ -137,7 +139,7 @@ func LoadBundle(r io.Reader) (*LoadedBundle, error) {
 	}
 	fieldNames := make([]string, 0, len(envelope.Fields))
 	if len(envelope.Fields) == 0 && len(envelope.SegmentPayload) > 0 {
-		fieldNames = append(fieldNames, fts.DefaultField)
+		fieldNames = append(fieldNames, document.DefaultField)
 	} else {
 		for _, field := range envelope.Fields {
 			fieldNames = append(fieldNames, field.FieldName)
@@ -155,7 +157,7 @@ func LoadBundle(r io.Reader) (*LoadedBundle, error) {
 		Fields:          fields,
 		MultiField:      envelope.MultiField,
 		CollectionStats: envelope.CollectionStats,
-		Registry:        append([]fts.DocID(nil), envelope.Registry...),
+		Registry:        append([]document.ID(nil), envelope.Registry...),
 		Tombstones:      append([]uint64(nil), envelope.Tombstones...),
 		Pipelines:       clonePipelineDescriptors(envelope.Pipelines),
 		KeyGenerator:    cloneKeyGeneratorDescriptor(envelope.KeyGenerator),
@@ -227,7 +229,7 @@ func RestoreService(bundle *LoadedBundle, keyGen fts.KeyGenerator, opts ...*fts.
 }
 
 // SaveBundleToBytes writes a single-field sealed segment bundle to memory.
-func SaveBundleToBytes(source posting.Exporter, stats *fts.CollectionStatsSnapshot, registry []fts.DocID, tombstones []uint64, opts BundleSaveOptions) ([]byte, error) {
+func SaveBundleToBytes(source posting.Exporter, stats *fts.CollectionStatsSnapshot, registry []document.ID, tombstones []uint64, opts BundleSaveOptions) ([]byte, error) {
 	var buf bytes.Buffer
 	if err := SaveBundle(&buf, source, stats, registry, tombstones, opts); err != nil {
 		return nil, err
@@ -266,7 +268,7 @@ func loadBundleReaders(envelope bundleEnvelope) (map[string]*ftse.Reader, error)
 		if err != nil {
 			return nil, fmt.Errorf("segmentbundle: load bundle: open segment payload: %w", err)
 		}
-		return map[string]*ftse.Reader{fts.DefaultField: reader}, nil
+		return map[string]*ftse.Reader{document.DefaultField: reader}, nil
 	}
 
 	fields := make(map[string]*ftse.Reader, len(envelope.Fields))

@@ -1,5 +1,7 @@
 package fts
 
+import "github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 // Option configures a Service during construction. Its implementation is
 // intentionally opaque so callers cannot apply configuration after construction.
 type Option struct {
@@ -79,9 +81,9 @@ func WithCollectionStatsSnapshot(snapshot *CollectionStatsSnapshot) *Option {
 	})
 }
 
-func WithDocRegistrySnapshot(ids []DocID) *Option {
+func WithDocRegistrySnapshot(ids []document.ID) *Option {
 	return newOption(func(s *Service) {
-		s.pendingRegistrySnapshot = append([]DocID(nil), ids...)
+		s.pendingRegistrySnapshot = append([]document.ID(nil), ids...)
 	})
 }
 

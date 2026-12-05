@@ -1,0 +1,188 @@
+package store
+
+import (
+	"context"
+	"encoding/binary"
+	"io"
+	"math"
+
+	"github.com/dariasmyr/fts-engine/v2/internal/binio"
+	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+)
+
+// 32 rows at 768 dimensions. Larger blocks saved less than 0.6% in corpus
+// Load measurements relative to this size and increase per-segment scratch.
+const readBlockBytes = 96 << 10
+
+// Read decodes one complete SVEC file from a reader positioned at its start.
+// Size is the complete, independently known length including the CRC footer.
+// The reader must reach EOF at that length. Read does not close it.
+func Read(ctx context.Context, reader io.Reader, size uint64, limits FileLimits) (*Dense, FileMetadata, error) {
+	if ctx == nil {
+		return nil, FileMetadata{}, vector.ErrNilContext
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, FileMetadata{}, err
+	}
+	if err := limits.validate(); err != nil {
+		return nil, FileMetadata{}, err
+	}
+	if reader == nil || size < FileOverhead {
+		return nil, FileMetadata{}, ErrCorruptFile
+	}
+	frame := binio.NewReadFrame(ctx, reader, size)
+	var header [vectorHeaderSize]byte
+	_, headerErr := io.ReadFull(frame, header[:])
+	if headerErr == nil {
+		headerErr = validateReadHeader(header[:])
+	}
+	var store *Dense
+	var decodeErr error
+	if headerErr == nil {
+		store, decodeErr = readDense(ctx, frame, header[:], size, limits)
+	}
+	ref, checksum, err := frame.Finish()
+	if err == binio.ErrReadSize {
+		return nil, FileMetadata{}, ErrCorruptFile
+	}
+	if err != nil && err != binio.ErrChecksum {
+		return nil, FileMetadata{}, err
+	}
+	if headerErr != nil {
+		return nil, FileMetadata{}, headerErr
+	}
+	if err == binio.ErrChecksum {
+		return nil, FileMetadata{}, ErrCorruptFile
+	}
+	if decodeErr != nil {
+		return nil, FileMetadata{}, decodeErr
+	}
+	return store, FileMetadata{FileRef: ref, CRC32: checksum}, nil
+}
+
+func validateReadHeader(data []byte) error {
+	if string(data[vectorHeaderMagicOffset:vectorHeaderVersionOffset]) != vectorMagic {
+		return ErrCorruptFile
+	}
+	version := binary.LittleEndian.Uint16(data[vectorHeaderVersionOffset:vectorHeaderSizeOffset])
+	if version != vectorVersion {
+		return ErrUnsupportedVersion
+	}
+	if binary.LittleEndian.Uint16(data[vectorHeaderSizeOffset:vectorHeaderDimensionsOffset]) != vectorHeaderSize ||
+		data[vectorHeaderReservedOffset] != 0 || data[vectorHeaderReservedOffset+1] != 0 ||
+		binary.LittleEndian.Uint64(data[vectorHeaderTailOffset:vectorHeaderSize]) != 0 {
+		return ErrCorruptFile
+	}
+	if binary.LittleEndian.Uint32(data[vectorHeaderReservedPolicyOffset:vectorHeaderVectorBytesOffset]) != 0 {
+		return ErrCorruptFile
+	}
+	return nil
+}
+
+func readDense(ctx context.Context, reader io.Reader, data []byte, size uint64, limits FileLimits) (*Dense, error) {
+	dimensions := int(binary.LittleEndian.Uint32(data[vectorHeaderDimensionsOffset:vectorHeaderMetricOffset]))
+	metric := vector.Metric(data[vectorHeaderMetricOffset])
+	normalization := vector.Normalization(data[vectorHeaderNormalizationOffset])
+	count := uint64(binary.LittleEndian.Uint32(data[vectorHeaderCountOffset:vectorHeaderReservedPolicyOffset]))
+	vectorBytes := binary.LittleEndian.Uint64(data[vectorHeaderVectorBytesOffset:vectorHeaderTailOffset])
+	if dimensions <= 0 || dimensions > limits.MaxDimensions ||
+		count > uint64(limits.MaxVectors) ||
+		vectorBytes > limits.MaxVectorBytes {
+		return nil, ErrLimitExceeded
+	}
+
+	expectedComponents, ok := binio.CheckedMultiplyUint64(count, uint64(dimensions))
+	if !ok || expectedComponents > uint64(math.MaxInt) {
+		return nil, ErrLimitExceeded
+	}
+	expectedBytes, ok := binio.CheckedMultiplyUint64(expectedComponents, float32ByteSize)
+	if !ok || expectedBytes > uint64(math.MaxInt) {
+		return nil, ErrLimitExceeded
+	}
+	if expectedBytes != vectorBytes {
+		return nil, ErrCorruptFile
+	}
+	expectedSize, ok := binio.CheckedAddUint64(FileOverhead, vectorBytes)
+	if !ok {
+		return nil, ErrLimitExceeded
+	}
+	if expectedSize != size {
+		return nil, ErrCorruptFile
+	}
+
+	spec, err := vector.NewSpec(dimensions, metric)
+	if err != nil || spec.Normalization() != normalization {
+		return nil, ErrCorruptFile
+	}
+
+	mutable, err := NewMutable(dimensions, metric, int(count))
+	if err != nil {
+		return nil, ErrCorruptFile
+	}
+	if count != 0 {
+		if err := readRows(ctx, reader, mutable, int(count), dimensions); err != nil {
+			return nil, err
+		}
+	}
+	store, err := mutable.Seal()
+	if err != nil {
+		return nil, fileErrorf(ErrCorruptFile, "vector storage is invalid: %v", err)
+	}
+	return store, nil
+}
+
+func readRows(ctx context.Context, reader io.Reader, mutable *Mutable, count, dimensions int) error {
+	rowBytes := dimensions * float32ByteSize
+	batchRows := min(count, readBlockBytes/rowBytes)
+	if batchRows == 0 {
+		// A wide row is itself larger than the scratch budget. Decode it
+		// into unpublished mutable storage and apply the same validation.
+		return readWideRows(reader, mutable, count)
+	}
+	block := make([]byte, batchRows*rowBytes)
+	row := make([]float32, dimensions)
+	for start := 0; start < count; {
+		n := min(batchRows, count-start)
+		if _, err := io.ReadFull(reader, block[:n*rowBytes]); err != nil {
+			return err
+		}
+		for i := range n {
+			if err := contextcheck.PeriodicError(ctx, start+i); err != nil {
+				return err
+			}
+			decodeFloats(row, block[i*rowBytes:(i+1)*rowBytes])
+			if err := mutable.AppendCanonical(row); err != nil {
+				return fileErrorf(ErrCorruptFile, "vector row %d is invalid: %v", start+i, err)
+			}
+		}
+		start += n
+	}
+	return nil
+}
+
+func readWideRows(reader io.Reader, mutable *Mutable, count int) error {
+	block := make([]byte, readBlockBytes)
+	for i := range count {
+		row := mutable.state.appendRow()
+		for start := 0; start < len(row); {
+			n := min(len(block)/float32ByteSize, len(row)-start)
+			if _, err := io.ReadFull(reader, block[:n*float32ByteSize]); err != nil {
+				return err
+			}
+			decodeFloats(row[start:start+n], block)
+			start += n
+		}
+		if err := copyCanonical(mutable.state.spec, row, row); err != nil {
+			return fileErrorf(ErrCorruptFile, "vector row %d is invalid: %v", i, err)
+		}
+	}
+	return nil
+}
+
+func decodeFloats(dst []float32, data []byte) {
+	data = data[:len(dst)*float32ByteSize]
+	for i := range dst {
+		dst[i] = math.Float32frombits(binary.LittleEndian.Uint32(data[i*float32ByteSize:]))
+	}
+}
