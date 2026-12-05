@@ -49,7 +49,7 @@ func TestSaveLoadRestoresHNSWSearch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := idx.Commit(ctx); err != nil {
+	if err := idx.Commit(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -131,7 +131,7 @@ func TestCompactSaveLoadContinuesWriting(t *testing.T) {
 
 	add("replace", []float32{0, 0})
 	add("delete", []float32{10, 0})
-	if err := idx.Commit(ctx); err != nil {
+	if err := idx.Commit(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := idx.ReplaceDocument(ctx, "replace", []index.ChunkEmbedding{{
@@ -145,7 +145,7 @@ func TestCompactSaveLoadContinuesWriting(t *testing.T) {
 	if err := idx.DeleteDocument(ctx, "delete"); err != nil {
 		t.Fatal(err)
 	}
-	if err := idx.Commit(ctx); err != nil {
+	if err := idx.Commit(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := idx.Compact(ctx, index.CompactOptions{}); err != nil {

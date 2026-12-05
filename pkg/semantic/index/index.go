@@ -297,18 +297,11 @@ func (i *Index) ValidateSearchRequest(ctx context.Context, k int, config QueryCo
 // Commit publishes the pending batch in memory. It performs no persistence
 // I/O itself. An optional BeforePublish callback may establish an external
 // commit point. If it returns an error, the previous view remains searchable
-// and the batch stays pending for retry. Commit accepts at most one non-nil
-// callback.
+// and the batch stays pending for retry. Pass nil to commit without constructing a snapshot.
 //
 // After the callback returns nil, publication cannot be canceled or fail.
 // Searches continue against the previous immutable view until publication.
-func (i *Index) Commit(ctx context.Context, beforePublish ...BeforePublish) error {
-	if ctx == nil {
-		return vector.ErrNilContext
-	}
-	if len(beforePublish) > 1 || (len(beforePublish) == 1 && beforePublish[0] == nil) {
-		return ErrInvalidConfig
-	}
+func (i *Index) Commit(ctx context.Context, beforePublish BeforePublish) error {
 	if err := i.lockMutations(ctx); err != nil {
 		return err
 	}
@@ -318,76 +311,12 @@ func (i *Index) Commit(ctx context.Context, beforePublish ...BeforePublish) erro
 	if err != nil {
 		return err
 	}
-	var callback BeforePublish
-	if len(beforePublish) != 0 {
-		callback = beforePublish[0]
-	}
-	return i.acceptCandidate(ctx, candidate, callback)
+	return i.publishCandidate(ctx, candidate, beforePublish)
 }
 
-// PrepareCommit prepares pending mutations for external persistence. On success
-// the caller owns the mutation gate and must defer Close on the returned change.
-func (i *Index) PrepareCommit(ctx context.Context) (PreparedChange, error) {
-	if err := i.lockMutations(ctx); err != nil {
-		return PreparedChange{}, err
-	}
-	candidate, err := i.prepareCommitCandidate(ctx)
-	if err != nil {
-		i.unlockMutations()
-		return PreparedChange{}, err
-	}
-	return i.preparePublication(ctx, candidate)
-}
-
-// PrepareCompaction selects and prepares under one mutation gate. A policy
-// with no candidate returns nil, nil and releases the gate. A manual no-op
-// returns a persistable snapshot. Defer Close on every non-nil change.
-// BeforePublish belongs to Compact, not to this explicit publication API.
-func (i *Index) PrepareCompaction(ctx context.Context, opts CompactOptions) (*PreparedChange, error) {
-	if opts.BeforePublish != nil {
-		return nil, ErrInvalidConfig
-	}
-	if err := i.lockMutations(ctx); err != nil {
-		return nil, err
-	}
-	plan, err := i.planCommittedCompaction(ctx, opts)
-	if err != nil {
-		i.unlockMutations()
-		return nil, err
-	}
-	if opts.Policy != nil && plan.start == plan.end {
-		i.unlockMutations()
-		return nil, nil
-	}
-	candidate, err := i.prepareCompactCandidate(ctx, plan)
-	if err != nil {
-		i.unlockMutations()
-		return nil, err
-	}
-	change, err := i.preparePublication(ctx, candidate)
-	if err != nil {
-		return nil, err
-	}
-	return &change, nil
-}
-
-// On failure release the gate; on success transfer it to the caller.
-func (i *Index) preparePublication(ctx context.Context, candidate stateCandidate) (PreparedChange, error) {
-	if err := i.validateCandidate(candidate); err != nil {
-		i.unlockMutations()
-		return PreparedChange{}, err
-	}
-	snapshot, err := i.snapshotCandidate(ctx, candidate)
-	if err != nil {
-		i.unlockMutations()
-		return PreparedChange{}, err
-	}
-	return PreparedChange{Snapshot: snapshot, publication: &publication{index: i, candidate: candidate}}, nil
-}
-
-// acceptCandidate is shared by commit and compaction. The caller holds the
+// publishCandidate is shared by commit and compaction. The caller holds the
 // mutation gate from preparation through publication.
-func (i *Index) acceptCandidate(ctx context.Context, candidate stateCandidate, beforePublish BeforePublish) error {
+func (i *Index) publishCandidate(ctx context.Context, candidate stateCandidate, beforePublish BeforePublish) error {
 	// Validation boundary: reject any mismatch between the prepared candidate
 	// and the mutable state before invoking a callback with external side effects.
 	if err := i.validateCandidate(candidate); err != nil {
@@ -396,6 +325,9 @@ func (i *Index) acceptCandidate(ctx context.Context, candidate stateCandidate, b
 	if beforePublish != nil {
 		snapshot, err := i.snapshotCandidate(ctx, candidate)
 		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if err := beforePublish(snapshot); err != nil {
@@ -556,7 +488,7 @@ func (i *Index) Compact(ctx context.Context, opts CompactOptions) (CompactionSel
 	if err != nil {
 		return CompactionSelection{}, err
 	}
-	if err := i.acceptCandidate(ctx, candidate, opts.BeforePublish); err != nil {
+	if err := i.publishCandidate(ctx, candidate, opts.BeforePublish); err != nil {
 		return CompactionSelection{}, err
 	}
 	return selection, nil

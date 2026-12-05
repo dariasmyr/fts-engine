@@ -86,7 +86,7 @@ func BenchmarkMultiChunkGroupingSearch(b *testing.B) {
 			b.Fatal(err)
 		}
 		if (n+1)%16 == 0 {
-			if err := i.Commit(b.Context()); err != nil {
+			if err := i.Commit(b.Context(), nil); err != nil {
 				b.Fatal(err)
 			}
 		}

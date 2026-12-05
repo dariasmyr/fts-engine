@@ -205,7 +205,7 @@ func populateSemanticDocuments(
 			checkpointPruneDuration = time.Since(pruneStartedAt)
 			pruneDuration += checkpointPruneDuration
 		} else {
-			if err := runtimeState.service.Commit(ctx); err != nil {
+			if err := runtimeState.service.Commit(ctx, nil); err != nil {
 				return fmt.Errorf("commit semantic HNSW checkpoint: %w", err)
 			}
 			checkpointCommitDuration = time.Since(commitStartedAt)

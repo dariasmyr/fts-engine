@@ -16,7 +16,7 @@ func BenchmarkSegmentQueryMatrix(b *testing.B) {
 		}
 		for i := range segments {
 			addBenchmarkDocuments(b, idx, i*(docs/segments), docs/segments)
-			if err := idx.Commit(b.Context()); err != nil {
+			if err := idx.Commit(b.Context(), nil); err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -48,7 +48,7 @@ func BenchmarkPolicyPass(b *testing.B) {
 				idx := newBenchmarkIndex(b, 160, 160, 10)
 				for i := range 10 {
 					addBenchmarkDocuments(b, idx, i*16, 16)
-					if err := idx.Commit(b.Context()); err != nil {
+					if err := idx.Commit(b.Context(), nil); err != nil {
 						b.Fatal(err)
 					}
 				}

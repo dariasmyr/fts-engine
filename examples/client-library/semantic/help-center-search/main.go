@@ -39,7 +39,7 @@ func main() {
 			"body": {Text: articles[id]},
 		}}))
 	}
-	must(semanticService.Commit(ctx))
+	must(semanticService.Commit(ctx, nil))
 
 	query := "I changed my mind about my purchase. Can I get my money back?"
 	fmt.Println("Customer:", query)

@@ -51,7 +51,7 @@ func BenchmarkPersistenceRead(b *testing.B) {
 						b.Fatal(err)
 					}
 				}
-				if err := idx.Commit(ctx); err != nil {
+				if err := idx.Commit(ctx, nil); err != nil {
 					b.Fatal(err)
 				}
 			}

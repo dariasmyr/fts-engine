@@ -34,7 +34,7 @@ func main() {
 	must(idx.AddDocument(ctx, "hotel", []index.ChunkEmbedding{
 		chunkEmbedding("hotel", []float32{1, 0}),
 	}))
-	must(idx.Commit(ctx))
+	must(idx.Commit(ctx, nil))
 	must(idx.AddDocument(ctx, "boats", []index.ChunkEmbedding{
 		chunkEmbedding("boats", []float32{0, 1}),
 	}))

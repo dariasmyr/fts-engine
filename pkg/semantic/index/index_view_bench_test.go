@@ -14,7 +14,7 @@ func BenchmarkIndexDocumentIDs(b *testing.B) {
 	documentsPerSegment := documents / segmentCount
 	for segment := range segmentCount {
 		addBenchmarkDocuments(b, index, segment*documentsPerSegment, documentsPerSegment)
-		if err := index.Commit(context.Background()); err != nil {
+		if err := index.Commit(context.Background(), nil); err != nil {
 			b.Fatal(err)
 		}
 	}

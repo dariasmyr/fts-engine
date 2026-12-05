@@ -11,10 +11,23 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
-// BeforePublish accepts a prepared view's detached metadata and immutable
-// HNSW indexes before that view becomes searchable. It runs with mutations
-// blocked and may search the current view, but must not mutate the index, call
-// Commit, or call Compact.
+// BeforePublish is an optional callback for [Index.Commit] and [Index.Compact].
+// The index passes it a [Snapshot] of the proposed new view while searches
+// still use the old view. Return nil to publish the new view, or an error to
+// keep the old one. A rejected commit leaves its pending changes available for retry.
+//
+// For example, an application can reject a commit that exceeds its segment budget:
+//
+//	err := idx.Commit(ctx, func(next index.Snapshot) error {
+//		if len(next.Segments) > maxSegments {
+//			return fmt.Errorf("segment budget exceeded: %d > %d", len(next.Segments), maxSegments)
+//		}
+//		return nil
+//	})
+//
+// Snapshot metadata is detached; the underlying HNSW indexes are immutable.
+// Mutations wait until the callback returns. It may search the same index,
+// but must not mutate it or call Commit or Compact on it.
 type BeforePublish func(Snapshot) error
 
 type commitState struct {

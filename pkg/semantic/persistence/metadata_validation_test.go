@@ -107,7 +107,7 @@ func TestPruneDistinguishesHistoricalCorruptionFromBudget(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if err := idx.Commit(ctx); err != nil {
+			if err := idx.Commit(ctx, nil); err != nil {
 				t.Fatal(err)
 			}
 			gens := saveTestGenerations(t, ctx, root, idx, 3)
@@ -155,7 +155,7 @@ func TestLoadChecksModelBeforeDomainRowValidation(t *testing.T) {
 	if err := semanticService.AddDocument(ctx, persistenceDocument("corrupt")); err != nil {
 		t.Fatal(err)
 	}
-	if err := semanticService.Commit(ctx); err != nil {
+	if err := semanticService.Commit(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	generation, err := SaveService(ctx, root, semanticService, SaveOptions{ExpectedCurrentGeneration: &Generation{}})

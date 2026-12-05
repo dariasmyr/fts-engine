@@ -69,12 +69,9 @@ func CommitAndSave(
 		return Generation{}, ErrCorrupt
 	}
 	expected := *options.ExpectedCurrentGeneration
-	change, err := idx.PrepareCommit(ctx)
-	if err != nil {
-		return Generation{}, err
-	}
-	defer change.Close()
-	return saveAndPublish(ctx, dst, change, options.Pipeline, expected, cfg)
+	var saved saveResult
+	err = idx.Commit(ctx, saved.beforePublish(ctx, dst, options.Pipeline, expected, &cfg))
+	return saved.result(err)
 }
 
 // SaveService writes a committed model-backed service using its own
@@ -106,12 +103,9 @@ func CommitAndSaveService(ctx context.Context, dst string, svc *service.Service,
 		return Generation{}, ErrCorrupt
 	}
 	expected := *options.ExpectedCurrentGeneration
-	change, err := svc.PrepareCommit(ctx)
-	if err != nil {
-		return Generation{}, err
-	}
-	defer change.Close()
-	return saveAndPublish(ctx, dst, change, &pipeline, expected, cfg)
+	var saved saveResult
+	err = svc.Commit(ctx, saved.beforePublish(ctx, dst, &pipeline, expected, &cfg))
+	return saved.result(err)
 }
 
 func serviceSaveSettings(svc *service.Service, options SaveOptions) (settings, service.PipelineConfig, error) {
@@ -141,14 +135,29 @@ func saveSettings(options SaveOptions) (settings, error) {
 	return cfg, err
 }
 
-// The caller holds the change open. A possibly replaced CURRENT requires the
-// matching view to become searchable even though the storage error is returned.
-func saveAndPublish(ctx context.Context, dst string, change index.PreparedChange, pipeline *service.PipelineConfig, expected Generation, cfg settings) (Generation, error) {
-	generation, err := saveSnapshot(ctx, dst, change.Snapshot, pipeline, expected, cfg)
-	if err == nil || errors.Is(err, ErrIndeterminate) {
-		change.Publish()
+// saveResult retains the disk outcome across a synchronous publication callback.
+// Its zero value is also the result of a policy skip (no callback).
+type saveResult struct {
+	generation Generation
+	err        error
+}
+
+func (s *saveResult) beforePublish(ctx context.Context, dst string, pipeline *service.PipelineConfig, expected Generation, cfg *settings) index.BeforePublish {
+	return func(snapshot index.Snapshot) error {
+		s.generation, s.err = saveSnapshot(ctx, dst, snapshot, pipeline, expected, *cfg)
+		// CURRENT may reference this snapshot. Accept it in RAM, but report the disk error.
+		if errors.Is(s.err, ErrIndeterminate) {
+			return nil
+		}
+		return s.err
 	}
-	return generation, err
+}
+
+func (s saveResult) result(publicationErr error) (Generation, error) {
+	if publicationErr != nil {
+		return Generation{}, publicationErr
+	}
+	return s.generation, s.err
 }
 
 func saveSnapshot(

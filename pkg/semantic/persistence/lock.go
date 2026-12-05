@@ -73,6 +73,9 @@ func withLockedDirectory[T any](
 
 func (o *lockedDirectory) release(lock io.Closer, operationErr error) error {
 	closeErr := lock.Close()
+	if closeErr == nil {
+		closeErr = o.checkpoints.after(checkpointCloseLock)
+	}
 	if closeErr != nil && o.currentReplaced && !errors.Is(operationErr, ErrIndeterminate) {
 		closeErr = indeterminateError(closeErr)
 	}

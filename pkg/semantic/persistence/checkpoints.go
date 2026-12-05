@@ -20,6 +20,7 @@ const (
 	checkpointWriteCurrent        checkpoint = "write_current"
 	checkpointReplaceCurrent      checkpoint = "replace_current"
 	checkpointSyncRoot            checkpoint = "sync_root"
+	checkpointCloseLock           checkpoint = "close_lock"
 )
 
 type checkpoints struct{ beforeStep, afterStep func(checkpoint) error }

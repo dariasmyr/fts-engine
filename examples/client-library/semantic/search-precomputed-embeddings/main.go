@@ -31,7 +31,7 @@ func main() {
 	must(idx.AddDocument(ctx, "boats", []index.ChunkEmbedding{
 		chunkEmbedding("boats", "body/chunk-000000", 0, 20, []float32{0, 1}),
 	}))
-	must(idx.Commit(ctx))
+	must(idx.Commit(ctx, nil))
 
 	result, err := idx.Search(
 		ctx,

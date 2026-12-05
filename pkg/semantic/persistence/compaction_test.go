@@ -205,10 +205,7 @@ func setupCompactionSave(t *testing.T, root string) (*index.Index, Generation) {
 }
 
 func compactWithCheckpoints(ctx context.Context, root string, idx *index.Index, ids []index.SegmentID, expected Generation, cfg settings) (Generation, error) {
-	change, err := idx.PrepareCompaction(ctx, index.CompactOptions{SegmentIDs: ids})
-	if err != nil {
-		return Generation{}, err
-	}
-	defer change.Close()
-	return saveAndPublish(ctx, root, *change, nil, expected, cfg)
+	var saved saveResult
+	_, err := idx.Compact(ctx, index.CompactOptions{SegmentIDs: ids, BeforePublish: saved.beforePublish(ctx, root, nil, expected, &cfg)})
+	return saved.result(err)
 }

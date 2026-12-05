@@ -23,11 +23,11 @@ func TestRunSemanticCompactionSavesThenVerifiesAndPrunesOnSkippedRun(t *testing.
 	ctx := t.Context()
 	semanticService := newCompactionTestService(t)
 	addCompactionTestDocument(t, semanticService, "one", "first")
-	if err := semanticService.Commit(ctx); err != nil {
+	if err := semanticService.Commit(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	addCompactionTestDocument(t, semanticService, "two", "second")
-	if err := semanticService.Commit(ctx); err != nil {
+	if err := semanticService.Commit(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := semanticService.Statistics().Segments; got != 2 {
@@ -114,7 +114,7 @@ func TestVerifySemanticGenerationRejectsUnexpectedGeneration(t *testing.T) {
 	ctx := t.Context()
 	semanticService := newCompactionTestService(t)
 	addCompactionTestDocument(t, semanticService, "one", "first")
-	if err := semanticService.Commit(ctx); err != nil {
+	if err := semanticService.Commit(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	root := filepath.Join(t.TempDir(), "semantic")
@@ -200,7 +200,7 @@ func TestPolicyMaintenanceRetentionAndRecovery(t *testing.T) {
 	s := semanticRuntime{service: newCompactionTestService(t), client: compactionTestClient(t), persistencePath: t.TempDir(), compaction: config.SemanticCompactionConfig{Mode: "policy", Enabled: true, Prune: true, MergeSegmentThreshold: 3, RetainGenerations: 2}}
 	for _, id := range []string{"a", "b", "c"} {
 		addCompactionTestDocument(t, s.service, id, id)
-		if err := s.service.Commit(ctx); err != nil {
+		if err := s.service.Commit(ctx, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

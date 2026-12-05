@@ -118,7 +118,7 @@ func TestSaveDoesNotReuseDifferentGraphForSameVectors(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := idx.Commit(ctx); err != nil {
+	if err := idx.Commit(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	first := saveTestGenerations(t, ctx, root, idx, 1)[0]

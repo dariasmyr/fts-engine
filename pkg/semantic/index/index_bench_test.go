@@ -20,7 +20,7 @@ const (
 func BenchmarkIndexSearchSmallCandidateBudget(b *testing.B) {
 	index := newBenchmarkIndex(b, benchmarkDocuments, benchmarkDocuments, 16)
 	addBenchmarkDocuments(b, index, 0, benchmarkDocuments)
-	if err := index.Commit(context.Background()); err != nil {
+	if err := index.Commit(context.Background(), nil); err != nil {
 		b.Fatal(err)
 	}
 	query := [][]float32{benchmarkEmbedding(0)}
@@ -51,7 +51,7 @@ func BenchmarkIndexSearchMultiSegmentSmallCandidateBudget(b *testing.B) {
 			segment*documentsPerSegment,
 			documentsPerSegment,
 		)
-		if err := index.Commit(context.Background()); err != nil {
+		if err := index.Commit(context.Background(), nil); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -81,7 +81,7 @@ func BenchmarkIndexCommit(b *testing.B) {
 		index := newBenchmarkIndex(b, documents, documents, 16)
 		addBenchmarkDocuments(b, index, 0, documents)
 		b.StartTimer()
-		if err := index.Commit(context.Background()); err != nil {
+		if err := index.Commit(context.Background(), nil); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -95,7 +95,7 @@ func BenchmarkIndexCompact(b *testing.B) {
 		b.StopTimer()
 		index := newBenchmarkIndex(b, documents, documents, 16)
 		addBenchmarkDocuments(b, index, 0, documents)
-		if err := index.Commit(context.Background()); err != nil {
+		if err := index.Commit(context.Background(), nil); err != nil {
 			b.Fatal(err)
 		}
 		for n := range documents {
@@ -106,7 +106,7 @@ func BenchmarkIndexCompact(b *testing.B) {
 				b.Fatal(err)
 			}
 		}
-		if err := index.Commit(context.Background()); err != nil {
+		if err := index.Commit(context.Background(), nil); err != nil {
 			b.Fatal(err)
 		}
 		b.StartTimer()
@@ -122,7 +122,7 @@ func BenchmarkCompactionSelection(b *testing.B) {
 	idx := newBenchmarkIndex(b, segments*rowsPerSegment, segments*rowsPerSegment, segments)
 	for i := range segments {
 		addBenchmarkDocuments(b, idx, i*rowsPerSegment, rowsPerSegment)
-		if err := idx.Commit(ctx); err != nil {
+		if err := idx.Commit(ctx, nil); err != nil {
 			b.Fatal(err)
 		}
 	}

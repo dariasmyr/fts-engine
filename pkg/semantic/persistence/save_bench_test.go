@@ -238,7 +238,7 @@ func newPersistenceBenchmarkIndex(tb testing.TB) *index.Index {
 			tb.Fatal(err)
 		}
 	}
-	if err := idx.Commit(context.Background()); err != nil {
+	if err := idx.Commit(context.Background(), nil); err != nil {
 		tb.Fatal(err)
 	}
 	return idx
@@ -310,7 +310,7 @@ func newPersistenceBenchmarkService(
 				tb.Fatal(err)
 			}
 		}
-		if err := service.Commit(context.Background()); err != nil {
+		if err := service.Commit(context.Background(), nil); err != nil {
 			tb.Fatal(err)
 		}
 	}

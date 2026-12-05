@@ -44,12 +44,12 @@ func CompactAndSave(
 		return Generation{}, ErrCorrupt
 	}
 	expected := *options.ExpectedCurrentGeneration
-	change, err := idx.PrepareCompaction(ctx, index.CompactOptions{SegmentIDs: options.SegmentIDs, Policy: options.Policy})
-	if err != nil || change == nil {
-		return Generation{}, err
-	}
-	defer change.Close()
-	return saveAndPublish(ctx, dst, *change, options.Pipeline, expected, cfg)
+	var saved saveResult
+	_, err = idx.Compact(ctx, index.CompactOptions{
+		SegmentIDs: options.SegmentIDs, Policy: options.Policy,
+		BeforePublish: saved.beforePublish(ctx, dst, options.Pipeline, expected, &cfg),
+	})
+	return saved.result(err)
 }
 
 // CompactAndSaveService has CompactAndSave's publication and no-op semantics.
@@ -63,10 +63,10 @@ func CompactAndSaveService(ctx context.Context, dst string, svc *service.Service
 		return Generation{}, ErrCorrupt
 	}
 	expected := *options.ExpectedCurrentGeneration
-	change, err := svc.PrepareCompaction(ctx, index.CompactOptions{SegmentIDs: options.SegmentIDs, Policy: options.Policy})
-	if err != nil || change == nil {
-		return Generation{}, err
-	}
-	defer change.Close()
-	return saveAndPublish(ctx, dst, *change, &pipeline, expected, cfg)
+	var saved saveResult
+	_, err = svc.Compact(ctx, index.CompactOptions{
+		SegmentIDs: options.SegmentIDs, Policy: options.Policy,
+		BeforePublish: saved.beforePublish(ctx, dst, &pipeline, expected, &cfg),
+	})
+	return saved.result(err)
 }

@@ -29,12 +29,9 @@ func testSnapshot(t *testing.T, ctx context.Context, idx *index.Index) index.Sna
 }
 
 func commitWithCheckpoints(ctx context.Context, root string, idx *index.Index, expected Generation, cfg settings) (Generation, error) {
-	change, err := idx.PrepareCommit(ctx)
-	if err != nil {
-		return Generation{}, err
-	}
-	defer change.Close()
-	return saveAndPublish(ctx, root, change, nil, expected, cfg)
+	var saved saveResult
+	err := idx.Commit(ctx, saved.beforePublish(ctx, root, nil, expected, &cfg))
+	return saved.result(err)
 }
 
 func TestSaveRejectsPendingMutations(t *testing.T) {
@@ -571,7 +568,7 @@ func TestSaveFailureAfterExplicitCommitKeepsPreviousCurrent(t *testing.T) {
 	if err := semanticService.AddDocument(ctx, persistenceDocument("alpha")); err != nil {
 		t.Fatal(err)
 	}
-	if err := semanticService.Commit(ctx); err != nil {
+	if err := semanticService.Commit(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	_, err = SaveService(ctx, root, semanticService, SaveOptions{
@@ -583,7 +580,7 @@ func TestSaveFailureAfterExplicitCommitKeepsPreviousCurrent(t *testing.T) {
 	if err := semanticService.AddDocument(ctx, persistenceDocument("beta")); err != nil {
 		t.Fatal(err)
 	}
-	if err := semanticService.Commit(ctx); err != nil {
+	if err := semanticService.Commit(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 

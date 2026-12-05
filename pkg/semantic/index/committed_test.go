@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 
@@ -277,8 +278,11 @@ func TestCommitCallbackRejectsCandidateWithoutPublishing(t *testing.T) {
 	index := newTestIndex(t)
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
 	rejected := errors.New("reject candidate")
+	old := index.View()
+	var revision Revision
 
 	err := index.Commit(ctx, func(snapshot Snapshot) error {
+		revision = snapshot.Revision
 		if snapshot.Revision.IndexVersion != 1 || snapshot.Revision.MaxAllocatedVectorID != 1 ||
 			snapshot.Revision.NextSegmentID != 2 || len(snapshot.Segments) != 1 {
 			t.Fatalf(
@@ -310,10 +314,47 @@ func TestCommitCallbackRejectsCandidateWithoutPublishing(t *testing.T) {
 		t.Fatalf("Snapshot() after rejection error = %v, want ErrPendingMutations", err)
 	}
 
-	if err := index.Commit(ctx, func(Snapshot) error { return nil }); err != nil {
+	if index.View() != old {
+		t.Fatal("rejection replaced the committed view")
+	}
+	if err := index.Commit(ctx, func(s Snapshot) error {
+		if s.Revision != revision {
+			t.Fatalf("retry revision = %+v, want %+v", s.Revision, revision)
+		}
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	assertNearestDocument(t, index, []float32{0, 0}, "doc-a")
+}
+
+func TestCommitCallbackBlocksMutationButAllowsSearch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		i := newTestIndex(t)
+		addTestDocument(t, i, "old", testChunk("old", "a", 1, 0))
+		mustCommit(t, i)
+		addTestDocument(t, i, "new", testChunk("new", "b", 0, 0))
+		deleted := make(chan error, 1)
+		err := i.Commit(ctx, func(Snapshot) error {
+			go func() { deleted <- i.DeleteDocument(ctx, "old") }()
+			synctest.Wait()
+			select {
+			case err := <-deleted:
+				t.Fatalf("mutation finished inside callback: %v", err)
+			default:
+			}
+			assertNearestDocument(t, i, []float32{0, 0}, "old")
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := <-deleted; err != nil {
+			t.Fatal(err)
+		}
+		assertNearestDocument(t, i, []float32{0, 0}, "new")
+	})
 }
 
 func TestCommitCallbackReceivesDetachedRowsAndLiveness(t *testing.T) {
@@ -352,22 +393,47 @@ func TestCommitCallbackReceivesDetachedRowsAndLiveness(t *testing.T) {
 	}
 }
 
-func TestCommitRejectsInvalidCallbacks(t *testing.T) {
-	t.Parallel()
-
+func TestCommitRejectsNilContext(t *testing.T) {
 	index := newTestIndex(t)
-	if err := index.Commit(t.Context(), nil); !errors.Is(err, ErrInvalidConfig) {
-		t.Fatalf("Commit(ctx, nil) error = %v, want ErrInvalidConfig", err)
-	}
 	if err := index.Commit(nil, nil); !errors.Is(err, vector.ErrNilContext) {
 		t.Fatalf("Commit(nil, nil) error = %v, want vector.ErrNilContext", err)
 	}
-	callback := func(Snapshot) error {
-		t.Fatal("Commit invoked a callback with multiple callbacks supplied")
-		return nil
-	}
-	if err := index.Commit(t.Context(), callback, callback); !errors.Is(err, ErrInvalidConfig) {
-		t.Fatalf("Commit(ctx, callback, callback) error = %v, want ErrInvalidConfig", err)
+}
+
+func TestPublishCandidateRejectsBeforeCallback(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want error
+	}{
+		{"stale segment cursor", ErrInternalState},
+		{"canceled empty candidate", context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			i := newTestIndex(t)
+			old := i.View()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if err := i.lockMutations(ctx); err != nil {
+				t.Fatal(err)
+			}
+			defer i.unlockMutations()
+			candidate, err := i.prepareCommitCandidate(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == context.Canceled {
+				cancel()
+			} else {
+				candidate.preconditions.segmentID++
+			}
+			err = i.publishCandidate(ctx, candidate, func(Snapshot) error {
+				t.Fatal("rejected candidate reached callback")
+				return nil
+			})
+			if !errors.Is(err, tc.want) || i.View() != old {
+				t.Fatalf("publish error = %v, want %v and unchanged view", err, tc.want)
+			}
+		})
 	}
 }
 
@@ -748,7 +814,7 @@ func replaceTestDocument(t *testing.T, index *Index, docID document.ID, chunks .
 
 func mustCommit(t *testing.T, index *Index) {
 	t.Helper()
-	if err := index.Commit(context.Background()); err != nil {
+	if err := index.Commit(context.Background(), nil); err != nil {
 		t.Fatalf("Commit() error = %v", err)
 	}
 }

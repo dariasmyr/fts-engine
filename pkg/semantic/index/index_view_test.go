@@ -77,7 +77,7 @@ func TestIndexDocumentIDsUsesImmutableViewDuringCommit(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- index.Commit(t.Context())
+		done <- index.Commit(t.Context(), nil)
 	}()
 	for {
 		ids, err := index.DocumentIDs(t.Context())

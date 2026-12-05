@@ -33,7 +33,7 @@ These changes do not require rebuilding v2 snapshots or semantic generations.
 | `err := idx.Compact(ctx, options...)` (also on service) | `selection, err := idx.Compact(ctx, opts)`. Pass `index.CompactOptions{}` for full compaction or set `SegmentIDs` to an adjacent range. Policy and explicit IDs are mutually exclusive. |
 | `CompactionPolicy.MergeAtSegments`, `.ReclaimAtStaleRows` | `MergeSegmentThreshold`, `StaleRowThreshold`. `MaxRebuildRows` still caps the live rows selected by policy. |
 | `persistence.CompactAndSave(ctx, dst, idx, opts)` | Still available; `CompactAndSaveOptions` adds `Policy`. Use the new `CompactAndSaveService` for a model-backed service. |
-| `BeforePublish` callback | Still supported by `Commit` and `Compact`. To control publication explicitly, index and service now expose `PrepareCommit(ctx) (index.PreparedChange, error)` and `PrepareCompaction(ctx, opts) (*index.PreparedChange, error)`. Use the change's `Snapshot`, defer `Close()` for a non-nil prepared change, and `Publish()` only when ready. |
+| `idx.Commit(ctx)` / `svc.Commit(ctx)` | Pass `nil` for an in-memory commit or supply `Commit(ctx, beforePublish)`. Inspect the candidate inside the callback; return an error to reject or `nil` to publish. The index owns the mutation gate throughout. For compaction set `CompactOptions.BeforePublish`. |
 
 **Vector store sentinels.** Update `errors.Is` checks in `pkg/vector/store`:
 
@@ -54,7 +54,6 @@ nil IDs without a policy select all. An empty manual selection still calls
 generation. A policy skip does neither.
 
 A durable policy skip returns `(Generation{}, nil)` without verifying `CURRENT`;
-do not replace your expected token with this zero result. For explicit
-preparation, `PrepareCompaction(ctx, opts)` returns `nil, nil` on a skip.
+do not replace your expected token with this zero result.
 Commit enforces its segment and stale limits with at most two partial passes,
 then a full fallback if needed. Soft policy rebuild caps do not limit Commit.

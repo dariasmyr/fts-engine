@@ -96,7 +96,7 @@ func TestDocumentPipelineFromProviderToSearch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := service.Commit(t.Context()); err != nil {
+	if err := service.Commit(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	result, err := service.Search(t.Context(), "hotel by a river", 1, index.QueryConfig{})

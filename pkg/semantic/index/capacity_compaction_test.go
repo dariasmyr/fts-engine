@@ -16,25 +16,23 @@ func TestCommitAtSegmentLimitPreservesOtherGraphs(t *testing.T) {
 	next := i.nextSegmentID
 	addTestDocument(t, i, "new", testChunk("new", "a", 20, 0))
 	i.nextSegmentID = math.MaxUint64 - 1 // enough for pending but not the replacement
-	if err := i.Commit(ctx); !errors.Is(err, ErrSegmentIDExhausted) || i.View() != old || i.nextSegmentID != math.MaxUint64-1 {
+	if err := i.Commit(ctx, nil); !errors.Is(err, ErrSegmentIDExhausted) || i.View() != old || i.nextSegmentID != math.MaxUint64-1 {
 		t.Fatalf("exhaustion: %v", err)
 	}
 	i.nextSegmentID = next
-	change, err := i.PrepareCommit(ctx)
-	if err != nil {
+	if err := i.Commit(ctx, func(s Snapshot) error {
+		if len(s.Segments) != 16 || s.Revision.NextSegmentID != next+2 || s.Segments[0].ID != next+1 || s.Segments[15].ID != next || i.View() != old {
+			t.Fatal("wrong candidate topology or ID cursor")
+		}
+		for j := 1; j < 15; j++ {
+			if s.Segments[j].Index != old.segments[j+1].segment.index {
+				t.Fatalf("rebuilt unchanged graph %d", j)
+			}
+		}
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
-	defer change.Close()
-	s := change.Snapshot
-	if len(s.Segments) != 16 || s.Revision.NextSegmentID != next+2 || s.Segments[0].ID != next+1 || s.Segments[15].ID != next || i.View() != old {
-		t.Fatal("wrong candidate topology or ID cursor")
-	}
-	for j := 1; j < 15; j++ {
-		if s.Segments[j].Index != old.segments[j+1].segment.index {
-			t.Fatalf("rebuilt unchanged graph %d", j)
-		}
-	}
-	change.Publish()
 	assertNearestDocument(t, i, []float32{20, 0}, "new")
 }
 

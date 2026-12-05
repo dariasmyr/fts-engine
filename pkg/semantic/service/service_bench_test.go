@@ -42,7 +42,7 @@ func BenchmarkServiceCommit(b *testing.B) {
 			}
 		}
 		b.StartTimer()
-		if err := service.Commit(context.Background()); err != nil {
+		if err := service.Commit(context.Background(), nil); err != nil {
 			b.Fatal(err)
 		}
 	}

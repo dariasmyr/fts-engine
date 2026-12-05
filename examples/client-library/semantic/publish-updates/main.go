@@ -37,7 +37,7 @@ func main() {
 	// Expected: no hits. AddDocument only queues the mutation.
 	search(ctx, semanticService, "after AddDocument, before Commit")
 
-	must(semanticService.Commit(ctx))
+	must(semanticService.Commit(ctx, nil))
 	// Expected: doc-a. Commit makes the new index view searchable.
 	search(ctx, semanticService, "after Commit")
 
@@ -47,7 +47,7 @@ func main() {
 	// Expected: doc-a. The deletion is queued until Commit.
 	search(ctx, semanticService, "after DeleteDocument, before Commit")
 
-	must(semanticService.Commit(ctx))
+	must(semanticService.Commit(ctx, nil))
 	// Expected: no hits. The deletion is now committed.
 	search(ctx, semanticService, "after delete Commit")
 }

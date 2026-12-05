@@ -52,7 +52,7 @@ func TestServiceAdapterSearchSemantic(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := semanticService.Commit(t.Context()); err != nil {
+	if err := semanticService.Commit(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 

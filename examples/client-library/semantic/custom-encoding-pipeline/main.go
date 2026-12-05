@@ -53,7 +53,7 @@ func main() {
 			"body": {Text: "A hotel stands beside the river.\n\nBoats leave every morning."},
 		},
 	}))
-	must(semanticService.Commit(ctx))
+	must(semanticService.Commit(ctx, nil))
 
 	result, err := semanticService.Search(ctx, "hotel beside the river", 1, index.QueryConfig{})
 	must(err)

@@ -262,25 +262,14 @@ func (s *Service) Search(
 // It performs no persistence I/O itself. The optional callback follows the
 // contract of [index.Index.Commit]. Use semanticpersist.CommitAndSaveService
 // for a durable model-backed commit.
-func (s *Service) Commit(ctx context.Context, beforePublish ...index.BeforePublish) error {
-	return s.index.Commit(ctx, beforePublish...)
-}
-
-// PrepareCommit prepares a service revision for external persistence without
-// exposing the mutable index. The caller must defer Close on success.
-func (s *Service) PrepareCommit(ctx context.Context) (index.PreparedChange, error) {
-	return s.index.PrepareCommit(ctx)
+func (s *Service) Commit(ctx context.Context, beforePublish index.BeforePublish) error {
+	return s.index.Commit(ctx, beforePublish)
 }
 
 // Compact compacts committed segments in memory, using the same options as
 // [index.Index.Compact]. Pending mutations must be committed first.
 func (s *Service) Compact(ctx context.Context, options index.CompactOptions) (index.CompactionSelection, error) {
 	return s.index.Compact(ctx, options)
-}
-
-// PrepareCompaction follows Index.PrepareCompaction without exposing the writable index.
-func (s *Service) PrepareCompaction(ctx context.Context, options index.CompactOptions) (*index.PreparedChange, error) {
-	return s.index.PrepareCompaction(ctx, options)
 }
 
 // SelectCompaction previews maintenance on the committed index.

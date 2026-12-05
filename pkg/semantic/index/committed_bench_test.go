@@ -20,7 +20,7 @@ func BenchmarkSave(b *testing.B) {
 			segment*documentsPerSegment,
 			documentsPerSegment,
 		)
-		if err := index.Commit(ctx); err != nil {
+		if err := index.Commit(ctx, nil); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -46,7 +46,7 @@ func BenchmarkRestore(b *testing.B) {
 			segment*documentsPerSegment,
 			documentsPerSegment,
 		)
-		if err := index.Commit(context.Background()); err != nil {
+		if err := index.Commit(context.Background(), nil); err != nil {
 			b.Fatal(err)
 		}
 	}

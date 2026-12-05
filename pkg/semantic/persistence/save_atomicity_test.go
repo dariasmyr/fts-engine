@@ -359,7 +359,7 @@ func addTestDocumentSegment(
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := idx.Commit(ctx); err != nil {
+	if err := idx.Commit(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 }

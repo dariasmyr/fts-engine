@@ -187,7 +187,7 @@ if err := semanticService.AddDocument(ctx, document.Document{
 }
 
 // Commit makes all staged document mutations searchable.
-if err := semanticService.Commit(ctx); err != nil {
+if err := semanticService.Commit(ctx, nil); err != nil {
 	return err
 }
 
@@ -270,7 +270,7 @@ if err != nil {
 }
 
 // Add, Replace, and Delete only stage mutations.
-if err := idx.Commit(ctx); err != nil {
+if err := idx.Commit(ctx, nil); err != nil {
 	return err
 }
 
@@ -896,13 +896,12 @@ snapshot type. Use it when an external operation must accept the candidate
 before it becomes searchable. It runs with mutations blocked; it may search
 the old view but must not mutate the index.
 
-Durable commit and compaction prepare a change, save its snapshot, then publish
-the matching in-memory view. While the change is open, searches use the old
-view and mutations wait. `PreparedChange.Close` aborts an unpublished change;
-callers using `PrepareCommit` or `PrepareCompaction` directly must defer Close
-immediately for a successfully prepared change. A policy skip from
-`PrepareCompaction` returns `nil, nil`. If replacing `CURRENT` has an indeterminate outcome,
-persistence publishes the matching view and returns `ErrIndeterminate`.
+Durable commit and compaction save the candidate inside `BeforePublish`.
+An error before `CURRENT` replacement leaves the old view searchable and
+pending mutations available for retry. Once the callback accepts, the index
+publishes even if the context was canceled. An indeterminate storage outcome
+also accepts the matching view; the durable API returns `ErrIndeterminate`.
+Use `Load` to check the active generation before retrying.
 
 Replacement and deletion can leave stale physical vectors until compaction
 or commit-time capacity enforcement reclaims them. Compaction preserves stable `VectorID` values

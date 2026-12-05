@@ -148,9 +148,10 @@ func TestReplaceCurrentDoesNotRunSaveCheckpoints(t *testing.T) {
 		t.Fatalf("recovery ran save checkpoint %q", step)
 		return nil
 	}
-	settings.checkpoints = newCheckpoints(fail, fail)
 	head := currentcodec.Current{GenerationID: 1, ManifestHash: [32]byte{1}}
 	err = withTestLock(filepath.Join(t.TempDir(), "store"), createIfMissing, settings, func(op *lockedDirectory) error {
+		op.checkpoints = newCheckpoints(fail, fail)
+		defer func() { op.checkpoints = checkpoints{} }()
 		if err := op.replaceCurrent(ctx, head); err != nil {
 			return err
 		}

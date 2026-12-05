@@ -74,7 +74,7 @@ func TestServiceUsesSeparateDocumentAndQueryEncoders(t *testing.T) {
 	if len(pending.Hits) != 0 {
 		t.Fatalf("Search() before Commit hits = %+v, want none", pending.Hits)
 	}
-	if err := service.Commit(t.Context()); err != nil {
+	if err := service.Commit(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := service.SearchDocument(t.Context(), document.Document{ID: "query", Fields: map[string]document.FieldData{"body": {Text: "query"}}}, 1, index.QueryConfig{}); err != nil {
@@ -111,7 +111,7 @@ func TestSearchSeesCommitDuringEncoding(t *testing.T) {
 		t.Fatal(err)
 	}
 	encoder.onQuery = func() {
-		if err := idx.Commit(t.Context()); err != nil {
+		if err := idx.Commit(t.Context(), nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -163,7 +163,7 @@ func TestServiceSavesDetachedCommittedState(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.Commit(t.Context()); err != nil {
+	if err := service.Commit(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -208,7 +208,7 @@ func TestServiceDocumentIDsUsesCommittedView(t *testing.T) {
 	if len(ids) != 0 {
 		t.Fatalf("DocumentIDs() before Commit = %v, want empty", ids)
 	}
-	if err := service.Commit(t.Context()); err != nil {
+	if err := service.Commit(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	ids, err = service.DocumentIDs(t.Context())
@@ -301,7 +301,7 @@ func TestNewIndexesCommitsAndSearchesText(t *testing.T) {
 	if len(pending.Hits) != 0 {
 		t.Fatalf("Search() before Commit hits = %+v, want none", pending.Hits)
 	}
-	if err := service.Commit(t.Context()); err != nil {
+	if err := service.Commit(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	result, err := service.Search(t.Context(), "query text", 1, index.QueryConfig{})

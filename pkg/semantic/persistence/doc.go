@@ -6,8 +6,9 @@
 // candidate with pending changes before publishing it for search. All four
 // require [SaveOptions.ExpectedCurrentGeneration] and return the newly
 // assigned generation on success.
-// [CompactAndSave] applies the same publication protocol to full or partial
-// compaction of a committed index.
+// [CompactAndSave] and [CompactAndSaveService] apply the same protocol to
+// compaction. A policy that selects nothing skips storage and returns a zero
+// generation. A manual no-op still checks CURRENT and writes a new generation.
 //
 // Service saves use the service's own model pipeline and reject overrides.
 // Raw index saves accept an optional pipeline as a caller assertion; they
@@ -140,9 +141,9 @@
 // other platforms these operations return ErrLockUnsupported. This is intentionally
 // stricter than ftspersist, which has a Windows LockFileEx implementation.
 //
-// CommitAndSave and CommitAndSaveService require no caller-side mutex.
-// They hold the mutation gate through candidate preparation, storage publish,
-// and in-memory publish.
+// Durable commit and compaction require no caller-side mutex. The index holds
+// its mutation gate through candidate preparation, the BeforePublish callback
+// that saves the candidate, and in-memory publication.
 // Concurrent mutations wait; search continues against the previous immutable
 // view until persistence succeeds.
 //
