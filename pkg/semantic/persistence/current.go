@@ -49,7 +49,14 @@ func readCurrentGeneration(ctx context.Context, layout layout, limits Limits) (s
 	if err != nil {
 		return storedGeneration{}, err
 	}
-	persisted, err := readGeneration(ctx, layout, limits, current.GenerationID, &current.ManifestHash)
+	data, ref, err := readManifest(ctx, layout, limits, current.GenerationID)
+	if err != nil {
+		return storedGeneration{}, corruptMissingReference(err)
+	}
+	if ref.SHA256 != current.ManifestHash {
+		return storedGeneration{}, ErrCorrupt
+	}
+	persisted, err := readGenerationFromManifest(ctx, layout, limits, current.GenerationID, data, ref)
 	return persisted, corruptMissingReference(err)
 }
 
@@ -72,7 +79,7 @@ func readCurrent(ctx context.Context, layout layout, limits Limits) (currentcode
 }
 
 func (operation *lockedDirectory) setCurrentGeneration(ctx context.Context, id uint64) error {
-	candidate, err := readGeneration(ctx, operation.layout, operation.limits, id, nil)
+	candidate, err := readGeneration(ctx, operation.layout, operation.limits, id)
 	if err != nil {
 		return err
 	}
@@ -96,7 +103,7 @@ func (operation *lockedDirectory) setCurrentGeneration(ctx context.Context, id u
 	if _, err := index.Restore(ctx, snapshot); err != nil {
 		return mapDomainError(err)
 	}
-	if err := syncGeneration(operation.layout, candidate.manifest); err != nil {
+	if err := operation.syncGeneration(candidate.manifest); err != nil {
 		return err
 	}
 	return operation.replaceCurrent(ctx, currentcodec.Current{

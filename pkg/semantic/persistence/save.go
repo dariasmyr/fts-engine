@@ -206,21 +206,21 @@ func saveSnapshot(
 			}
 		}
 
-		if err := syncLayout(operation.layout, operation.rootCreated); err != nil {
+		if err := operation.syncLayout(); err != nil {
 			return Generation{}, err
 		}
 
-		nextID, err := nextGenerationID(operation.layout)
+		nextID, err := operation.nextGenerationID()
 		if err != nil {
 			return Generation{}, err
 		}
 		nextGeneration = cfg.reuse.newGeneration(dst, snapshot.Revision.ID)
 		cached := cfg.reuse.segmentsFor(nextGeneration, current.manifestRef)
-		segmentRefs, err := persistSegments(ctx, operation.layout, operation.limits, operation.checkpoints, snapshot.Segments, current, cached)
+		segmentRefs, err := operation.persistSegments(ctx, snapshot.Segments, current, cached)
 		if err != nil {
 			return Generation{}, err
 		}
-		manifestRef, err := installGeneration(ctx, operation.layout, operation.limits, operation.checkpoints, nextID, state, segmentRefs)
+		manifestRef, err := operation.writeGeneration(ctx, nextID, state, segmentRefs)
 		if err != nil {
 			return Generation{}, err
 		}
@@ -237,9 +237,9 @@ func saveSnapshot(
 	return generation, err
 }
 
-func persistSegments(ctx context.Context, layout layout, limits Limits, checkpoints checkpoints, segments []index.SegmentSnapshot, current storedGeneration, cached map[index.SegmentID]cachedSegment) ([]manifestcodec.SegmentRef, error) {
+func (d *lockedDirectory) persistSegments(ctx context.Context, segments []index.SegmentSnapshot, current storedGeneration, cached map[index.SegmentID]cachedSegment) ([]manifestcodec.SegmentRef, error) {
 	// Segment order follows vector IDs, not necessarily segment IDs. This
-	// operation-local lookup only selects candidates; putSegment proves identity.
+	// lookup finds a candidate, but a matching ID alone does not establish reuse.
 	currentRefs := make(map[index.SegmentID]int, len(current.metadata.Segments))
 	for i, segment := range current.metadata.Segments {
 		if err := contextcheck.PeriodicError(ctx, i); err != nil {
@@ -250,13 +250,26 @@ func persistSegments(ctx context.Context, layout layout, limits Limits, checkpoi
 	segmentRefs := make([]manifestcodec.SegmentRef, len(segments))
 
 	for i, segment := range segments {
-		var candidate manifestcodec.SegmentRef
 		if position, ok := currentRefs[segment.ID]; ok {
-			candidate = current.manifest.Segments[position]
+			candidate := current.manifest.Segments[position]
+			entry, found := cached[segment.ID]
+			matches := found && entry.ref == candidate && entry.identity == segment.Index.Identity()
+			if !matches {
+				var err error
+				matches, err = matchesSegment(ctx, d.limits, d.checkpoints, segment.Index, candidate)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if matches {
+				if err := d.verifyReusedSegment(ctx, candidate); err != nil {
+					return nil, err
+				}
+				segmentRefs[i] = candidate
+				continue
+			}
 		}
-		entry, ok := cached[segment.ID]
-		known := ok && entry.ref == candidate && entry.identity == segment.Index.Identity()
-		ref, err := putSegment(ctx, layout, limits, checkpoints, segment.Index, candidate, known)
+		ref, err := d.writeSegment(ctx, segment.Index)
 		if err != nil {
 			return nil, err
 		}

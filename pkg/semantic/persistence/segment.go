@@ -23,8 +23,8 @@ const (
 	verifyAndSync segmentVerification = true
 )
 
-func verifySegmentFiles(ctx context.Context, layout layout, limits Limits, ref manifestcodec.SegmentRef, mode segmentVerification) error {
-	path, err := existingObjectPath(layout, ref)
+func (d *lockedDirectory) verifySegmentFiles(ctx context.Context, ref manifestcodec.SegmentRef, mode segmentVerification) error {
+	path, err := existingObjectPath(d.layout, ref)
 	if err != nil {
 		return err
 	}
@@ -33,7 +33,7 @@ func verifySegmentFiles(ctx context.Context, layout layout, limits Limits, ref m
 		ctx,
 		filepath.Join(path, storedVectorsFileName),
 		ref.VectorsFile,
-		limits.maxVectorFileBytes(),
+		d.limits.maxVectorFileBytes(),
 		mode,
 	); err != nil {
 		return err
@@ -42,7 +42,7 @@ func verifySegmentFiles(ctx context.Context, layout layout, limits Limits, ref m
 		ctx,
 		filepath.Join(path, storedGraphFileName),
 		ref.GraphFile,
-		limits.maxGraphFileBytes(),
+		d.limits.maxGraphFileBytes(),
 		mode,
 	); err != nil {
 		return err

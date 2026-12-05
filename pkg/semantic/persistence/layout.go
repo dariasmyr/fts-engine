@@ -109,14 +109,14 @@ func parseGenerationName(name string) (uint64, bool) {
 	return id, err == nil && id != 0 && name == generationName(id)
 }
 
-func syncLayout(layout layout, created bool) error {
-	l := layout
+func (d *lockedDirectory) syncLayout() error {
+	l := d.layout
 	for _, path := range []string{l.segments, l.objects, l.generations, l.root} {
 		if err := fsio.SyncDirectory(path); err != nil {
 			return err
 		}
 	}
-	if created {
+	if d.rootCreated {
 		if err := fsio.SyncDirectory(filepath.Dir(l.root)); err != nil {
 			return err
 		}

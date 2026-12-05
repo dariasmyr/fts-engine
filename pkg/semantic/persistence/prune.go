@@ -33,14 +33,14 @@ func Prune(ctx context.Context, dst string, options PruneOptions) (PruneResult, 
 		return PruneResult{}, ErrCorrupt
 	}
 	return withLockedDirectory(dst, requireExisting, cfg, func(operation *lockedDirectory) (PruneResult, error) {
-		return pruneLocked(ctx, operation, options.RetainGenerations)
+		return operation.prune(ctx, options.RetainGenerations)
 	})
 }
 
-func pruneLocked(ctx context.Context, operation *lockedDirectory, retainGenerations int) (PruneResult, error) {
+func (d *lockedDirectory) prune(ctx context.Context, retainGenerations int) (PruneResult, error) {
 	var result PruneResult
 
-	current, err := readCurrentGeneration(ctx, operation.layout, operation.limits)
+	current, err := readCurrentGeneration(ctx, d.layout, d.limits)
 	if err != nil {
 		return result, err
 	}
@@ -53,11 +53,11 @@ func pruneLocked(ctx context.Context, operation *lockedDirectory, retainGenerati
 	if retainGenerations > 1 {
 		verified = make(map[manifestcodec.SegmentRef]struct{})
 	}
-	if err := verifyPruneSegments(ctx, operation, current.manifest.Segments, verified); err != nil {
+	if err := d.verifyPruneSegments(ctx, current.manifest.Segments, verified); err != nil {
 		return result, corruptMissingReference(err)
 	}
 
-	ids, err := generationIDs(operation.layout)
+	ids, err := generationIDs(d.layout)
 	if err != nil {
 		return result, err
 	}
@@ -79,12 +79,12 @@ func pruneLocked(ctx context.Context, operation *lockedDirectory, retainGenerati
 		if len(retained) >= retainGenerations || id >= current.manifest.GenerationID {
 			continue
 		}
-		persisted, openErr := readGeneration(ctx, operation.layout, operation.limits, id, nil)
+		persisted, openErr := readGeneration(ctx, d.layout, d.limits, id)
 		if openErr == nil {
 			openErr = mapDomainError(index.ValidateMetadata(ctx, persisted.metadata.IndexMetadata))
 		}
 		if openErr == nil {
-			openErr = verifyPruneSegments(ctx, operation, persisted.manifest.Segments, verified)
+			openErr = d.verifyPruneSegments(ctx, persisted.manifest.Segments, verified)
 		}
 		if openErr == nil {
 			retained[id] = struct{}{}
@@ -99,7 +99,7 @@ func pruneLocked(ctx context.Context, operation *lockedDirectory, retainGenerati
 		}
 	}
 
-	removed, err := removeUnretained(ctx, operation.layout, retained, reachable)
+	removed, err := d.removeUnretained(ctx, retained, reachable)
 	return removed, err
 }
 
@@ -109,7 +109,7 @@ func addReachable(reachable map[string]struct{}, manifest manifestcodec.Manifest
 	}
 }
 
-func verifyPruneSegments(ctx context.Context, operation *lockedDirectory, refs []manifestcodec.SegmentRef, verified map[manifestcodec.SegmentRef]struct{}) error {
+func (d *lockedDirectory) verifyPruneSegments(ctx context.Context, refs []manifestcodec.SegmentRef, verified map[manifestcodec.SegmentRef]struct{}) error {
 	for _, ref := range refs {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -117,7 +117,7 @@ func verifyPruneSegments(ctx context.Context, operation *lockedDirectory, refs [
 		if _, ok := verified[ref]; ok {
 			continue
 		}
-		if err := verifySegmentFiles(ctx, operation.layout, operation.limits, ref, verifyAndSync); err != nil {
+		if err := d.verifySegmentFiles(ctx, ref, verifyAndSync); err != nil {
 			return err
 		}
 		if verified != nil {
@@ -134,8 +134,8 @@ type PruneResult struct {
 	RemovedTemporaryEntries int
 }
 
-func removeUnretained(ctx context.Context, layout layout, retained map[uint64]struct{}, reachable map[string]struct{}) (result PruneResult, err error) {
-	l := layout
+func (d *lockedDirectory) removeUnretained(ctx context.Context, retained map[uint64]struct{}, reachable map[string]struct{}) (result PruneResult, err error) {
+	l := d.layout
 	dirtyDirectories := make(map[string]struct{})
 	defer func() {
 		paths := make([]string, 0, len(dirtyDirectories))

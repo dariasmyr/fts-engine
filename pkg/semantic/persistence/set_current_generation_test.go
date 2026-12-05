@@ -94,7 +94,7 @@ func TestSetCurrentGenerationRejectsDifferentIndexLineage(t *testing.T) {
 	}
 	const candidateID = 2
 	if err := withTestLock(root, requireExisting, cfg, func(op *lockedDirectory) error {
-		_, err := installGeneration(ctx, op.layout, op.limits, op.checkpoints, candidateID, state, nil)
+		_, err := op.writeGeneration(ctx, candidateID, state, nil)
 		return err
 	}); err != nil {
 		t.Fatal(err)

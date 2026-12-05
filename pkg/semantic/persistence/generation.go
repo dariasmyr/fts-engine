@@ -17,12 +17,18 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/statecodec"
 )
 
-// Generation identifies one persistence generation.
+// Generation identifies an immutable index state on disk. Its directory contains
+// two files: index-metadata.bin holds the logical index state, and manifest.bin
+// references that metadata and the segment objects in objects/segments/.
+// Generations can share those objects, which hold the vectors and HNSW graphs.
 type Generation struct{ ID uint64 }
 
-func installGeneration(
+// writeGeneration creates generations/<id> for segments already on disk.
+// It returns the manifest reference the caller uses to publish CURRENT.
+// An existing generation is never overwritten.
+func (d *lockedDirectory) writeGeneration(
 	ctx context.Context,
-	layout layout, limits Limits, checkpoints checkpoints, id uint64,
+	id uint64,
 	state statecodec.PreparedState,
 	segments []manifestcodec.SegmentRef,
 ) (manifestcodec.FileRef, error) {
@@ -37,83 +43,98 @@ func installGeneration(
 		return manifestcodec.FileRef{}, err
 	}
 
-	generationTemp, err := os.MkdirTemp(layout.generations, ".tmp-gen-")
+	tempDir, err := os.MkdirTemp(d.layout.generations, ".tmp-gen-")
 	if err != nil {
 		return manifestcodec.FileRef{}, fmt.Errorf("semantic/persistence: create generation temp: %w", err)
 	}
-	owned := true
+	renamed := false
 	defer func() {
-		if owned {
-			_ = os.RemoveAll(generationTemp)
+		if !renamed {
+			_ = os.RemoveAll(tempDir)
 		}
 	}()
 
-	if err := checkpoints.before(ctx, checkpointWriteState); err != nil {
-		return manifestcodec.FileRef{}, err
-	}
-	sstaRef, err := writeFile(filepath.Join(generationTemp, storedMetadataFileName), func(writer io.Writer) (binio.FileRef, error) {
-		return state.Write(ctx, writer)
-	})
+	metadataRef, err := d.writeMetadata(ctx, filepath.Join(tempDir, storedMetadataFileName), state)
 	if err != nil {
 		return manifestcodec.FileRef{}, err
 	}
-	if err := checkpoints.after(checkpointWriteState); err != nil {
-		return manifestcodec.FileRef{}, err
-	}
-
-	manifest := manifestcodec.Manifest{GenerationID: id, MetadataRef: sstaRef, Segments: segments}
-	if err := checkpoints.before(ctx, checkpointWriteManifest); err != nil {
-		return manifestcodec.FileRef{}, err
-	}
-	manifestData, manifestRef, err := manifestcodec.Encode(manifest, limits.manifestConfig())
+	manifest := manifestcodec.Manifest{GenerationID: id, MetadataRef: metadataRef, Segments: segments}
+	manifestRef, err := d.writeManifest(ctx, filepath.Join(tempDir, storedManifestFileName), manifest, metadata.Config.Dimensions)
 	if err != nil {
-		return manifestcodec.FileRef{}, mapFormatError(err)
-	}
-	if err := validateGenerationLoadBudget(uint64(len(manifestData)), manifest, metadata.Config.Dimensions, limits); err != nil {
 		return manifestcodec.FileRef{}, err
 	}
-	if err := fsio.WriteExclusiveFile(filepath.Join(generationTemp, storedManifestFileName), 0o600, func(writer io.Writer) error {
-		return binio.WriteAll(writer, manifestData)
-	}); err != nil {
+	if err := d.checkpoints.before(ctx, checkpointSyncGeneration); err != nil {
 		return manifestcodec.FileRef{}, err
 	}
-	if err := checkpoints.after(checkpointWriteManifest); err != nil {
+	if err := fsio.SyncDirectory(tempDir); err != nil {
 		return manifestcodec.FileRef{}, err
 	}
-
-	if err := checkpoints.before(ctx, checkpointSyncGeneration); err != nil {
+	if err := d.checkpoints.after(checkpointSyncGeneration); err != nil {
 		return manifestcodec.FileRef{}, err
 	}
-	if err := fsio.SyncDirectory(generationTemp); err != nil {
-		return manifestcodec.FileRef{}, err
-	}
-	if err := checkpoints.after(checkpointSyncGeneration); err != nil {
-		return manifestcodec.FileRef{}, err
-	}
-	finalPath := layout.generation(id)
-	if _, err := os.Lstat(finalPath); err == nil {
+	generationDir := d.layout.generation(id)
+	if _, err := os.Lstat(generationDir); err == nil {
 		return manifestcodec.FileRef{}, ErrGenerationExists
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return manifestcodec.FileRef{}, err
 	}
-	if err := checkpoints.before(ctx, checkpointRenameGeneration); err != nil {
+	if err := d.checkpoints.before(ctx, checkpointRenameGeneration); err != nil {
 		return manifestcodec.FileRef{}, err
 	}
-	if err := os.Rename(generationTemp, finalPath); err != nil {
+	if err := os.Rename(tempDir, generationDir); err != nil {
 		return manifestcodec.FileRef{}, fmt.Errorf("semantic/persistence: install generation: %w", err)
 	}
-	owned = false
-	if err := fsio.SyncDirectory(layout.generations); err != nil {
+	renamed = true
+	if err := fsio.SyncDirectory(d.layout.generations); err != nil {
 		return manifestcodec.FileRef{}, err
 	}
-	if err := checkpoints.after(checkpointRenameGeneration); err != nil {
+	if err := d.checkpoints.after(checkpointRenameGeneration); err != nil {
 		return manifestcodec.FileRef{}, err
 	}
 	return manifestRef, nil
 }
 
-func nextGenerationID(layout layout) (uint64, error) {
-	ids, err := generationIDs(layout)
+func (d *lockedDirectory) writeMetadata(ctx context.Context, path string, state statecodec.PreparedState) (manifestcodec.FileRef, error) {
+	if err := d.checkpoints.before(ctx, checkpointWriteState); err != nil {
+		return manifestcodec.FileRef{}, err
+	}
+	metadataRef, err := writeFile(path, func(writer io.Writer) (binio.FileRef, error) {
+		return state.Write(ctx, writer)
+	})
+	if err != nil {
+		return manifestcodec.FileRef{}, err
+	}
+	if err := d.checkpoints.after(checkpointWriteState); err != nil {
+		return manifestcodec.FileRef{}, err
+	}
+
+	return metadataRef, nil
+}
+
+func (d *lockedDirectory) writeManifest(ctx context.Context, path string, manifest manifestcodec.Manifest, dimensions int) (manifestcodec.FileRef, error) {
+	if err := d.checkpoints.before(ctx, checkpointWriteManifest); err != nil {
+		return manifestcodec.FileRef{}, err
+	}
+	manifestData, manifestRef, err := manifestcodec.Encode(manifest, d.limits.manifestConfig())
+	if err != nil {
+		return manifestcodec.FileRef{}, mapFormatError(err)
+	}
+	if err := validateGenerationLoadBudget(uint64(len(manifestData)), manifest, dimensions, d.limits); err != nil {
+		return manifestcodec.FileRef{}, err
+	}
+	if err := fsio.WriteExclusiveFile(path, 0o600, func(writer io.Writer) error {
+		return binio.WriteAll(writer, manifestData)
+	}); err != nil {
+		return manifestcodec.FileRef{}, err
+	}
+	if err := d.checkpoints.after(checkpointWriteManifest); err != nil {
+		return manifestcodec.FileRef{}, err
+	}
+	return manifestRef, nil
+}
+
+func (d *lockedDirectory) nextGenerationID() (uint64, error) {
+	ids, err := generationIDs(d.layout)
 	if err != nil {
 		return 0, err
 	}
@@ -127,8 +148,10 @@ func nextGenerationID(layout layout) (uint64, error) {
 	return latest + 1, nil
 }
 
-func syncGeneration(layout layout, manifest manifestcodec.Manifest) error {
-	l := layout
+// syncGeneration flushes the metadata, manifest, referenced segment files and
+// their directories before recovery switches CURRENT to this generation.
+func (d *lockedDirectory) syncGeneration(manifest manifestcodec.Manifest) error {
+	l := d.layout
 	paths := []string{l.metadata(manifest.GenerationID), l.manifest(manifest.GenerationID)}
 	directories := []string{l.generation(manifest.GenerationID)}
 	for _, segment := range manifest.Segments {
@@ -171,28 +194,35 @@ type storedGeneration struct {
 	metadata    statecodec.State
 }
 
-// readGeneration checks wire files, budgets, and the metadata header. It does
+// readGeneration reads manifest.bin by generation ID, then reads index-metadata.bin
+// using the manifest's file reference. It checks budgets and the metadata header. It does
 // not open segment objects or validate domain rules that require scanning rows.
 // readCurrentGeneration classifies a missing generation or manifest as corrupt;
 // an explicit lookup leaves these errors as os.ErrNotExist.
-func readGeneration(ctx context.Context, layout layout, limits Limits, id uint64, expectedHash *[sha256.Size]byte) (storedGeneration, error) {
-	if err := ctx.Err(); err != nil {
-		return storedGeneration{}, err
-	}
-
-	generationPath := layout.generation(id)
-	if err := validateDirectory(generationPath); err != nil {
-		return storedGeneration{}, err
-	}
-	manifestData, err := fsio.ReadRegularFile(layout.manifest(id), limits.MaxFileBytes)
+func readGeneration(ctx context.Context, layout layout, limits Limits, id uint64) (storedGeneration, error) {
+	data, ref, err := readManifest(ctx, layout, limits, id)
 	if err != nil {
-		return storedGeneration{}, mapPersistFSError(err)
+		return storedGeneration{}, err
 	}
-	hash := sha256.Sum256(manifestData)
-	if expectedHash != nil && hash != *expectedHash {
-		return storedGeneration{}, ErrCorrupt
+	return readGenerationFromManifest(ctx, layout, limits, id, data, ref)
+}
+
+func readManifest(ctx context.Context, layout layout, limits Limits, id uint64) ([]byte, manifestcodec.FileRef, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, manifestcodec.FileRef{}, err
 	}
-	manifest, err := manifestcodec.Decode(manifestData, limits.manifestConfig())
+	if err := validateDirectory(layout.generation(id)); err != nil {
+		return nil, manifestcodec.FileRef{}, err
+	}
+	data, err := fsio.ReadRegularFile(layout.manifest(id), limits.MaxFileBytes)
+	if err != nil {
+		return nil, manifestcodec.FileRef{}, mapPersistFSError(err)
+	}
+	return data, manifestcodec.FileRef{Size: uint64(len(data)), SHA256: sha256.Sum256(data)}, nil
+}
+
+func readGenerationFromManifest(ctx context.Context, layout layout, limits Limits, id uint64, data []byte, manifestRef manifestcodec.FileRef) (storedGeneration, error) {
+	manifest, err := manifestcodec.Decode(data, limits.manifestConfig())
 	if err != nil {
 		return storedGeneration{}, mapFormatError(err)
 	}
@@ -202,7 +232,7 @@ func readGeneration(ctx context.Context, layout layout, limits Limits, id uint64
 	if err := validateSegmentRefs(manifest.Segments); err != nil {
 		return storedGeneration{}, err
 	}
-	baseBytes, err := estimateLoadBytes(uint64(len(manifestData)), manifest, limits)
+	baseBytes, err := estimateLoadBytes(manifestRef.Size, manifest, limits)
 	if err != nil {
 		return storedGeneration{}, err
 	}
@@ -214,7 +244,7 @@ func readGeneration(ctx context.Context, layout layout, limits Limits, id uint64
 	}
 	generation := storedGeneration{
 		manifest:    manifest,
-		manifestRef: manifestcodec.FileRef{Size: uint64(len(manifestData)), SHA256: hash},
+		manifestRef: manifestRef,
 		metadata:    metadata,
 	}
 	if err := index.ValidateMetadataHeader(metadata.IndexMetadata); err != nil {
