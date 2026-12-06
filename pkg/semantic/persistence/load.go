@@ -10,7 +10,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
-func loadSnapshot(ctx context.Context, layout layout, limits Limits, persisted storedGeneration) (index.Snapshot, error) {
+func loadSnapshot(ctx context.Context, layout layout, limits Limits, persisted storedGeneration, loadVectors vectorLoader) (index.Snapshot, error) {
 	config := persisted.metadata.Config
 	graphConfig := hnsw.Config{Build: config.Build, Search: config.Operational.SearchDefaults}
 	metadata := persisted.metadata.IndexMetadata
@@ -19,7 +19,7 @@ func loadSnapshot(ctx context.Context, layout layout, limits Limits, persisted s
 	}
 	snapshot := index.Snapshot{Revision: metadata.Revision, Segments: make([]index.SegmentSnapshot, len(metadata.Segments))}
 	for i, ref := range persisted.manifest.Segments {
-		physical, err := getSegment(ctx, layout, limits, ref, graphConfig)
+		physical, err := getSegment(ctx, layout, limits, ref, graphConfig, loadVectors)
 		if err != nil {
 			return index.Snapshot{}, err
 		}
@@ -87,6 +87,10 @@ func Load(ctx context.Context, dst string, options LoadOptions) (Loaded, error) 
 	if err != nil {
 		return Loaded{}, err
 	}
+	loadVectors, err := options.VectorAccess.loader()
+	if err != nil {
+		return Loaded{}, err
+	}
 	client := options.Client
 	var model embedding.Model
 	if client != nil {
@@ -106,7 +110,7 @@ func Load(ctx context.Context, dst string, options LoadOptions) (Loaded, error) 
 		if client != nil && (pipeline == nil || pipeline.Model != model) {
 			return Loaded{}, service.ErrModelServiceUnavailable
 		}
-		snapshot, err := loadSnapshot(ctx, operation.layout, operation.limits, persisted)
+		snapshot, err := loadSnapshot(ctx, operation.layout, operation.limits, persisted, loadVectors)
 		if err != nil {
 			return Loaded{}, corruptMissingReference(err)
 		}

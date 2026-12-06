@@ -30,6 +30,16 @@ type SaveOptions struct {
 	Pipeline *service.PipelineConfig
 }
 
+// VectorAccess selects how Load accesses persisted vector rows.
+type VectorAccess uint8
+
+const (
+	// VectorAccessHeap decodes vectors into the Go heap (default).
+	VectorAccessHeap VectorAccess = iota
+	// VectorAccessMmap requests read-only mapping. Currently unsupported.
+	VectorAccessMmap
+)
+
 // LoadOptions configures one Load operation.
 type LoadOptions struct {
 	// Reuse optionally records verified objects for subsequent saves.
@@ -39,6 +49,8 @@ type LoadOptions struct {
 	// Client requests a model-backed Service instead of the raw index.
 	// When nil, Load does not require a saved pipeline or bind a client.
 	Client embedding.Client
+	// VectorAccess applies only to this load and is not persisted.
+	VectorAccess VectorAccess
 }
 
 // PruneOptions configures one Prune operation.

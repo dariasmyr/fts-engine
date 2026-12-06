@@ -96,7 +96,7 @@ func (operation *lockedDirectory) setCurrentGeneration(ctx context.Context, id u
 		return err
 	}
 
-	snapshot, err := loadSnapshot(ctx, operation.layout, operation.limits, candidate)
+	snapshot, err := loadSnapshot(ctx, operation.layout, operation.limits, candidate, loadVectorsIntoHeap)
 	if err != nil {
 		return err
 	}

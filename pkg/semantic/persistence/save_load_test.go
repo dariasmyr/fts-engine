@@ -2,6 +2,9 @@ package persistence_test
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -11,6 +14,22 @@ import (
 	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
+
+func TestLoadRejectsVectorAccessBeforeOpeningRoot(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "missing")
+	for _, tc := range []struct {
+		access semanticpersist.VectorAccess
+		want   error
+	}{
+		{semanticpersist.VectorAccessMmap, errors.ErrUnsupported},
+		{255, os.ErrInvalid},
+	} {
+		loaded, err := semanticpersist.Load(t.Context(), root, semanticpersist.LoadOptions{VectorAccess: tc.access})
+		if !errors.Is(err, tc.want) || loaded != (semanticpersist.Loaded{}) {
+			t.Errorf("Load(mode=%d) = (%v, %v), want empty result and %v", tc.access, loaded, err, tc.want)
+		}
+	}
+}
 
 func TestSaveLoadRestoresHNSWSearch(t *testing.T) {
 	t.Parallel()

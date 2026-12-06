@@ -13,6 +13,18 @@ import (
 // readFile owns the exact file; decode owns EOF and integrity checks. The extra
 // byte remains visible to distinguish exact length from a trailing byte.
 func readFile[T any](path string, ref binio.FileRef, limit uint64, decode func(io.Reader) (T, error)) (T, error) {
+	return readReferencedFile(path, ref, limit, func(file *os.File) (T, error) {
+		return decode(sizeLimitedReader(file, ref.Size))
+	})
+}
+
+func sizeLimitedReader(file *os.File, expectedSize uint64) io.Reader {
+	// Let the decoder detect a trailing byte instead of seeing a synthetic EOF.
+	return io.LimitReader(file, int64(expectedSize)+1)
+}
+
+// readReferencedFile opens the file for read and closes it when read returns.
+func readReferencedFile[T any](path string, ref binio.FileRef, limit uint64, read func(*os.File) (T, error)) (T, error) {
 	file, err := fsio.OpenReferencedFile(path, ref, limit)
 	if err != nil {
 		var zero T
@@ -22,7 +34,7 @@ func readFile[T any](path string, ref binio.FileRef, limit uint64, decode func(i
 	// result of reading. verifyReferencedFile reports close errors (and sync
 	// errors if requested).
 	defer file.Close()
-	return decode(io.LimitReader(file, int64(ref.Size)+1))
+	return read(file)
 }
 
 func verifyReferencedFile(ctx context.Context, path string, ref binio.FileRef, limit uint64, mode segmentVerification) error {
