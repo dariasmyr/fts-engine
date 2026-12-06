@@ -80,10 +80,10 @@ func chooseRange(ctx context.Context, view *IndexView, p CompactionPolicy, consi
 			return
 		}
 		if priority == rank {
-			bestStale := best.physical - best.live
+			bestStale := best.totalVectors - best.liveVectors
 			switch priority {
 			case cleanSegment:
-				ratio := compareCleanupEfficiency(stale, live, bestStale, best.live)
+				ratio := compareCleanupEfficiency(stale, live, bestStale, best.liveVectors)
 				if ratio < 0 || ratio == 0 && stale <= bestStale {
 					return
 				}
@@ -92,7 +92,7 @@ func chooseRange(ctx context.Context, view *IndexView, p CompactionPolicy, consi
 					if stale == 0 {
 						return
 					}
-				} else if live > best.live || live == best.live && stale <= bestStale {
+				} else if live > best.liveVectors || live == best.liveVectors && stale <= bestStale {
 					return
 				}
 			case removeStale:
@@ -101,7 +101,7 @@ func chooseRange(ctx context.Context, view *IndexView, p CompactionPolicy, consi
 				}
 			}
 		}
-		best = compactionPlan{base: view, start: start, end: start + width, live: live, physical: live + stale}
+		best = compactionPlan{base: view, firstSegmentIndex: start, pastLastSegmentIndex: start + width, liveVectors: live, totalVectors: live + stale}
 		rank = priority
 	}
 	allowCleanup := !considerNeighboringSegmentPairs || p.MaxRebuildRows > 0

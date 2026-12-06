@@ -146,7 +146,7 @@ func BenchmarkCompactionSelection(b *testing.B) {
 				if _, _, _, err := compactView(b.Context(), view, locations, plan, nextID, config); err != nil {
 					b.Fatal(err)
 				}
-				selectedRows = plan.live
+				selectedRows = plan.liveVectors
 			}
 			b.ReportMetric(float64(selectedRows), "built-rows/op")
 		})

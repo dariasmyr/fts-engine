@@ -26,10 +26,10 @@ type commitState struct {
 // After the callback returns nil, publication cannot be canceled or fail.
 // Searches continue against the previous immutable view until publication.
 func (i *Index) Commit(ctx context.Context, beforePublish BeforePublish) error {
-	if err := i.lockMutations(ctx); err != nil {
+	if err := i.acquireWriter(ctx); err != nil {
 		return err
 	}
-	defer i.unlockMutations()
+	defer i.releaseWriter()
 
 	candidate, err := i.prepareCommitCandidate(ctx)
 	if err != nil {
@@ -98,8 +98,8 @@ func (i *Index) captureCommitState(ctx context.Context) (commitState, error) {
 	if err := ctx.Err(); err != nil {
 		return commitState{}, err
 	}
-	i.stateMu.RLock()
-	defer i.stateMu.RUnlock()
+	i.indexFieldsMu.RLock()
+	defer i.indexFieldsMu.RUnlock()
 
 	return commitState{
 		candidatePreconditions: i.candidatePreconditionsLocked(),
@@ -148,7 +148,7 @@ func enforceCapacity(ctx context.Context, view *IndexView, locations locationTab
 		if err != nil {
 			return nil, nil, 0, err
 		}
-		if !(segmentPressure && len(view.segments) < oldCount || stalePressure && plan.physical > plan.live) {
+		if !(segmentPressure && len(view.segments) < oldCount || stalePressure && plan.totalVectors > plan.liveVectors) {
 			return nil, nil, 0, ErrInternalState
 		}
 	}

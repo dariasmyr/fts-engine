@@ -30,36 +30,37 @@ type CompactOptions struct {
 // not SegmentID order). Merging across an unselected segment could interleave
 // its VectorIDs with the replacement and violate the persisted row ordering.
 type compactionPlan struct {
-	base           *IndexView
-	start, end     int
-	live, physical int
+	base                                    *IndexView
+	firstSegmentIndex, pastLastSegmentIndex int
+	liveVectors, totalVectors               int
 }
 
 func (p compactionPlan) selection() CompactionSelection {
-	ids := make([]SegmentID, p.end-p.start)
+	ids := make([]SegmentID, p.pastLastSegmentIndex-p.firstSegmentIndex)
 	for j := range ids {
-		ids[j] = p.base.segments[p.start+j].segment.id
+		ids[j] = p.base.segments[p.firstSegmentIndex+j].segment.id
 	}
-	return CompactionSelection{SegmentIDs: ids, LiveRows: p.live, StaleRows: p.physical - p.live}
+	return CompactionSelection{SegmentIDs: ids, LiveRows: p.liveVectors, StaleRows: p.totalVectors - p.liveVectors}
 }
 
 func (p compactionPlan) noChange() bool {
-	return p.end-p.start <= 1 && p.live == p.physical
+	// if no segments are selected, we don't need to compact anything
+	// if 1 segment is selected and all rows are live, the compaction is also not needed
+	return p.pastLastSegmentIndex-p.firstSegmentIndex <= 1 && p.liveVectors == p.totalVectors
 }
 
-// Compact applies a manual range or policy to the current committed view.
-// On success the selection describes the input range in view order, including
-// for a manual no-op. On error the selection is zero and the view is unchanged.
+// Compact combines the live vectors from the selected segments into one segment.
+// if none of their vectors are live, it removes those segments instead.
 func (i *Index) Compact(ctx context.Context, opts CompactOptions) (CompactionSelection, error) {
-	if err := i.lockMutations(ctx); err != nil {
+	if err := i.acquireWriter(ctx); err != nil {
 		return CompactionSelection{}, err
 	}
-	defer i.unlockMutations()
+	defer i.releaseWriter()
 	plan, err := i.planCommittedCompaction(ctx, opts)
 	if err != nil {
 		return CompactionSelection{}, err
 	}
-	if opts.Policy != nil && plan.start == plan.end {
+	if opts.Policy != nil && plan.firstSegmentIndex == plan.pastLastSegmentIndex {
 		return CompactionSelection{SegmentIDs: []SegmentID{}}, nil
 	}
 	selection := plan.selection()
@@ -92,10 +93,10 @@ func (i *Index) planCommittedCompaction(ctx context.Context, opts CompactOptions
 }
 
 func (i *Index) prepareCompactCandidate(ctx context.Context, plan compactionPlan) (stateCandidate, error) {
-	i.stateMu.RLock()
+	i.indexFieldsMu.RLock()
 	preconditions := i.candidatePreconditionsLocked()
 	locations := i.locations
-	i.stateMu.RUnlock()
+	i.indexFieldsMu.RUnlock()
 	view := preconditions.base
 	compactedView, locations, nextSegmentID, err := compactView(
 		ctx, view, locations, plan, preconditions.segmentID, i.config.hnswConfig(),
@@ -119,7 +120,7 @@ func planCompaction(ctx context.Context, view *IndexView, ids []SegmentID) (comp
 	if err := ctx.Err(); err != nil {
 		return compactionPlan{}, err
 	}
-	plan := compactionPlan{base: view, end: len(view.segments)}
+	plan := compactionPlan{base: view, pastLastSegmentIndex: len(view.segments)}
 	if ids != nil {
 		if len(ids) == 0 {
 			return compactionPlan{base: view}, nil
@@ -137,31 +138,31 @@ func planCompaction(ctx context.Context, view *IndexView, ids []SegmentID) (comp
 			}
 			wanted[id] = struct{}{}
 		}
-		plan.start, plan.end = len(view.segments), 0
+		plan.firstSegmentIndex, plan.pastLastSegmentIndex = len(view.segments), 0
 		for i, item := range view.segments {
 			if err := contextcheck.PeriodicError(ctx, i); err != nil {
 				return compactionPlan{}, err
 			}
 			if _, ok := wanted[item.segment.id]; ok {
-				plan.start, plan.end = min(plan.start, i), i+1
+				plan.firstSegmentIndex, plan.pastLastSegmentIndex = min(plan.firstSegmentIndex, i), i+1
 				delete(wanted, item.segment.id)
 			}
 		}
-		if len(wanted) != 0 || plan.end-plan.start != len(ids) {
+		if len(wanted) != 0 || plan.pastLastSegmentIndex-plan.firstSegmentIndex != len(ids) {
 			return compactionPlan{}, fmt.Errorf("%w: selection must name adjacent segments in the current view", ErrInvalidSegment)
 		}
 	}
-	for i, item := range view.segments[plan.start:plan.end] {
+	for i, item := range view.segments[plan.firstSegmentIndex:plan.pastLastSegmentIndex] {
 		if err := contextcheck.PeriodicError(ctx, i); err != nil {
 			return compactionPlan{}, err
 		}
 		physical := item.segment.len()
 		live := item.liveness.AllowedOrdinalCount()
-		if live < 0 || live > physical || physical > math.MaxInt-plan.physical {
+		if live < 0 || live > physical || physical > math.MaxInt-plan.totalVectors {
 			return compactionPlan{}, ErrInternalState
 		}
-		plan.physical += physical
-		plan.live += live // bounded by the checked physical total
+		plan.totalVectors += physical
+		plan.liveVectors += live // bounded by the checked physical total
 	}
 	return plan, ctx.Err()
 }
@@ -174,17 +175,17 @@ func compactView(
 	segmentID SegmentID,
 	config hnsw.Config,
 ) (*IndexView, locationTable, SegmentID, error) {
-	if plan.base != view || plan.start < 0 || plan.end < plan.start || plan.end > len(view.segments) {
+	if plan.base != view || plan.firstSegmentIndex < 0 || plan.pastLastSegmentIndex < plan.firstSegmentIndex || plan.pastLastSegmentIndex > len(view.segments) {
 		return nil, nil, 0, ErrInternalState
 	}
 	if plan.noChange() {
 		return view, locations, segmentID, ctx.Err()
 	}
-	if plan.live > 0 && segmentID == SegmentID(math.MaxUint64) {
+	if plan.liveVectors > 0 && segmentID == SegmentID(math.MaxUint64) {
 		return nil, nil, 0, ErrSegmentIDExhausted
 	}
 	var compacted *segment
-	if plan.live > 0 {
+	if plan.liveVectors > 0 {
 		store, rows, err := materializeLiveRows(ctx, plan)
 		if err != nil {
 			return nil, nil, 0, err
@@ -195,9 +196,9 @@ func compactView(
 		}
 	}
 
-	full := plan.start == 0 && plan.end == len(view.segments)
+	full := plan.firstSegmentIndex == 0 && plan.pastLastSegmentIndex == len(view.segments)
 	if full {
-		locations = make(locationTable, plan.live)
+		locations = make(locationTable, plan.liveVectors)
 	} else if compacted != nil {
 		var err error
 		locations, err = locations.withReplacement(ctx, compacted)
@@ -216,19 +217,19 @@ func compactView(
 		}
 	}
 
-	count := len(view.segments) - (plan.end - plan.start)
+	count := len(view.segments) - (plan.pastLastSegmentIndex - plan.firstSegmentIndex)
 	if compacted != nil {
 		count++
 	}
 	segments := make([]segmentView, 0, count)
-	segments = append(segments, view.segments[:plan.start]...)
+	segments = append(segments, view.segments[:plan.firstSegmentIndex]...)
 	if compacted != nil {
 		segments = append(segments, segmentView{
 			segment:  compacted,
 			liveness: ordinalset.Full(uint32(compacted.len())),
 		})
 	}
-	segments = append(segments, view.segments[plan.end:]...)
+	segments = append(segments, view.segments[plan.pastLastSegmentIndex:]...)
 	compactedView, err := newIndexView(
 		ctx,
 		view.version,
@@ -248,12 +249,12 @@ func compactView(
 
 func materializeLiveRows(ctx context.Context, plan compactionPlan) (*store.Dense, []VectorRow, error) {
 	spec := plan.base.spec
-	mutable, err := store.NewMutable(spec.Dimensions(), spec.Metric(), plan.live)
+	mutable, err := store.NewMutable(spec.Dimensions(), spec.Metric(), plan.liveVectors)
 	if err != nil {
 		return nil, nil, err
 	}
-	liveRows := make([]VectorRow, 0, plan.live)
-	for _, item := range plan.base.segments[plan.start:plan.end] {
+	liveRows := make([]VectorRow, 0, plan.liveVectors)
+	for _, item := range plan.base.segments[plan.firstSegmentIndex:plan.pastLastSegmentIndex] {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
@@ -270,7 +271,7 @@ func materializeLiveRows(ctx context.Context, plan compactionPlan) (*store.Dense
 			liveRows = append(liveRows, row)
 		}
 	}
-	if len(liveRows) != plan.live {
+	if len(liveRows) != plan.liveVectors {
 		return nil, nil, ErrInternalState
 	}
 	store, err := mutable.Seal()

@@ -148,17 +148,17 @@ func (i *Index) prepareBatch(ctx context.Context, docID document.ID, batch []Chu
 }
 
 // applyMutation serializes a document mutation with commits and compaction.
-// It runs apply with stateMu held.
+// It runs apply with indexFieldsMu held.
 func (i *Index) applyMutation(ctx context.Context, apply func() error) error {
-	if err := i.lockMutations(ctx); err != nil {
+	if err := i.acquireWriter(ctx); err != nil {
 		return err
 	}
-	defer i.unlockMutations()
+	defer i.releaseWriter()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	i.stateMu.Lock()
-	defer i.stateMu.Unlock()
+	i.indexFieldsMu.Lock()
+	defer i.indexFieldsMu.Unlock()
 	return apply()
 }
 

@@ -16,16 +16,16 @@ import (
 // Index performs no persistence I/O; use pkg/semantic/persistence for durable
 // storage.
 type Index struct {
-	// mutationGate serializes staging, commit, and compaction. It is a channel
+	// writerGate serializes staging, commit, and compaction. It is a channel
 	// rather than sync.Mutex so callers can stop waiting through context.
-	mutationGate chan struct{}
-	stateMu      sync.RWMutex
+	writerGate chan struct{}
+	indexFieldsMu      sync.RWMutex
 
 	id     IndexID
 	config Config
 	spec   vector.Spec
 
-	// Mutable fields below are guarded by stateMu.
+	// Mutable fields below are guarded by indexFieldsMu.
 	version IndexVersion
 	pending pendingBatch
 	view    *IndexView
@@ -66,7 +66,7 @@ func New(config Config) (*Index, error) {
 		return nil, fmt.Errorf("semantic: generate index ID: %w", err)
 	}
 	return &Index{
-		mutationGate:  make(chan struct{}, 1),
+		writerGate:  make(chan struct{}, 1),
 		id:            id,
 		config:        config,
 		spec:          spec,
@@ -86,9 +86,9 @@ func (i *Index) ID() IndexID { return i.id }
 // View returns the current in-memory committed immutable view. Pending
 // mutations are intentionally not included.
 func (i *Index) View() *IndexView {
-	i.stateMu.RLock()
+	i.indexFieldsMu.RLock()
 	view := i.view
-	i.stateMu.RUnlock()
+	i.indexFieldsMu.RUnlock()
 	return view
 }
 
@@ -114,8 +114,8 @@ func (i *Index) physicalVectorCountLocked() int {
 }
 
 func (i *Index) Statistics() Statistics {
-	i.stateMu.RLock()
-	defer i.stateMu.RUnlock()
+	i.indexFieldsMu.RLock()
+	defer i.indexFieldsMu.RUnlock()
 	physical := i.physicalVectorCountLocked()
 	segmentCount := 0
 	if i.view != nil {
@@ -131,7 +131,7 @@ func (i *Index) Statistics() Statistics {
 	}
 }
 
-func (i *Index) lockMutations(ctx context.Context) error {
+func (i *Index) acquireWriter(ctx context.Context) error {
 	if ctx == nil {
 		return vector.ErrNilContext
 	}
@@ -139,9 +139,9 @@ func (i *Index) lockMutations(ctx context.Context) error {
 		return err
 	}
 	select {
-	case i.mutationGate <- struct{}{}:
+	case i.writerGate <- struct{}{}:
 		if err := ctx.Err(); err != nil {
-			i.unlockMutations()
+			i.releaseWriter()
 			return err
 		}
 		return nil
@@ -150,4 +150,4 @@ func (i *Index) lockMutations(ctx context.Context) error {
 	}
 }
 
-func (i *Index) unlockMutations() { <-i.mutationGate }
+func (i *Index) releaseWriter() { <-i.writerGate }

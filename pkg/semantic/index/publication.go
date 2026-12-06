@@ -68,7 +68,7 @@ func (i *Index) publishCandidate(ctx context.Context, candidate stateCandidate, 
 }
 
 // candidatePreconditionsLocked captures the mutable state that must still
-// match when a prepared view is published. The caller must hold stateMu.
+// match when a prepared view is published. The caller must hold indexFieldsMu.
 func (i *Index) candidatePreconditionsLocked() candidatePreconditions {
 	return candidatePreconditions{
 		version:              i.version,
@@ -82,8 +82,8 @@ func (i *Index) validateCandidate(candidate stateCandidate) error {
 	if candidate.view == nil || candidate.locations == nil || len(candidate.locations) != candidate.view.liveCount {
 		return ErrInternalState
 	}
-	i.stateMu.RLock()
-	defer i.stateMu.RUnlock()
+	i.indexFieldsMu.RLock()
+	defer i.indexFieldsMu.RUnlock()
 	if candidate.preconditions.version != i.version ||
 		candidate.preconditions.segmentID != i.nextSegmentID ||
 		candidate.preconditions.maxAllocatedVectorID != i.maxAllocatedVectorID ||
@@ -96,8 +96,8 @@ func (i *Index) validateCandidate(candidate stateCandidate) error {
 // publishToMemory is non-failing after validation while the caller continues
 // to hold the mutation gate.
 func (i *Index) publishToMemory(candidate stateCandidate) {
-	i.stateMu.Lock()
-	defer i.stateMu.Unlock()
+	i.indexFieldsMu.Lock()
+	defer i.indexFieldsMu.Unlock()
 	i.view = candidate.view
 	i.locations = candidate.locations
 	if candidate.resetPending {

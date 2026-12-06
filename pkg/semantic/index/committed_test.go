@@ -413,10 +413,10 @@ func TestPublishCandidateRejectsBeforeCallback(t *testing.T) {
 			old := i.View()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			if err := i.lockMutations(ctx); err != nil {
+			if err := i.acquireWriter(ctx); err != nil {
 				t.Fatal(err)
 			}
-			defer i.unlockMutations()
+			defer i.releaseWriter()
 			candidate, err := i.prepareCommitCandidate(ctx)
 			if err != nil {
 				t.Fatal(err)

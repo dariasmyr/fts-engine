@@ -50,17 +50,17 @@ func (i *Index) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, err
 	}
-	i.stateMu.RLock()
+	i.indexFieldsMu.RLock()
 	// Validation boundary: a standalone save never changes search visibility.
 	// It therefore rejects state that still requires Commit.
 	if !i.pending.empty() || i.version != i.view.version {
-		i.stateMu.RUnlock()
+		i.indexFieldsMu.RUnlock()
 		return Snapshot{}, ErrPendingMutations
 	}
 
 	view := i.view
 	revision := Revision{ID: i.id, Config: i.config, IndexVersion: i.version, MaxAllocatedVectorID: i.maxAllocatedVectorID, NextSegmentID: i.nextSegmentID}
-	i.stateMu.RUnlock()
+	i.indexFieldsMu.RUnlock()
 	return snapshotRevision(ctx, revision, view)
 }
 
@@ -145,7 +145,7 @@ func Restore(ctx context.Context, snapshot Snapshot) (*Index, error) {
 	}
 
 	return &Index{
-		mutationGate:         make(chan struct{}, 1),
+		writerGate:         make(chan struct{}, 1),
 		id:                   metadata.ID,
 		config:               config,
 		spec:                 spec,
