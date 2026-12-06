@@ -1,0 +1,11 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/dariasmyr/fts-engine/v2/pkg/semantic/index
+cpu: Apple M5 Pro
+BenchmarkPolicyPass/mergeAt=10-15         	       1	    406458 ns/op	        32.00 rebuilt-rows/op	   78128 B/op	     259 allocs/op
+BenchmarkPolicyPass/mergeAt=10-15         	       1	    374791 ns/op	        32.00 rebuilt-rows/op	   78128 B/op	     259 allocs/op
+BenchmarkPolicyPass/mergeAt=10-15         	       1	    328000 ns/op	        32.00 rebuilt-rows/op	   78128 B/op	     259 allocs/op
+BenchmarkPolicyPass/mergeAt=10-15         	       1	    275166 ns/op	        32.00 rebuilt-rows/op	   78128 B/op	     259 allocs/op
+BenchmarkPolicyPass/mergeAt=10-15         	       1	    268542 ns/op	        32.00 rebuilt-rows/op	   78128 B/op	     259 allocs/op
+PASS
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/semantic/index	0.557s

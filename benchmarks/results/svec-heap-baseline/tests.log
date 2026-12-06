@@ -1,0 +1,83 @@
+?   	github.com/dariasmyr/fts-engine/v2/examples/client-library/lexical/custom-pipeline	[no test files]
+?   	github.com/dariasmyr/fts-engine/v2/examples/client-library/lexical/field-queries	[no test files]
+ok  	github.com/dariasmyr/fts-engine/v2/examples/client-library/lexical/filter-by-document-id	0.980s
+ok  	github.com/dariasmyr/fts-engine/v2/examples/client-library/lexical/intersect-candidate-bitmap	0.685s
+?   	github.com/dariasmyr/fts-engine/v2/examples/client-library/lexical/keyword-search	[no test files]
+?   	github.com/dariasmyr/fts-engine/v2/examples/client-library/lexical/language-preset	[no test files]
+?   	github.com/dariasmyr/fts-engine/v2/examples/client-library/lexical/restore-snapshot-data	[no test files]
+?   	github.com/dariasmyr/fts-engine/v2/examples/client-library/lexical/search-log-events	[no test files]
+?   	github.com/dariasmyr/fts-engine/v2/examples/client-library/lexical/segment/export	[no test files]
+?   	github.com/dariasmyr/fts-engine/v2/examples/client-library/lexical/segment/open-files	[no test files]
+?   	github.com/dariasmyr/fts-engine/v2/examples/client-library/lexical/segment/open-mmap	[no test files]
+?   	github.com/dariasmyr/fts-engine/v2/examples/client-library/lexical/segment/restore-with-pipeline	[no test files]
+?   	github.com/dariasmyr/fts-engine/v2/examples/client-library/lexical/snapshot/reopen	[no test files]
+?   	github.com/dariasmyr/fts-engine/v2/examples/client-library/lexical/snapshot/save	[no test files]
+?   	github.com/dariasmyr/fts-engine/v2/examples/client-library/lexical/stream-segment-bundle	[no test files]
+?   	github.com/dariasmyr/fts-engine/v2/examples/client-library/lexical/weight-fields	[no test files]
+?   	github.com/dariasmyr/fts-engine/v2/examples/client-library/semantic/custom-encoding-pipeline	[no test files]
+?   	github.com/dariasmyr/fts-engine/v2/examples/client-library/semantic/help-center-search	[no test files]
+?   	github.com/dariasmyr/fts-engine/v2/examples/client-library/semantic/persist-precomputed-embeddings	[no test files]
+?   	github.com/dariasmyr/fts-engine/v2/examples/client-library/semantic/publish-updates	[no test files]
+?   	github.com/dariasmyr/fts-engine/v2/examples/client-library/semantic/reopen-and-rollback	[no test files]
+?   	github.com/dariasmyr/fts-engine/v2/examples/client-library/semantic/search-precomputed-embeddings	[no test files]
+?   	github.com/dariasmyr/fts-engine/v2/examples/client-library/vector/nearest-neighbors	[no test files]
+ok  	github.com/dariasmyr/fts-engine/v2/internal/binio	0.866s
+ok  	github.com/dariasmyr/fts-engine/v2/internal/binio/record	1.171s
+ok  	github.com/dariasmyr/fts-engine/v2/internal/contextcheck	1.474s
+ok  	github.com/dariasmyr/fts-engine/v2/internal/fnv	1.777s
+ok  	github.com/dariasmyr/fts-engine/v2/internal/fsio	2.075s
+ok  	github.com/dariasmyr/fts-engine/v2/internal/ordinalset	2.337s
+?   	github.com/dariasmyr/fts-engine/v2/internal/sealedstate	[no test files]
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/chunk	2.617s
+?   	github.com/dariasmyr/fts-engine/v2/pkg/document	[no test files]
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/embedding	2.888s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/embedding/ollama	3.219s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/filter	3.429s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/fts	3.883s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/fts/persistence	4.172s
+?   	github.com/dariasmyr/fts-engine/v2/pkg/ftsbuiltin	[no test files]
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/ftse	4.228s
+?   	github.com/dariasmyr/fts-engine/v2/pkg/ftspreset	[no test files]
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/ftsstats	4.498s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/index/flat	4.526s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/index/hamt	4.518s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/index/slicedradix	4.527s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/posting	4.571s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/presence	4.709s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/segmentbundle	4.694s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding	4.715s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/semantic/index	4.600s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence	12.827s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/currentcodec	4.699s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/manifestcodec	4.714s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/statecodec	4.603s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/semantic/service	4.483s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/textproc	4.692s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/vector	4.775s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw	4.923s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw/internal/graphcodec	4.817s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/dot	4.824s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/hnswgraph	4.778s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/vecmath	4.647s
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/vector/store	4.679s
+ok  	github.com/dariasmyr/fts-engine/v2/tools/depcheck	4.644s
+ok  	github.com/dariasmyr/fts-engine/demo/cmd/fts	4.913s
+ok  	github.com/dariasmyr/fts-engine/demo/internal/adapters/cui	4.346s
+ok  	github.com/dariasmyr/fts-engine/demo/internal/adapters/loader/wiki	4.374s
+ok  	github.com/dariasmyr/fts-engine/demo/internal/config	4.218s
+?   	github.com/dariasmyr/fts-engine/demo/internal/domain/models	[no test files]
+?   	github.com/dariasmyr/fts-engine/demo/internal/lib/logger/sl	[no test files]
+ok  	github.com/dariasmyr/fts-engine/demo/internal/utils	4.189s
+ok  	github.com/dariasmyr/fts-engine/v2/benchmarks/adapters/bleve	3.401s
+ok  	github.com/dariasmyr/fts-engine/v2/benchmarks/adapters/bluge	3.503s
+ok  	github.com/dariasmyr/fts-engine/v2/benchmarks/adapters/ftsengine	3.773s
+?   	github.com/dariasmyr/fts-engine/v2/benchmarks/adapters/mock	[no test files]
+?   	github.com/dariasmyr/fts-engine/v2/benchmarks/cmd/aggregate	[no test files]
+?   	github.com/dariasmyr/fts-engine/v2/benchmarks/cmd/bench	[no test files]
+ok  	github.com/dariasmyr/fts-engine/v2/benchmarks/cmd/vector-search	3.838s
+ok  	github.com/dariasmyr/fts-engine/v2/benchmarks/internal/dataset	4.396s
+ok  	github.com/dariasmyr/fts-engine/v2/benchmarks/internal/harness	4.430s
+ok  	github.com/dariasmyr/fts-engine/v2/benchmarks/internal/metrics	4.389s
+ok  	github.com/dariasmyr/fts-engine/v2/benchmarks/internal/quality	4.425s
+ok  	github.com/dariasmyr/fts-engine/v2/benchmarks/internal/vectorsearch	4.499s
+ok  	github.com/dariasmyr/fts-engine/v2/benchmarks/internal/vectorsearch/exact	4.165s
