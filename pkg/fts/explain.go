@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 )
 
 type ScoreExplanation struct {
-	ID            DocID
+	ID            document.ID
 	Matched       bool
 	UniqueMatches int
 	TotalMatches  int
@@ -40,7 +42,7 @@ type explanationCollector struct {
 	contributions []ScoreContribution
 }
 
-func (s *Service) Explain(ctx context.Context, query string, docID DocID) (*ScoreExplanation, error) {
+func (s *Service) Explain(ctx context.Context, query string, docID document.ID) (*ScoreExplanation, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}

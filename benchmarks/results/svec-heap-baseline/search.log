@@ -1,0 +1,11 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/dariasmyr/fts-engine/v2/pkg/semantic/index
+cpu: Apple M5 Pro
+BenchmarkIndexSearchSmallCandidateBudget-15    	   20930	     11434 ns/op	   11933 B/op	      32 allocs/op
+BenchmarkIndexSearchSmallCandidateBudget-15    	   21031	     11455 ns/op	   11835 B/op	      32 allocs/op
+BenchmarkIndexSearchSmallCandidateBudget-15    	   21054	     11433 ns/op	   11879 B/op	      32 allocs/op
+BenchmarkIndexSearchSmallCandidateBudget-15    	   21036	     11345 ns/op	   11854 B/op	      32 allocs/op
+BenchmarkIndexSearchSmallCandidateBudget-15    	   21226	     11267 ns/op	   11800 B/op	      32 allocs/op
+PASS
+ok  	github.com/dariasmyr/fts-engine/v2/pkg/semantic/index	2.079s

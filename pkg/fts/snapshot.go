@@ -7,6 +7,8 @@ import (
 	"io"
 	"slices"
 	"sync"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 )
 
 const indexSnapshotVersion uint16 = 5
@@ -32,7 +34,7 @@ type LoadedIndexSnapshot struct {
 	IndexName       string
 	Index           Index
 	CollectionStats *CollectionStatsSnapshot
-	Registry        []DocID
+	Registry        []document.ID
 	Tombstones      []uint64
 	Pipelines       map[string]PipelineDescriptor
 	KeyGenerator    *KeyGeneratorDescriptor
@@ -41,7 +43,7 @@ type LoadedIndexSnapshot struct {
 type LoadedMultiIndexSnapshot struct {
 	Fields          map[string]LoadedIndexSnapshot
 	CollectionStats *CollectionStatsSnapshot
-	Registry        []DocID
+	Registry        []document.ID
 	Tombstones      []uint64
 	Pipelines       map[string]PipelineDescriptor
 	KeyGenerator    *KeyGeneratorDescriptor
@@ -58,7 +60,7 @@ type indexEnvelope struct {
 	IndexName       string
 	IndexPayload    []byte
 	CollectionStats *CollectionStatsSnapshot
-	Registry        []DocID
+	Registry        []document.ID
 	Tombstones      []uint64
 	Pipelines       map[string]PipelineDescriptor
 	KeyGenerator    *KeyGeneratorDescriptor
@@ -75,7 +77,7 @@ type multiIndexEnvelope struct {
 	Kind            string
 	Fields          []multiIndexField
 	CollectionStats *CollectionStatsSnapshot
-	Registry        []DocID
+	Registry        []document.ID
 	Tombstones      []uint64
 	Pipelines       map[string]PipelineDescriptor
 	KeyGenerator    *KeyGeneratorDescriptor
@@ -168,7 +170,7 @@ func (r *SnapshotRegistry) RegisterFilterSnapshotCodec(name string, saver Filter
 	return nil
 }
 
-func (r *SnapshotRegistry) SaveIndexSnapshotWithState(w io.Writer, indexName string, index Index, stats *CollectionStatsSnapshot, registry []DocID, tombstones []uint64, pipelines map[string]PipelineDescriptor, keyGenerator *KeyGeneratorDescriptor) error {
+func (r *SnapshotRegistry) SaveIndexSnapshotWithState(w io.Writer, indexName string, index Index, stats *CollectionStatsSnapshot, registry []document.ID, tombstones []uint64, pipelines map[string]PipelineDescriptor, keyGenerator *KeyGeneratorDescriptor) error {
 	if w == nil {
 		return fmt.Errorf("fts: save index snapshot: nil writer")
 	}
@@ -178,7 +180,7 @@ func (r *SnapshotRegistry) SaveIndexSnapshotWithState(w io.Writer, indexName str
 	if indexName == "" {
 		return fmt.Errorf("fts: save index snapshot: empty index name")
 	}
-	if err := ValidatePipelineFields([]string{DefaultField}, pipelines); err != nil {
+	if err := ValidatePipelineFields([]string{document.DefaultField}, pipelines); err != nil {
 		return fmt.Errorf("fts: save index snapshot: %w", err)
 	}
 	if keyGenerator == nil {
@@ -201,7 +203,7 @@ func (r *SnapshotRegistry) SaveIndexSnapshotWithState(w io.Writer, indexName str
 		IndexName:       indexName,
 		IndexPayload:    indexPayload.Bytes(),
 		CollectionStats: stats,
-		Registry:        append([]DocID(nil), registry...),
+		Registry:        append([]document.ID(nil), registry...),
 		Tombstones:      append([]uint64(nil), tombstones...),
 		Pipelines:       clonePipelineDescriptors(pipelines),
 		KeyGenerator:    cloneKeyGeneratorDescriptor(keyGenerator),
@@ -242,7 +244,7 @@ func (registry *SnapshotRegistry) LoadIndexSnapshot(reader io.Reader) (*LoadedIn
 	if envelope.IndexName == "" {
 		return nil, fmt.Errorf("fts: load index snapshot: empty index name")
 	}
-	if err := ValidatePipelineFields([]string{DefaultField}, envelope.Pipelines); err != nil {
+	if err := ValidatePipelineFields([]string{document.DefaultField}, envelope.Pipelines); err != nil {
 		return nil, fmt.Errorf("fts: load index snapshot: %w", err)
 	}
 
@@ -260,14 +262,14 @@ func (registry *SnapshotRegistry) LoadIndexSnapshot(reader io.Reader) (*LoadedIn
 		IndexName:       envelope.IndexName,
 		Index:           index,
 		CollectionStats: envelope.CollectionStats,
-		Registry:        append([]DocID(nil), envelope.Registry...),
+		Registry:        append([]document.ID(nil), envelope.Registry...),
 		Tombstones:      append([]uint64(nil), envelope.Tombstones...),
 		Pipelines:       clonePipelineDescriptors(envelope.Pipelines),
 		KeyGenerator:    cloneKeyGeneratorDescriptor(envelope.KeyGenerator),
 	}, nil
 }
 
-func (r *SnapshotRegistry) SaveMultiIndexSnapshotWithState(w io.Writer, fieldCodecs map[string]string, indexes map[string]Index, stats *CollectionStatsSnapshot, registry []DocID, tombstones []uint64, pipelines map[string]PipelineDescriptor, keyGenerator *KeyGeneratorDescriptor) error {
+func (r *SnapshotRegistry) SaveMultiIndexSnapshotWithState(w io.Writer, fieldCodecs map[string]string, indexes map[string]Index, stats *CollectionStatsSnapshot, registry []document.ID, tombstones []uint64, pipelines map[string]PipelineDescriptor, keyGenerator *KeyGeneratorDescriptor) error {
 	if w == nil {
 		return fmt.Errorf("fts: save multi-index snapshot: nil writer")
 	}
@@ -322,7 +324,7 @@ func (r *SnapshotRegistry) SaveMultiIndexSnapshotWithState(w io.Writer, fieldCod
 		Kind:            snapshotKindMulti,
 		Fields:          fields,
 		CollectionStats: stats,
-		Registry:        append([]DocID(nil), registry...),
+		Registry:        append([]document.ID(nil), registry...),
 		Tombstones:      append([]uint64(nil), tombstones...),
 		Pipelines:       clonePipelineDescriptors(pipelines),
 		KeyGenerator:    cloneKeyGeneratorDescriptor(keyGenerator),
@@ -371,7 +373,7 @@ func (registry *SnapshotRegistry) LoadMultiIndexSnapshot(reader io.Reader) (*Loa
 	loaded := &LoadedMultiIndexSnapshot{
 		Fields:          make(map[string]LoadedIndexSnapshot, len(envelope.Fields)),
 		CollectionStats: envelope.CollectionStats,
-		Registry:        append([]DocID(nil), envelope.Registry...),
+		Registry:        append([]document.ID(nil), envelope.Registry...),
 		Tombstones:      append([]uint64(nil), envelope.Tombstones...),
 		Pipelines:       clonePipelineDescriptors(envelope.Pipelines),
 		KeyGenerator:    cloneKeyGeneratorDescriptor(envelope.KeyGenerator),

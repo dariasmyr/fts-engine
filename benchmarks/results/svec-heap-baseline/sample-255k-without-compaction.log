@@ -1,0 +1,120 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence
+cpu: Apple M5 Pro
+BenchmarkPersistenceCorpus/Load-15         	       1	1224314000 ns/op	964728744 B/op	  741104 allocs/op
+PASS
+        1.24 real         1.05 user         0.19 sys
+           928530432  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+               56882  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                 122  signals received
+                  71  voluntary context switches
+                2162  involuntary context switches
+         11798351076  instructions retired
+          3592144161  cycles elapsed
+           925877400  peak memory footprint
+goos: darwin
+goarch: arm64
+pkg: github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence
+cpu: Apple M5 Pro
+BenchmarkPersistenceCorpus/Load-15         	       1	1131266292 ns/op	964635344 B/op	  741118 allocs/op
+PASS
+        1.14 real         1.04 user         0.13 sys
+           928448512  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+               56882  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                 107  signals received
+                  12  voluntary context switches
+                1144  involuntary context switches
+         11517156664  instructions retired
+          3414360130  cycles elapsed
+           925795480  peak memory footprint
+goos: darwin
+goarch: arm64
+pkg: github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence
+cpu: Apple M5 Pro
+BenchmarkPersistenceCorpus/Load-15         	       1	1132593417 ns/op	964718120 B/op	  741092 allocs/op
+PASS
+        1.15 real         1.04 user         0.13 sys
+           928235520  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+               56860  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                 109  signals received
+                   4  voluntary context switches
+                1095  involuntary context switches
+         11466434014  instructions retired
+          3352831293  cycles elapsed
+           925598872  peak memory footprint
+goos: darwin
+goarch: arm64
+pkg: github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence
+cpu: Apple M5 Pro
+BenchmarkPersistenceCorpus/Load-15         	       1	1128387750 ns/op	964515520 B/op	  741099 allocs/op
+PASS
+        1.14 real         1.04 user         0.12 sys
+           928268288  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+               56865  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                  97  signals received
+                   5  voluntary context switches
+                1065  involuntary context switches
+         11472568598  instructions retired
+          3375295221  cycles elapsed
+           925631664  peak memory footprint
+goos: darwin
+goarch: arm64
+pkg: github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence
+cpu: Apple M5 Pro
+BenchmarkPersistenceCorpus/Load-15         	       1	1133586250 ns/op	965220488 B/op	  741132 allocs/op
+PASS
+        1.15 real         1.04 user         0.13 sys
+           928710656  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+               56893  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                 100  signals received
+                  11  voluntary context switches
+                 965  involuntary context switches
+         11459205416  instructions retired
+          3362989949  cycles elapsed
+           926074032  peak memory footprint

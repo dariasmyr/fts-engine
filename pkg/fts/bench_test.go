@@ -6,6 +6,8 @@ import (
 	"math/rand"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/ftse"
 	"github.com/dariasmyr/fts-engine/v2/pkg/posting"
 )
@@ -30,7 +32,7 @@ func benchSvc(b *testing.B, docs int, wordsPerDoc int, vocab int) (*Service, []s
 			}
 			buf = append(buf, words[rng.Intn(vocab)]...)
 		}
-		if err := svc.Index(ctx, defaultDoc(DocID(fmt.Sprintf("doc-%d", doc)), string(buf))); err != nil {
+		if err := svc.Index(ctx, defaultDoc(document.ID(fmt.Sprintf("doc-%d", doc)), string(buf))); err != nil {
 			b.Fatalf("Index() error = %v", err)
 		}
 	}
@@ -44,7 +46,7 @@ func BenchmarkServiceIndex(b *testing.B) {
 	content := "alpha beta gamma delta epsilon zeta eta theta iota kappa"
 
 	for i := 0; b.Loop(); i++ {
-		_ = svc.Index(ctx, defaultDoc(DocID(fmt.Sprintf("d-%d", i)), content))
+		_ = svc.Index(ctx, defaultDoc(document.ID(fmt.Sprintf("d-%d", i)), content))
 	}
 }
 
@@ -91,9 +93,9 @@ func BenchmarkServiceCandidateFiltering(b *testing.B) {
 	idx := newMemoryIndex()
 	svc := New(idx, WordKeys)
 	postings := make([]Posting, documentCount)
-	ids := make([]DocID, documentCount)
+	ids := make([]document.ID, documentCount)
 	for i := range documentCount {
-		id := DocID(fmt.Sprintf("doc-%05d", i))
+		id := document.ID(fmt.Sprintf("doc-%05d", i))
 		ord := svc.registry.GetOrAssign(id)
 		ids[i] = id
 		postings[i] = Posting{Ord: ord, Count: 1}
@@ -103,11 +105,11 @@ func BenchmarkServiceCandidateFiltering(b *testing.B) {
 
 	for _, tc := range []struct {
 		name       string
-		candidates []DocID
+		candidates []document.ID
 		want       int
 	}{
 		{name: "unrestricted", candidates: nil, want: documentCount},
-		{name: "sparse", candidates: []DocID{ids[0], ids[100], ids[5000], ids[9999]}, want: 4},
+		{name: "sparse", candidates: []document.ID{ids[0], ids[100], ids[5000], ids[9999]}, want: 4},
 		{name: "dense", candidates: ids, want: documentCount},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
@@ -132,16 +134,16 @@ func BenchmarkServiceCandidatePushdown(b *testing.B) {
 	idx := newMemoryIndex()
 	svc := New(idx, WordKeys)
 	postings := make([]Posting, documentCount)
-	ids := make([]DocID, documentCount)
+	ids := make([]document.ID, documentCount)
 	for i := range documentCount {
-		id := DocID(fmt.Sprintf("doc-%05d", i))
+		id := document.ID(fmt.Sprintf("doc-%05d", i))
 		ord := svc.registry.GetOrAssign(id)
 		ids[i] = id
 		postings[i] = Posting{Ord: ord, Count: 1}
 	}
 	idx.entries["common"] = postings
-	candidateIDs := []DocID{ids[0], ids[100], ids[5000], ids[9999]}
-	candidateSet := make(map[DocID]struct{}, len(candidateIDs))
+	candidateIDs := []document.ID{ids[0], ids[100], ids[5000], ids[9999]}
+	candidateSet := make(map[document.ID]struct{}, len(candidateIDs))
 	for _, id := range candidateIDs {
 		candidateSet[id] = struct{}{}
 	}
@@ -185,9 +187,9 @@ func BenchmarkServiceCandidatePushdown(b *testing.B) {
 func BenchmarkServiceSealedCandidatePushdown(b *testing.B) {
 	const documentCount = 10_000
 	postings := make([]Posting, documentCount)
-	ids := make([]DocID, documentCount)
+	ids := make([]document.ID, documentCount)
 	for i := range documentCount {
-		ids[i] = DocID(fmt.Sprintf("doc-%05d", i))
+		ids[i] = document.ID(fmt.Sprintf("doc-%05d", i))
 		postings[i] = Posting{Ord: DocOrd(i), Count: 1}
 	}
 	data, err := ftse.Build([]posting.TermData{{Term: "common", Postings: postings}})
@@ -199,8 +201,8 @@ func BenchmarkServiceSealedCandidatePushdown(b *testing.B) {
 		b.Fatal(err)
 	}
 	svc := New(reader, WordKeys, WithDocRegistrySnapshot(ids))
-	candidateIDs := []DocID{ids[0], ids[100], ids[5000], ids[9999]}
-	candidateSet := make(map[DocID]struct{}, len(candidateIDs))
+	candidateIDs := []document.ID{ids[0], ids[100], ids[5000], ids[9999]}
+	candidateSet := make(map[document.ID]struct{}, len(candidateIDs))
 	for _, id := range candidateIDs {
 		candidateSet[id] = struct{}{}
 	}

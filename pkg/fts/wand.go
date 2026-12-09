@@ -6,6 +6,8 @@ import (
 	"context"
 	"math"
 	"slices"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 )
 
 func (s *Service) tryExecBooleanOrWand(ctx context.Context, candidates *candidateSet, q *BooleanQuery, candidateLimit int, scope queryFieldScope) (map[DocOrd]docAccum, bool, error) {
@@ -310,7 +312,7 @@ func allClausesHaveStrictOrd(plan []fastMust) bool {
 }
 
 type wandHit struct {
-	id    DocID
+	id    document.ID
 	ord   DocOrd
 	accum docAccum
 }
