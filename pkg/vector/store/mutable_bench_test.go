@@ -39,7 +39,7 @@ func BenchmarkMutableAppend(b *testing.B) {
 		b.Fatal(err)
 	}
 
-	b.Run("AppendCanonical", func(b *testing.B) {
+	b.Run("Raw", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
 			mutable, err := NewMutable(dimensions, vector.MetricL2Squared, rows)
@@ -48,7 +48,11 @@ func BenchmarkMutableAppend(b *testing.B) {
 			}
 			for row := range rows {
 				start := row * dimensions
-				if err := mutable.AppendCanonical(flat[start : start+dimensions]); err != nil {
+				v, err := spec.Prepare(flat[start : start+dimensions])
+				if err != nil {
+					b.Fatal(err)
+				}
+				if err := mutable.Append(v); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -59,7 +63,7 @@ func BenchmarkMutableAppend(b *testing.B) {
 		}
 	})
 
-	b.Run("AppendValue", func(b *testing.B) {
+	b.Run("Prepared", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
 			mutable, err := NewMutable(dimensions, vector.MetricL2Squared, rows)
@@ -67,7 +71,7 @@ func BenchmarkMutableAppend(b *testing.B) {
 				b.Fatal(err)
 			}
 			for row := range rows {
-				if err := mutable.AppendValue(values[row]); err != nil {
+				if err := mutable.Append(values[row]); err != nil {
 					b.Fatal(err)
 				}
 			}

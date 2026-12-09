@@ -13,7 +13,11 @@ func TestSealTransfersBackingStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Append([]float32{1, 2}); err != nil {
+	v, err := m.state.spec.Prepare([]float32{1, 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Append(v); err != nil {
 		t.Fatal(err)
 	}
 	first := &m.state.values[0]
@@ -24,7 +28,7 @@ func TestSealTransfersBackingStorage(t *testing.T) {
 	if &dense.values[0] != first || cap(dense.values) != len(dense.values) || m.state.values != nil {
 		t.Fatal("Seal did not transfer exclusive ownership of the appended rows")
 	}
-	if err := m.Append([]float32{3, 4}); !errors.Is(err, ErrSealed) {
+	if err := m.Append(v); !errors.Is(err, ErrSealed) {
 		t.Fatalf("Append after Seal = %v", err)
 	}
 }
@@ -35,7 +39,11 @@ func TestMutableCopiesShareRowsAndSeal(t *testing.T) {
 		t.Fatal(err)
 	}
 	alias := *m
-	if err := m.Append([]float32{1, 2}); err != nil {
+	v, err := m.state.spec.Prepare([]float32{1, 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Append(v); err != nil {
 		t.Fatal(err)
 	}
 	if alias.Len() != 1 {
@@ -46,7 +54,7 @@ func TestMutableCopiesShareRowsAndSeal(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, handle := range []*Mutable{m, &alias} {
-		if err := handle.Append([]float32{9, 9}); !errors.Is(err, ErrSealed) {
+		if err := handle.Append(v); !errors.Is(err, ErrSealed) {
 			t.Fatalf("Append after Seal = %v", err)
 		}
 		if _, err := handle.Seal(); !errors.Is(err, ErrSealed) {

@@ -1,8 +1,6 @@
 package hnsw
 
 import (
-	"fmt"
-
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
@@ -11,15 +9,10 @@ func newCanonicalTestDense(dimensions int, metric vector.Metric, values []float3
 	if dimensions <= 0 || len(values)%dimensions != 0 {
 		return nil, vector.ErrDimensionMismatch
 	}
-	mutable, err := store.NewMutable(dimensions, metric, len(values)/dimensions)
-	if err != nil {
-		return nil, err
-	}
-	for row := range len(values) / dimensions {
+	rows := make([][]float32, len(values)/dimensions)
+	for row := range rows {
 		start := row * dimensions
-		if err := mutable.AppendCanonical(values[start : start+dimensions]); err != nil {
-			return nil, fmt.Errorf("row %d: %w", row, err)
-		}
+		rows[row] = values[start : start+dimensions]
 	}
-	return mutable.Seal()
+	return store.New(dimensions, metric, rows)
 }

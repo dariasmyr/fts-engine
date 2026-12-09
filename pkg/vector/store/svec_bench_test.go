@@ -17,11 +17,19 @@ func BenchmarkSVEC(b *testing.B) {
 		b.Fatal(err)
 	}
 	row := make([]float32, dimensions)
+	spec, err := vector.NewSpec(dimensions, vector.MetricL2Squared)
+	if err != nil {
+		b.Fatal(err)
+	}
 	for i := range rows {
 		for j := range row {
 			row[j] = float32((i+1)*(j+3)%1009) / 1009
 		}
-		if err := mutable.Append(row); err != nil {
+		value, err := spec.PrepareInto(row, row)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := mutable.Append(value); err != nil {
 			b.Fatal(err)
 		}
 	}

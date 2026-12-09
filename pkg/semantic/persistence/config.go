@@ -33,12 +33,8 @@ type SaveOptions struct {
 // VectorAccess selects how Load accesses persisted vector rows.
 type VectorAccess uint8
 
-const (
-	// VectorAccessHeap decodes vectors into the Go heap (default).
-	VectorAccessHeap VectorAccess = iota
-	// VectorAccessMmap requests read-only mapping. Currently unsupported.
-	VectorAccessMmap
-)
+// VectorAccessHeap decodes vectors into the Go heap (default).
+const VectorAccessHeap VectorAccess = 0
 
 // LoadOptions configures one Load operation.
 type LoadOptions struct {

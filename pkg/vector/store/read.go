@@ -40,7 +40,7 @@ func Read(ctx context.Context, reader io.Reader, size uint64, limits FileLimits)
 	var store *Dense
 	var decodeErr error
 	if headerErr == nil {
-		store, decodeErr = readDense(ctx, frame, header[:], size, limits)
+		store, decodeErr = readDenseIntoHeap(ctx, frame, header[:], size, limits)
 	}
 	ref, checksum, err := frame.Finish()
 	if err == binio.ErrReadSize {
@@ -80,7 +80,9 @@ func validateReadHeader(data []byte) error {
 	return nil
 }
 
-func readDense(ctx context.Context, reader io.Reader, data []byte, size uint64, limits FileLimits) (*Dense, error) {
+// decodeVectorSpecAndCount reads the spec and vector count from the SVEC header.
+// It checks that the vectors fit the configured limits and exactly fill the payload.
+func decodeVectorSpecAndCount(data []byte, size uint64, limits FileLimits) (vector.Spec, int, error) {
 	dimensions := int(binary.LittleEndian.Uint32(data[vectorHeaderDimensionsOffset:vectorHeaderMetricOffset]))
 	metric := vector.Metric(data[vectorHeaderMetricOffset])
 	normalization := vector.Normalization(data[vectorHeaderNormalizationOffset])
@@ -89,59 +91,65 @@ func readDense(ctx context.Context, reader io.Reader, data []byte, size uint64, 
 	if dimensions <= 0 || dimensions > limits.MaxDimensions ||
 		count > uint64(limits.MaxVectors) ||
 		vectorBytes > limits.MaxVectorBytes {
-		return nil, ErrLimitExceeded
+		return vector.Spec{}, 0, ErrLimitExceeded
 	}
 
 	expectedComponents, ok := binio.CheckedMultiplyUint64(count, uint64(dimensions))
 	if !ok || expectedComponents > uint64(math.MaxInt) {
-		return nil, ErrLimitExceeded
+		return vector.Spec{}, 0, ErrLimitExceeded
 	}
 	expectedBytes, ok := binio.CheckedMultiplyUint64(expectedComponents, float32ByteSize)
 	if !ok || expectedBytes > uint64(math.MaxInt) {
-		return nil, ErrLimitExceeded
+		return vector.Spec{}, 0, ErrLimitExceeded
 	}
 	if expectedBytes != vectorBytes {
-		return nil, ErrCorruptFile
+		return vector.Spec{}, 0, ErrCorruptFile
 	}
 	expectedSize, ok := binio.CheckedAddUint64(FileOverhead, vectorBytes)
 	if !ok {
-		return nil, ErrLimitExceeded
+		return vector.Spec{}, 0, ErrLimitExceeded
 	}
 	if expectedSize != size {
-		return nil, ErrCorruptFile
+		return vector.Spec{}, 0, ErrCorruptFile
 	}
 
 	spec, err := vector.NewSpec(dimensions, metric)
 	if err != nil || spec.Normalization() != normalization {
-		return nil, ErrCorruptFile
+		return vector.Spec{}, 0, ErrCorruptFile
 	}
+	return spec, int(count), nil
+}
 
-	mutable, err := NewMutable(dimensions, metric, int(count))
+func readDenseIntoHeap(ctx context.Context, reader io.Reader, header []byte, size uint64, limits FileLimits) (*Dense, error) {
+	spec, vectorCount, err := decodeVectorSpecAndCount(header, size, limits)
+	if err != nil {
+		return nil, err
+	}
+	vectorStore, err := NewMutable(spec.Dimensions(), spec.Metric(), vectorCount)
 	if err != nil {
 		return nil, ErrCorruptFile
 	}
-	if count != 0 {
-		if err := readRows(ctx, reader, mutable, int(count), dimensions); err != nil {
+	if vectorCount != 0 {
+		if err := readVectorsIntoStore(ctx, reader, vectorStore, vectorCount, spec.Dimensions()); err != nil {
 			return nil, err
 		}
 	}
-	store, err := mutable.Seal()
+	store, err := vectorStore.Seal()
 	if err != nil {
 		return nil, fileErrorf(ErrCorruptFile, "vector storage is invalid: %v", err)
 	}
 	return store, nil
 }
 
-func readRows(ctx context.Context, reader io.Reader, mutable *Mutable, count, dimensions int) error {
+func readVectorsIntoStore(ctx context.Context, reader io.Reader, dst *Mutable, count, dimensions int) error {
 	rowBytes := dimensions * float32ByteSize
 	batchRows := min(count, readBlockBytes/rowBytes)
 	if batchRows == 0 {
 		// A wide row is itself larger than the scratch budget. Decode it
 		// into unpublished mutable storage and apply the same validation.
-		return readWideRows(reader, mutable, count)
+		return readWideVectors(reader, dst, count)
 	}
 	block := make([]byte, batchRows*rowBytes)
-	row := make([]float32, dimensions)
 	for start := 0; start < count; {
 		n := min(batchRows, count-start)
 		if _, err := io.ReadFull(reader, block[:n*rowBytes]); err != nil {
@@ -151,8 +159,9 @@ func readRows(ctx context.Context, reader io.Reader, mutable *Mutable, count, di
 			if err := contextcheck.PeriodicError(ctx, start+i); err != nil {
 				return err
 			}
+			row := dst.state.appendRow()
 			decodeFloats(row, block[i*rowBytes:(i+1)*rowBytes])
-			if err := mutable.AppendCanonical(row); err != nil {
+			if err := validateStoredRow(dst.state.spec, row); err != nil {
 				return fileErrorf(ErrCorruptFile, "vector row %d is invalid: %v", start+i, err)
 			}
 		}
@@ -161,10 +170,10 @@ func readRows(ctx context.Context, reader io.Reader, mutable *Mutable, count, di
 	return nil
 }
 
-func readWideRows(reader io.Reader, mutable *Mutable, count int) error {
+func readWideVectors(reader io.Reader, dst *Mutable, count int) error {
 	block := make([]byte, readBlockBytes)
 	for i := range count {
-		row := mutable.state.appendRow()
+		row := dst.state.appendRow()
 		for start := 0; start < len(row); {
 			n := min(len(block)/float32ByteSize, len(row)-start)
 			if _, err := io.ReadFull(reader, block[:n*float32ByteSize]); err != nil {
@@ -173,7 +182,7 @@ func readWideRows(reader io.Reader, mutable *Mutable, count int) error {
 			decodeFloats(row[start:start+n], block)
 			start += n
 		}
-		if err := copyCanonical(mutable.state.spec, row, row); err != nil {
+		if err := validateStoredRow(dst.state.spec, row); err != nil {
 			return fileErrorf(ErrCorruptFile, "vector row %d is invalid: %v", i, err)
 		}
 	}

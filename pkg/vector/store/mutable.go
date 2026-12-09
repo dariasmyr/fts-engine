@@ -13,8 +13,8 @@ import (
 var ErrSealed = errors.New("vector/store: mutable store is sealed")
 
 // Mutable incrementally constructs one immutable Dense. It owns its
-// backing storage and validates raw or canonical input at the boundary where it
-// enters the store. Seal transfers that storage without rescanning it.
+// backing storage and accepts prepared vectors. Seal transfers that storage
+// without rescanning it.
 // Copies share the same rows and Seal transition. Concurrent mutations require
 // external synchronization.
 type Mutable struct {
@@ -47,36 +47,9 @@ func NewMutable(dimensions int, metric vector.Metric, rowCapacity int) (*Mutable
 	return &owner.handle, nil
 }
 
-// Append validates, prepares, and appends one raw vector.
-func (m *Mutable) Append(value []float32) error {
-	if err := m.ready(); err != nil {
-		return err
-	}
-	row := m.state.appendRow()
-	if _, err := m.state.spec.PrepareInto(row, value); err != nil {
-		m.state.values = m.state.values[:len(m.state.values)-m.state.spec.Dimensions()]
-		return err
-	}
-	return nil
-}
-
-// AppendCanonical validates and appends one canonical stored vector. It is for
-// untrusted imported representations that claim to already be canonical.
-func (m *Mutable) AppendCanonical(value []float32) error {
-	if err := m.ready(); err != nil {
-		return err
-	}
-	row := m.state.appendRow()
-	if err := copyCanonical(m.state.spec, row, value); err != nil {
-		m.state.values = m.state.values[:len(m.state.values)-m.state.spec.Dimensions()]
-		return err
-	}
-	return nil
-}
-
-// AppendValue appends a vector previously produced for the same vector spec.
+// Append copies a vector previously prepared for the same vector spec.
 // Compatibility is checked from opaque provenance without rescanning components.
-func (m *Mutable) AppendValue(value vector.Value) error {
+func (m *Mutable) Append(value vector.Value) error {
 	if err := m.ready(); err != nil {
 		return err
 	}
@@ -144,14 +117,13 @@ func (m *mutableState) appendRow() []float32 {
 	return m.values[start:]
 }
 
-// copyCanonical validates and copies a canonical stored vector in one component
-// pass. Callers must provide a destination with the spec dimensions.
-func copyCanonical(spec vector.Spec, dst, value []float32) error {
+// validateStoredRow checks a decoded vector without changing its components.
+func validateStoredRow(spec vector.Spec, value []float32) error {
 	if spec.Dimensions() <= 0 || !spec.Metric().Valid() {
 		return errors.New("vector: invalid spec")
 	}
-	if len(dst) != spec.Dimensions() || len(value) != spec.Dimensions() {
-		return fmt.Errorf("%w: got %d, want %d", vector.ErrDimensionMismatch, len(value), spec.Dimensions())
+	if err := validateRowLength(value, spec.Dimensions()); err != nil {
+		return err
 	}
 	// Only unit-length vectors need a norm check.
 	var normSquared float64
@@ -163,13 +135,19 @@ func copyCanonical(spec vector.Spec, dst, value []float32) error {
 		if math.Float32bits(component) == 1<<31 {
 			return errors.New("vector: value contains negative zero")
 		}
-		dst[i] = component
 		if spec.Normalization() == vector.NormalizationUnitLength {
 			normSquared += v * v
 		}
 	}
 	if spec.Normalization() == vector.NormalizationUnitLength && math.Abs(normSquared-1) > 1e-4 {
 		return errors.New("vector: value is not unit length")
+	}
+	return nil
+}
+
+func validateRowLength(row []float32, dimensions int) error {
+	if len(row) != dimensions {
+		return fmt.Errorf("%w: got %d, want %d", vector.ErrDimensionMismatch, len(row), dimensions)
 	}
 	return nil
 }

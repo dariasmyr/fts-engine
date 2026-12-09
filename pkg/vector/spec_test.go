@@ -95,7 +95,7 @@ func valueRow(t *testing.T, spec vector.Spec, value vector.Value) []float32 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := builder.AppendValue(value); err != nil {
+	if err := builder.Append(value); err != nil {
 		t.Fatal(err)
 	}
 	dense, err := builder.Seal()

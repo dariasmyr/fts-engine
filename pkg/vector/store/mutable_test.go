@@ -2,8 +2,6 @@ package store_test
 
 import (
 	"errors"
-	"fmt"
-	"math"
 	"slices"
 	"testing"
 
@@ -11,55 +9,22 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
-func TestMutableAppendsRawRows(t *testing.T) {
+func TestMutableRejectsIncompatibleValue(t *testing.T) {
 	mutable, err := store.NewMutable(2, vector.MetricCosine, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := mutable.Append([]float32{3, 4}); err != nil {
-		t.Fatal(err)
-	}
-	if err := mutable.Append([]float32{0, 2}); err != nil {
-		t.Fatal(err)
-	}
-	rows, err := mutable.Seal()
+	spec, err := vector.NewSpec(2, vector.MetricL2Squared)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	got := make([]float32, 2)
-	if err := rows.ReadInto(t.Context(), 0, got); err != nil {
+	value, err := spec.Prepare([]float32{1, 0})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(got, []float32{0.6, 0.8}) {
-		t.Fatalf("row = %v, want [0.6 0.8]", got)
-	}
-	if _, err := mutable.Seal(); !errors.Is(err, store.ErrSealed) {
-		t.Fatalf("second Seal() error = %v, want ErrSealed", err)
-	}
-}
-
-func TestMutableValidatesCanonicalRows(t *testing.T) {
-	tests := []struct {
-		name   string
-		metric vector.Metric
-		value  []float32
-	}{
-		{name: "shape mismatch", metric: vector.MetricL2Squared, value: []float32{1}},
-		{name: "non-finite", metric: vector.MetricL2Squared, value: []float32{1, float32(math.NaN())}},
-		{name: "negative zero", metric: vector.MetricL2Squared, value: []float32{1, math.Float32frombits(1 << 31)}},
-		{name: "non-unit cosine", metric: vector.MetricCosine, value: []float32{1, 1}},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			mutable, err := store.NewMutable(2, test.metric, 1)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := mutable.AppendCanonical(test.value); err == nil {
-				t.Fatal("AppendCanonical() accepted an invalid canonical row")
-			}
-		})
+	if err := mutable.Append(value); !errors.Is(err, vector.ErrDimensionMismatch) || mutable.Len() != 0 {
+		t.Fatalf("Append with incompatible spec: err=%v, len=%d", err, mutable.Len())
 	}
 }
 
@@ -76,7 +41,7 @@ func TestMutableAppendsValuesAndRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := mutable.AppendValue(value); err != nil {
+	if err := mutable.Append(value); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := mutable.Seal()
@@ -102,21 +67,4 @@ func TestMutableAppendsValuesAndRows(t *testing.T) {
 	if !slices.Equal(row, []float32{0.6, 0.8}) {
 		t.Fatalf("copied row = %v, want [0.6 0.8]", row)
 	}
-}
-
-func newCanonicalTestDense(dimensions int, metric vector.Metric, values []float32) (*store.Dense, error) {
-	if dimensions <= 0 || len(values)%dimensions != 0 {
-		return nil, vector.ErrDimensionMismatch
-	}
-	mutable, err := store.NewMutable(dimensions, metric, len(values)/dimensions)
-	if err != nil {
-		return nil, err
-	}
-	for row := range len(values) / dimensions {
-		start := row * dimensions
-		if err := mutable.AppendCanonical(values[start : start+dimensions]); err != nil {
-			return nil, fmt.Errorf("row %d: %w", row, err)
-		}
-	}
-	return mutable.Seal()
 }

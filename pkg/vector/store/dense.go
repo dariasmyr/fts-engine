@@ -12,6 +12,8 @@ import (
 // Dense is an immutable contiguous in-memory matrix of canonical vector values.
 // Rows are addressed by Ordinal. Dense owns its storage and is safe for
 // concurrent reads.
+// For example, vectors [1, 0] and [0, 1] are stored as [1, 0, 0, 1];
+// ordinal 1 selects the second vector, [0, 1].
 type Dense struct {
 	spec   vector.Spec
 	values []float32
@@ -35,7 +37,7 @@ func New(dimensions int, metric vector.Metric, vectors [][]float32) (*Dense, err
 		return nil, err
 	}
 	for row, value := range vectors {
-		if err := mutable.Append(value); err != nil {
+		if _, err := mutable.state.spec.PrepareInto(mutable.state.appendRow(), value); err != nil {
 			return nil, fmt.Errorf("vector: prepare row %d: %w", row, err)
 		}
 	}

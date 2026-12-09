@@ -180,6 +180,27 @@ func TestReadVectorFileExactLengthAndIntegrityPriority(t *testing.T) {
 	if _, _, err := read(badCRC, limits); err != ErrCorruptFile {
 		t.Fatalf("CRC should take priority over limits: %v", err)
 	}
+	binary.LittleEndian.PutUint16(badCRC[vectorHeaderVersionOffset:], vectorVersion+1)
+	if _, _, err := read(badCRC, limits); err != ErrUnsupportedVersion {
+		t.Fatalf("version should take priority over CRC: %v", err)
+	}
+	if _, _, err := read(append(badCRC, 0), limits); err != ErrCorruptFile {
+		t.Fatalf("trailing byte should take priority over version: %v", err)
+	}
+}
+
+func TestReadRejectsNoncanonicalCosineVector(t *testing.T) {
+	source := testDense(t, 2, vector.MetricCosine, [][]float32{{1, 0}})
+	valid, meta := encodeTestDense(t, source)
+	for _, component := range []float32{2, math.Float32frombits(1 << 31), float32(math.Inf(1))} {
+		data := slices.Clone(valid)
+		binary.LittleEndian.PutUint32(data[vectorHeaderSize+float32ByteSize:], math.Float32bits(component))
+		rewriteVectorFileChecksum(data)
+		got, _, err := Read(t.Context(), bytes.NewReader(data), meta.Size, testVectorFileLimits(source))
+		if got != nil || !errors.Is(err, ErrCorruptFile) {
+			t.Fatalf("Read([1, %v]) = (%v, %v), want no store and ErrCorruptFile", component, got, err)
+		}
+	}
 }
 
 func TestReadVectorFileWideRow(t *testing.T) {
@@ -314,9 +335,10 @@ func testDense(t testing.TB, dimensions int, metric vector.Metric, rows [][]floa
 		if row == nil {
 			row = make([]float32, dimensions)
 		}
-		if err := mutable.AppendCanonical(row); err != nil {
+		if err := validateStoredRow(mutable.state.spec, row); err != nil {
 			t.Fatal(err)
 		}
+		copy(mutable.state.appendRow(), row)
 	}
 	dense, err := mutable.Seal()
 	if err != nil {

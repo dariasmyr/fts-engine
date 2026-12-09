@@ -17,17 +17,9 @@ import (
 
 func TestLoadRejectsVectorAccessBeforeOpeningRoot(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "missing")
-	for _, tc := range []struct {
-		access semanticpersist.VectorAccess
-		want   error
-	}{
-		{semanticpersist.VectorAccessMmap, errors.ErrUnsupported},
-		{255, os.ErrInvalid},
-	} {
-		loaded, err := semanticpersist.Load(t.Context(), root, semanticpersist.LoadOptions{VectorAccess: tc.access})
-		if !errors.Is(err, tc.want) || loaded != (semanticpersist.Loaded{}) {
-			t.Errorf("Load(mode=%d) = (%v, %v), want empty result and %v", tc.access, loaded, err, tc.want)
-		}
+	loaded, err := semanticpersist.Load(t.Context(), root, semanticpersist.LoadOptions{VectorAccess: 1})
+	if !errors.Is(err, os.ErrInvalid) || loaded != (semanticpersist.Loaded{}) {
+		t.Errorf("Load with unknown mode = (%v, %v), want empty result and %v", loaded, err, os.ErrInvalid)
 	}
 }
 

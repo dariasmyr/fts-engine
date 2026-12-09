@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -59,14 +58,10 @@ func (d *lockedDirectory) verifySegmentFiles(ctx context.Context, ref manifestco
 type vectorLoader func(context.Context, *os.File, uint64, store.FileLimits) (*store.Dense, store.FileMetadata, error)
 
 func (access VectorAccess) loader() (vectorLoader, error) {
-	switch access {
-	case VectorAccessHeap:
-		return loadVectorsIntoHeap, nil
-	case VectorAccessMmap:
-		return nil, fmt.Errorf("semantic/persistence: mmap vector access: %w", errors.ErrUnsupported)
-	default:
+	if access != VectorAccessHeap {
 		return nil, fmt.Errorf("semantic/persistence: unknown vector access mode %d: %w", access, os.ErrInvalid)
 	}
+	return loadVectorsIntoHeap, nil
 }
 
 func loadVectorsIntoHeap(ctx context.Context, file *os.File, size uint64, limits store.FileLimits) (*store.Dense, store.FileMetadata, error) {
