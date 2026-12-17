@@ -65,6 +65,9 @@ func validateReadHeader(data []byte) error {
 	if binary.LittleEndian.Uint16(data[4:6]) != graphVersion {
 		return ErrUnsupportedVersion
 	}
+	if data[12] != binio.VectorMetricCosine || data[13] != binio.VectorNormalizationUnitLength {
+		return ErrCorrupt
+	}
 	if binary.LittleEndian.Uint16(data[6:8]) != graphHeaderSize || data[15] != 0 || !zero(data[52:56]) || !zero(data[109:112]) {
 		return ErrCorrupt
 	}
@@ -73,14 +76,12 @@ func validateReadHeader(data []byte) error {
 
 func readGraph(reader io.Reader, data []byte, size uint64, limits Limits) (Record, error) {
 	decoded := Record{
-		Dimensions:    binary.LittleEndian.Uint32(data[8:12]),
-		Metric:        data[12],
-		Normalization: data[13],
-		HasEntry:      data[14] == 1,
-		Entry:         binary.LittleEndian.Uint32(data[20:24]),
-		Build:         getBuildInfo(data[24:52]),
-		Vectors:       binio.FileRef{Size: binary.LittleEndian.Uint64(data[56:64])},
-		MaxLevel:      data[108],
+		Dimensions: binary.LittleEndian.Uint32(data[8:12]),
+		HasEntry:   data[14] == 1,
+		Entry:      binary.LittleEndian.Uint32(data[20:24]),
+		Build:      getBuildInfo(data[24:52]),
+		Vectors:    binio.FileRef{Size: binary.LittleEndian.Uint64(data[56:64])},
+		MaxLevel:   data[108],
 	}
 	copy(decoded.Vectors.SHA256[:], data[64:96])
 	if data[14] > 1 || !decoded.Vectors.Valid() {

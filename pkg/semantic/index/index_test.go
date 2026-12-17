@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	"math"
 	"testing"
 
@@ -12,10 +13,10 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
-func TestIndexOwnsMetricPreparation(t *testing.T) {
+func TestIndexNormalizesEmbeddings(t *testing.T) {
 	index, err := New(Config{
 		Dimensions: 2,
-		Metric:     vector.MetricCosine,
+
 		Operational: OperationalLimits{
 			Capacity:  CapacityLimits{MaxLiveVectors: 8},
 			Ingestion: IngestionLimits{MaxChunksPerDocument: 2},
@@ -37,7 +38,7 @@ func TestIndexOwnsMetricPreparation(t *testing.T) {
 		t.Fatal(err)
 	}
 	stored := make([]float32, 2)
-	if err := index.View().segments[0].segment.index.Vectors().ReadInto(t.Context(), 0, stored); err != nil {
+	if err := index.View().segments[0].segment.index.Vectors().(*vector.Float32Matrix).ReadInto(t.Context(), 0, stored); err != nil {
 		t.Fatal(err)
 	}
 	if math.Abs(float64(stored[0])-0.6) > 1e-6 || math.Abs(float64(stored[1])-0.8) > 1e-6 {
@@ -86,7 +87,7 @@ func TestIndexRejectsMalformedUTF8MetadataWithoutMutation(t *testing.T) {
 			index := newTestIndex(t)
 			before := index.Statistics()
 			err := index.AddDocument(t.Context(), tt.docID, []ChunkEmbedding{{
-				Ref: tt.ref, Embedding: []float32{1, 0},
+				Ref: tt.ref, Embedding: []float32{1, 1},
 			}})
 			if !errors.Is(err, tt.want) || !errors.Is(err, ErrInvalidUTF8) {
 				t.Fatalf("AddDocument() error = %v, want %v and ErrInvalidUTF8", err, tt.want)
@@ -106,8 +107,8 @@ func TestIndexDocumentLifecycleAndCompaction(t *testing.T) {
 
 	ctx := context.Background()
 	index := newTestIndex(t)
-	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
-	addTestDocument(t, index, "doc-b", testChunk("doc-b", "b-1", 10, 0))
+	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
+	addTestDocument(t, index, "doc-b", testChunk("doc-b", "b-1", 10, 1))
 	mustCommit(t, index)
 	assertStatistics(t, index.Statistics(), Statistics{
 		Documents:            2,
@@ -117,14 +118,14 @@ func TestIndexDocumentLifecycleAndCompaction(t *testing.T) {
 		MaxAllocatedVectorID: 2,
 	})
 
-	replaceTestDocument(t, index, "doc-a", testChunk("doc-a", "a-2", 20, 0))
-	assertNearestDocument(t, index, []float32{0, 0}, "doc-a")
-	assertNearestDocument(t, index, []float32{20, 0}, "doc-b")
+	replaceTestDocument(t, index, "doc-a", testChunk("doc-a", "a-2", 20, 1))
+	assertNearestDocument(t, index, []float32{0, 1}, "doc-a")
+	assertNearestDocument(t, index, []float32{20, 1}, "doc-b")
 	if _, err := index.Compact(ctx, CompactOptions{}); !errors.Is(err, ErrPendingMutations) {
 		t.Fatalf("Compact() with pending replacement error = %v, want %v", err, ErrPendingMutations)
 	}
 	mustCommit(t, index)
-	assertNearestDocument(t, index, []float32{20, 0}, "doc-a")
+	assertNearestDocument(t, index, []float32{20, 1}, "doc-a")
 	assertStatistics(t, index.Statistics(), Statistics{
 		Documents:            2,
 		Segments:             2,
@@ -137,7 +138,7 @@ func TestIndexDocumentLifecycleAndCompaction(t *testing.T) {
 	if err := index.DeleteDocument(ctx, "doc-b"); err != nil {
 		t.Fatalf("Delete() error = %v", err)
 	}
-	assertNearestDocument(t, index, []float32{10, 0}, "doc-b")
+	assertNearestDocument(t, index, []float32{10, 1}, "doc-b")
 	mustCommit(t, index)
 	assertStatistics(t, index.Statistics(), Statistics{
 		Documents:            1,
@@ -147,7 +148,7 @@ func TestIndexDocumentLifecycleAndCompaction(t *testing.T) {
 		StaleVectors:         2,
 		MaxAllocatedVectorID: 3,
 	})
-	assertNearestDocument(t, index, []float32{10, 0}, "doc-a")
+	assertNearestDocument(t, index, []float32{10, 1}, "doc-a")
 
 	if _, err := index.Compact(ctx, CompactOptions{}); err != nil {
 		t.Fatalf("Compact() error = %v", err)
@@ -159,7 +160,7 @@ func TestIndexDocumentLifecycleAndCompaction(t *testing.T) {
 		LiveVectors:          1,
 		MaxAllocatedVectorID: 3,
 	})
-	assertNearestDocument(t, index, []float32{20, 0}, "doc-a")
+	assertNearestDocument(t, index, []float32{20, 1}, "doc-a")
 
 	snapshot, err := index.Snapshot(ctx)
 	if err != nil {
@@ -181,7 +182,7 @@ func TestIndexSearchDuringCommit(t *testing.T) {
 	t.Parallel()
 
 	index := newTestIndex(t)
-	addTestDocument(t, index, "published", testChunk("published", "published-1", 0, 0))
+	addTestDocument(t, index, "published", testChunk("published", "published-1", 0, 1))
 	mustCommit(t, index)
 
 	start := make(chan struct{})
@@ -191,7 +192,7 @@ func TestIndexSearchDuringCommit(t *testing.T) {
 		for range 500 {
 			result, err := index.Search(
 				context.Background(),
-				[][]float32{{0, 0}},
+				[][]float32{{0, 1}},
 				1,
 				QueryConfig{},
 			)
@@ -215,7 +216,7 @@ func TestIndexSearchDuringCommit(t *testing.T) {
 			t,
 			index,
 			docID,
-			testChunk(docID, ChunkID(name+"-1"), float32(100+n), 0),
+			testChunk(docID, ChunkID(name+"-1"), float32(100+n), 1),
 		)
 		mustCommit(t, index)
 	}
@@ -228,20 +229,20 @@ func TestCanceledCommitKeepsPreviousIndexViewVisible(t *testing.T) {
 	t.Parallel()
 
 	index := newTestIndex(t)
-	addTestDocument(t, index, "published", testChunk("published", "published-1", 0, 0))
+	addTestDocument(t, index, "published", testChunk("published", "published-1", 0, 1))
 	mustCommit(t, index)
-	addTestDocument(t, index, "pending", testChunk("pending", "pending-1", 10, 0))
+	addTestDocument(t, index, "pending", testChunk("pending", "pending-1", 10, 1))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := index.Commit(ctx, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Commit() error = %v, want context.Canceled", err)
 	}
-	assertNearestDocument(t, index, []float32{10, 0}, "published")
+	assertNearestDocument(t, index, []float32{10, 1}, "published")
 	if got := index.Statistics(); got.Documents != 2 || got.LiveVectors != 2 || got.PhysicalVectors != 2 {
 		t.Fatalf("Statistics() after canceled commit = %+v", got)
 	}
 
 	mustCommit(t, index)
-	assertNearestDocument(t, index, []float32{10, 0}, "pending")
+	assertNearestDocument(t, index, []float32{10, 1}, "pending")
 }

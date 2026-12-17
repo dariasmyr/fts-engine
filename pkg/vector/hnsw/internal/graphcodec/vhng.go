@@ -1,3 +1,5 @@
+// Package graphcodec reads and writes the VHNG binary format. It checks wire
+// integrity and size limits; hnswgraph validates the decoded topology.
 package graphcodec
 
 import (
@@ -33,13 +35,10 @@ type BuildInfo struct {
 // Record holds decoded wire metadata and newly allocated CSR slices. The
 // caller can transfer those slices directly to hnswgraph for validation.
 type Record struct {
-	Dimensions    uint32
-	Metric        uint8
-	Normalization uint8
-
-	HasEntry bool
-	Entry    uint32
-	MaxLevel uint8
+	Dimensions uint32
+	HasEntry   bool
+	Entry      uint32
+	MaxLevel   uint8
 
 	Build   BuildInfo
 	Vectors binio.FileRef

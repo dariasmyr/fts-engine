@@ -32,8 +32,7 @@ For external integrations, prefer these public packages:
 - `pkg/ftspreset` - ready-to-use pipeline presets
 - `pkg/filter` - bloom, cuckoo, and ribbon filters
 - `pkg/ftsstats` - aggregated search observability
-- `pkg/vector` - dense-vector metrics, search contracts, and immutable result filters
-- `pkg/vector/store` - build dense rows with `Mutable`; `Seal` transfers the backing storage to `Dense`
+- `pkg/vector` - cosine distance, Float32 and Int8 matrices, search contracts, and immutable result filters
 - `pkg/vector/hnsw` - deterministic HNSW construction and immutable approximate search
 - `pkg/embedding` - provider-neutral embedding clients and transformations
 - `pkg/embedding/ollama` - Ollama `/api/embed` transport
@@ -47,11 +46,11 @@ Key imports (paths relative to `pkg/`):
 
 ```text
 fts/persistence      → fts → document, posting
-semantic/persistence → semantic/service, semantic/index, vector/hnsw, vector/store
+semantic/persistence → semantic/service, semantic/index, vector/hnsw, vector
 semantic/service     → semantic/encoding, semantic/index, document, embedding
 semantic/encoding    → document, embedding, chunk, semantic/index
-semantic/index       → document, vector, vector/hnsw, vector/store
-vector/hnsw          → vector/store, vector/internal/hnswgraph
+semantic/index       → document, vector, vector/hnsw
+vector/hnsw          → vector, vector/hnsw/internal/graphcodec
 ```
 
 Neither engine imports the other. `semantic/index` pairs each segment's rows and visibility mask with an immutable HNSW index. Separate codecs own the limits and wire formats for row metadata (SSTA), the generation manifest (SMAN) and the `CURRENT` pointer (SCUR). `internal/fsio` owns filesystem primitives and knows nothing about either engine.
@@ -241,7 +240,6 @@ an embedding client or text encoder:
 ```go
 idx, err := index.New(index.Config{
 	Dimensions: 768,
-	Metric:     vector.MetricCosine,
 	Operational: index.OperationalLimits{
 		Capacity: index.CapacityLimits{
 			MaxLiveVectors:  1_000_000,
@@ -298,10 +296,11 @@ for _, hit := range result.Hits {
 ```
 
 Every document chunk requires a non-empty chunk ID, document ID, field, valid
-byte range, and a finite vector with exactly `index.Config.Dimensions`
-components. The index copies input vectors and performs metric-specific
-preparation once; callers do not need to normalize cosine vectors. Query
-embeddings need only their vectors. `QueryConfig` applies to one request and
+byte range, and an embedding. Both stored embeddings and queries must have
+exactly `index.Config.Dimensions` finite components and a nonzero norm.
+Cosine is the only supported metric: the index normalizes inputs and ranks by
+`1 − cosine similarity` (smaller is closer). Query embeddings need only their
+vectors. `QueryConfig` applies to one request and
 cannot exceed the frozen ceilings in `index.Config.Operational.Search`.
 
 `Index.Config()` returns the immutable effective configuration,
@@ -337,15 +336,13 @@ for `encoding.NewPipeline` with `service.NewService`. The
 [`semantic-ollama` example](examples/client-library/semantic/help-center-search/main.go)
 shows the higher-level model-backed path.
 
-At the vector layer, `store.Dense` (`pkg/vector/store`) is the single storage implementation. It
-owns a contiguous in-memory `[]float32`, validates and prepares input rows, and
-supports concurrent immutable reads. `hnsw.Build` retains the dense store for
-search; persistence encodes it to bytes and reconstructs the same concrete type
-on load. `vector.Spec` is only a low-level validation and distance helper: it
-does not store vectors or binary data. `store.Mutable` validates raw and
-canonical input at ingestion, accepts compatible opaque `vector.Value` values and
-immutable dense rows without rescanning their components, and seals its owned
-backing array in `Seal`.
+`vector.NewSpec(dimensions)` defines the row and query dimensions for cosine
+search. `vector.NewMatrix` takes that spec and constructs a
+Float32 matrix (the default representation) or a per-row Int8 matrix for cosine
+search. HNSW builds and searches through `vector.Matrix`. For already prepared
+rows, `vector.NewFloat32MatrixFromVectors` copies each row directly into its
+final storage without normalizing it again. SVEC persistence reads and writes
+canonical Float32 rows.
 
 ## Choosing an Index
 
@@ -639,7 +636,7 @@ config := hnsw.Config{
 	},
 }
 
-index, err := hnsw.Build(ctx, vectors, config) // vectors is a *store.Dense
+index, err := hnsw.Build(ctx, vectors, config) // vectors implements vector.Matrix
 if err != nil {
 	return err
 }
@@ -649,7 +646,7 @@ result, err := index.Search(ctx, query, 10, hnsw.QueryConfig{EfSearch: 64})
 `hnsw.Build` reads vector rows in stable dense ordinal order and hides manual
 graph construction. Use `index.Report()` to inspect build provenance, search
 limits, graph structure, and packed storage. Run parameter sweeps with
-`go run ./cmd/vector-search` from `benchmarks/`.
+[`go run ./cmd/vector-search`](benchmarks/README.md#cosine-vector-search) from `benchmarks/`.
 
 Use `hnsw.ReadGraph` to stream a persisted graph. `hnsw.DecodeGraph` accepts
 an existing byte slice and delegates to the same reader and validation path.

@@ -6,11 +6,11 @@ import (
 )
 
 // TestSearchContractFixture exercises default, truncated and exhausted searches
-// on distinct L2 distances. Its output can be compared across revisions.
+// on distinct cosine distances. Its output can be compared across revisions.
 func TestSearchContractFixture(t *testing.T) {
 	i := compactionTestIndex(t, 3)
 	for _, cfg := range []QueryConfig{{}, {CandidateChunks: 1}, {VisitLimit: 1}} {
-		result, err := i.Search(t.Context(), [][]float32{{0.25, 0}}, 1, cfg)
+		result, err := i.Search(t.Context(), [][]float32{{0.25, 1}}, 1, cfg)
 		if err != nil {
 			t.Fatal(err)
 		}

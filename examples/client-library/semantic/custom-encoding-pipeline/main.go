@@ -13,7 +13,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 // This example shows the low-level pipeline: the caller owns document and
@@ -36,7 +35,7 @@ func main() {
 
 	idx, err := index.New(index.Config{
 		Dimensions: client.Model().Dimensions,
-		Metric:     vector.MetricL2Squared,
+
 		Operational: index.OperationalLimits{
 			Capacity:  index.CapacityLimits{MaxLiveVectors: 100, MaxStaleVectors: 100},
 			Ingestion: index.IngestionLimits{MaxChunksPerDocument: 16},
@@ -95,10 +94,10 @@ func (exampleEmbedder) Embed(_ context.Context, texts []string) ([][]float32, er
 	vectors := make([][]float32, len(texts))
 	for i, text := range texts {
 		if strings.Contains(text, "hotel") || strings.Contains(text, "river") {
-			vectors[i] = []float32{0, 0}
+			vectors[i] = []float32{0, 1}
 			continue
 		}
-		vectors[i] = []float32{10, 0}
+		vectors[i] = []float32{10, 1}
 	}
 	return vectors, nil
 }

@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 var buildBenchmarkIndex *Index
@@ -49,7 +48,7 @@ func BenchmarkBuildDenseCosine(b *testing.B) {
 		rows       = 1_000
 		dimensions = 768
 	)
-	source := newBuildBenchmarkStoreForMetric(b, rows, dimensions, vector.MetricCosine)
+	source := newBuildBenchmarkStore(b, rows, dimensions)
 	config := Config{
 		Build:  BuildConfig{MaxNeighbors: 16, EfConstruction: 64, Seed: 1},
 		Search: SearchConfig{EfSearch: 32, VisitLimit: rows},
@@ -65,17 +64,9 @@ func BenchmarkBuildDenseCosine(b *testing.B) {
 	b.ReportMetric(float64(rows*dimensions*4), "source-bytes")
 }
 
-func newBuildBenchmarkStore(tb testing.TB, rows, dimensions int) *store.Dense {
-	return newBuildBenchmarkStoreForMetric(tb, rows, dimensions, vector.MetricL2Squared)
-}
-
-func newBuildBenchmarkStoreForMetric(
-	tb testing.TB,
-	rows, dimensions int,
-	metric vector.Metric,
-) *store.Dense {
+func newBuildBenchmarkStore(tb testing.TB, rows, dimensions int) *vector.Float32Matrix {
 	tb.Helper()
-	spec, err := vector.NewSpec(dimensions, metric)
+	spec, err := vector.NewSpec(dimensions)
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -91,7 +82,7 @@ func newBuildBenchmarkStoreForMetric(
 			tb.Fatal(err)
 		}
 	}
-	store, err := newCanonicalTestDense(spec.Dimensions(), spec.Metric(), values)
+	store, err := newCanonicalTestDense(spec, values)
 	if err != nil {
 		tb.Fatal(err)
 	}

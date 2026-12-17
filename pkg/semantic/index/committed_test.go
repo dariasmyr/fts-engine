@@ -18,8 +18,8 @@ func TestSaveRestoreRoundTripPreservesCommittedIndex(t *testing.T) {
 
 	ctx := context.Background()
 	index := newTestIndex(t)
-	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0), testChunk("doc-a", "a-2", 1, 0))
-	addTestDocument(t, index, "doc-b", testChunk("doc-b", "b-1", 10, 0))
+	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1), testChunk("doc-a", "a-2", 1, 1))
+	addTestDocument(t, index, "doc-b", testChunk("doc-b", "b-1", 10, 1))
 	mustCommit(t, index)
 
 	snapshot, err := index.Snapshot(ctx)
@@ -49,9 +49,9 @@ func TestSaveRestoreRoundTripPreservesCommittedIndex(t *testing.T) {
 		LiveVectors:          3,
 		MaxAllocatedVectorID: 3,
 	})
-	assertNearestDocument(t, restored, []float32{0, 0}, "doc-a")
+	assertNearestDocument(t, restored, []float32{0, 1}, "doc-a")
 
-	addTestDocument(t, restored, "doc-c", testChunk("doc-c", "c-1", 20, 0))
+	addTestDocument(t, restored, "doc-c", testChunk("doc-c", "c-1", 20, 1))
 	mustCommit(t, restored)
 
 	continued, err := restored.Snapshot(ctx)
@@ -99,8 +99,8 @@ func TestSnapshotVersionAdvancesWithoutChangingSegment(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	idx := newTestIndex(t)
-	addTestDocument(t, idx, "doc-a", testChunk("doc-a", "a-1", 0, 0))
-	addTestDocument(t, idx, "doc-b", testChunk("doc-b", "b-1", 1, 0))
+	addTestDocument(t, idx, "doc-a", testChunk("doc-a", "a-1", 0, 1))
+	addTestDocument(t, idx, "doc-b", testChunk("doc-b", "b-1", 1, 1))
 	mustCommit(t, idx)
 	before, err := idx.Snapshot(ctx)
 	if err != nil {
@@ -131,7 +131,7 @@ func TestRestoreOwnsRowsAndLiveness(t *testing.T) {
 
 	ctx := context.Background()
 	index := newTestIndex(t)
-	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
+	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 	mustCommit(t, index)
 	snapshot, err := index.Snapshot(ctx)
 	if err != nil {
@@ -145,7 +145,7 @@ func TestRestoreOwnsRowsAndLiveness(t *testing.T) {
 	snapshot.Segments[0].Rows[0].Chunk.DocID = "changed"
 	snapshot.Segments[0].LivenessWords[0] = 0
 
-	assertNearestDocument(t, restored, []float32{0, 0}, "doc-a")
+	assertNearestDocument(t, restored, []float32{0, 1}, "doc-a")
 	if got := restored.Statistics().LiveVectors; got != 1 {
 		t.Fatalf("live vectors after input mutation = %d, want 1", got)
 	}
@@ -156,7 +156,7 @@ func TestIndexSaveReturnsIndependentRowsAndLiveness(t *testing.T) {
 
 	ctx := context.Background()
 	index := newTestIndex(t)
-	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
+	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 	mustCommit(t, index)
 	oldView := index.View()
 
@@ -185,7 +185,7 @@ func TestIndexSaveReturnsIndependentRowsAndLiveness(t *testing.T) {
 		t.Fatalf("old view document IDs = %v, want [doc-a]", oldIDs)
 	}
 
-	addTestDocument(t, index, "doc-b", testChunk("doc-b", "b-1", 1, 0))
+	addTestDocument(t, index, "doc-b", testChunk("doc-b", "b-1", 1, 1))
 	mustCommit(t, index)
 	assertDocumentIDs(t, index, []document.ID{"doc-a", "doc-b"})
 	oldIDs, err = oldView.DocumentIDs(ctx)
@@ -213,7 +213,7 @@ func TestIndexSaveRejectsPendingMutations(t *testing.T) {
 
 	ctx := context.Background()
 	index := newTestIndex(t)
-	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
+	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 
 	if _, err := index.Snapshot(ctx); !errors.Is(err, ErrPendingMutations) {
 		t.Fatalf("Snapshot() error = %v, want %v", err, ErrPendingMutations)
@@ -222,7 +222,7 @@ func TestIndexSaveRejectsPendingMutations(t *testing.T) {
 		t.Fatalf("Compact() error = %v, want %v", err, ErrPendingMutations)
 	}
 
-	result, err := index.Search(ctx, [][]float32{{0, 0}}, 1, QueryConfig{})
+	result, err := index.Search(ctx, [][]float32{{0, 1}}, 1, QueryConfig{})
 	if err != nil {
 		t.Fatalf("Search() before Commit error = %v", err)
 	}
@@ -246,7 +246,7 @@ func TestCommitPassesPreparedRevisionToCallback(t *testing.T) {
 
 	ctx := context.Background()
 	index := newTestIndex(t)
-	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
+	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 
 	var snapshot Snapshot
 	err := index.Commit(ctx, func(metadata Snapshot) error {
@@ -276,7 +276,7 @@ func TestCommitCallbackRejectsCandidateWithoutPublishing(t *testing.T) {
 
 	ctx := context.Background()
 	index := newTestIndex(t)
-	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
+	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 	rejected := errors.New("reject candidate")
 	old := index.View()
 	var revision Revision
@@ -295,7 +295,7 @@ func TestCommitCallbackRejectsCandidateWithoutPublishing(t *testing.T) {
 		}
 		result, err := index.Search(
 			ctx,
-			[][]float32{{0, 0}},
+			[][]float32{{0, 1}},
 			1,
 			QueryConfig{},
 		)
@@ -325,16 +325,16 @@ func TestCommitCallbackRejectsCandidateWithoutPublishing(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	assertNearestDocument(t, index, []float32{0, 0}, "doc-a")
+	assertNearestDocument(t, index, []float32{0, 1}, "doc-a")
 }
 
 func TestCommitCallbackBlocksMutationButAllowsSearch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
 		i := newTestIndex(t)
-		addTestDocument(t, i, "old", testChunk("old", "a", 1, 0))
+		addTestDocument(t, i, "old", testChunk("old", "a", 1, 1))
 		mustCommit(t, i)
-		addTestDocument(t, i, "new", testChunk("new", "b", 0, 0))
+		addTestDocument(t, i, "new", testChunk("new", "b", 0, 1))
 		deleted := make(chan error, 1)
 		err := i.Commit(ctx, func(Snapshot) error {
 			go func() { deleted <- i.DeleteDocument(ctx, "old") }()
@@ -344,7 +344,7 @@ func TestCommitCallbackBlocksMutationButAllowsSearch(t *testing.T) {
 				t.Fatalf("mutation finished inside callback: %v", err)
 			default:
 			}
-			assertNearestDocument(t, i, []float32{0, 0}, "old")
+			assertNearestDocument(t, i, []float32{0, 1}, "old")
 			return nil
 		})
 		if err != nil {
@@ -353,7 +353,7 @@ func TestCommitCallbackBlocksMutationButAllowsSearch(t *testing.T) {
 		if err := <-deleted; err != nil {
 			t.Fatal(err)
 		}
-		assertNearestDocument(t, i, []float32{0, 0}, "new")
+		assertNearestDocument(t, i, []float32{0, 1}, "new")
 	})
 }
 
@@ -363,7 +363,7 @@ func TestCommitCallbackReceivesDetachedRowsAndLiveness(t *testing.T) {
 	ctx := context.Background()
 	index := newTestIndex(t)
 	oldView := index.View()
-	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
+	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 
 	if err := index.Commit(ctx, func(snapshot Snapshot) error {
 		snapshot.Segments[0].Rows[0].Chunk.DocID = "changed"
@@ -442,7 +442,7 @@ func TestCommitPublishesAfterAcceptedContextCancellation(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	index := newTestIndex(t)
-	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
+	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 
 	err := index.Commit(ctx, func(Snapshot) error {
 		cancel()
@@ -451,13 +451,13 @@ func TestCommitPublishesAfterAcceptedContextCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Commit() error = %v, want nil after acceptance", err)
 	}
-	assertNearestDocument(t, index, []float32{0, 0}, "doc-a")
+	assertNearestDocument(t, index, []float32{0, 1}, "doc-a")
 }
 
 func TestRestoreValidatesReferenceMetadata(t *testing.T) {
 	ctx := t.Context()
 	index := newTestIndex(t)
-	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
+	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 	mustCommit(t, index)
 	valid, err := index.Snapshot(ctx)
 	if err != nil {
@@ -490,7 +490,7 @@ func TestRestoreValidatesReferenceMetadata(t *testing.T) {
 
 func TestRestoreValidatesBuildIdentity(t *testing.T) {
 	index := newTestIndex(t)
-	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
+	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 	mustCommit(t, index)
 	valid, err := index.Snapshot(t.Context())
 	if err != nil {
@@ -527,7 +527,7 @@ func TestRestoreRejectsInvalidInputs(t *testing.T) {
 	t.Parallel()
 
 	index := newTestIndex(t)
-	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
+	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 	mustCommit(t, index)
 	valid, err := index.Snapshot(context.Background())
 	if err != nil {
@@ -605,9 +605,9 @@ func TestRestoreRejectsCrossSegmentInvariantViolations(t *testing.T) {
 	t.Parallel()
 
 	multiSegment := newTestIndex(t)
-	addTestDocument(t, multiSegment, "doc-a", testChunk("doc-a", "a-1", 0, 0))
+	addTestDocument(t, multiSegment, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 	mustCommit(t, multiSegment)
-	addTestDocument(t, multiSegment, "doc-b", testChunk("doc-b", "b-1", 1, 0))
+	addTestDocument(t, multiSegment, "doc-b", testChunk("doc-b", "b-1", 1, 1))
 	mustCommit(t, multiSegment)
 	multiSegmentSnapshot, err := multiSegment.Snapshot(context.Background())
 	if err != nil {
@@ -619,8 +619,8 @@ func TestRestoreRejectsCrossSegmentInvariantViolations(t *testing.T) {
 		t,
 		multiChunk,
 		"doc-a",
-		testChunk("doc-a", "a-1", 0, 0),
-		testChunk("doc-a", "a-2", 1, 0),
+		testChunk("doc-a", "a-1", 0, 1),
+		testChunk("doc-a", "a-2", 1, 1),
 	)
 	mustCommit(t, multiChunk)
 	multiChunkSnapshot, err := multiChunk.Snapshot(context.Background())
@@ -633,11 +633,11 @@ func TestRestoreRejectsCrossSegmentInvariantViolations(t *testing.T) {
 		t,
 		staleRows,
 		"doc-a",
-		testChunk("doc-a", "old-1", 0, 0),
-		testChunk("doc-a", "old-2", 1, 0),
+		testChunk("doc-a", "old-1", 0, 1),
+		testChunk("doc-a", "old-2", 1, 1),
 	)
 	mustCommit(t, staleRows)
-	replaceTestDocument(t, staleRows, "doc-a", testChunk("doc-a", "new-1", 2, 0))
+	replaceTestDocument(t, staleRows, "doc-a", testChunk("doc-a", "new-1", 2, 1))
 	mustCommit(t, staleRows)
 	staleSnapshot, err := staleRows.Snapshot(context.Background())
 	if err != nil {
@@ -770,8 +770,8 @@ func newTestIndex(t *testing.T) *Index {
 
 	index, err := New(Config{
 		Dimensions: 2,
-		Metric:     vector.MetricL2Squared,
-		Build:      hnsw.BuildConfig{MaxNeighbors: 2, EfConstruction: 4, Seed: 1},
+
+		Build: hnsw.BuildConfig{MaxNeighbors: 2, EfConstruction: 4, Seed: 1},
 		Operational: OperationalLimits{
 			Capacity:       CapacityLimits{MaxLiveVectors: 32, MaxStaleVectors: 32, MaxSegments: 8},
 			Ingestion:      IngestionLimits{MaxChunksPerDocument: 4},

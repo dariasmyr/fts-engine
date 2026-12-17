@@ -5,7 +5,6 @@ import (
 	"slices"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 const maxVerifiedLinkWords = (maxSupportedNeighbors*2 + 63) / 64
@@ -17,16 +16,16 @@ type neighborSelection struct {
 	skippedChecks  uint64
 }
 
-func distanceNodes(vectors *store.Dense, a, c nodeOrdinal) float64 {
-	distance, err := vectors.DistanceRows(vector.Ordinal(a), vector.Ordinal(c))
+func distanceNodes(vectors vector.Matrix, a, c nodeOrdinal) float64 {
+	distance, err := vectors.DistanceRows(vector.Ordinal(a), [4]vector.Ordinal{vector.Ordinal(c)}, 1)
 	if err != nil {
 		panic("vector/hnsw: build state referenced an invalid vector row")
 	}
-	return distance
+	return distance[0]
 }
 
 func distanceNodesBatch(
-	vectors *store.Dense, target nodeOrdinal,
+	vectors vector.Matrix, target nodeOrdinal,
 	nodes [4]nodeOrdinal,
 	count int,
 ) [4]float64 {
@@ -36,7 +35,7 @@ func distanceNodesBatch(
 		vector.Ordinal(nodes[2]),
 		vector.Ordinal(nodes[3]),
 	}
-	distances, err := vectors.DistanceRowsBatch(vector.Ordinal(target), ordinals, count)
+	distances, err := vectors.DistanceRows(vector.Ordinal(target), ordinals, count)
 	if err != nil {
 		panic("vector/hnsw: build state referenced an invalid vector row")
 	}
@@ -65,22 +64,7 @@ func sortNeighbors(ctx context.Context, candidates []candidate) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	// sort candidates by distance, then by node ordinal
-	slices.SortFunc(candidates, func(a, c candidate) int {
-		if a.distance < c.distance {
-			return -1
-		}
-		if a.distance > c.distance {
-			return 1
-		}
-		if a.node < c.node {
-			return -1
-		}
-		if a.node > c.node {
-			return 1
-		}
-		return 0
-	})
+	slices.SortFunc(candidates, compareCandidates)
 	return ctx.Err()
 }
 

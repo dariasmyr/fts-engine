@@ -19,7 +19,6 @@ const (
 
 type Config struct {
 	DatasetKinds        []DatasetKind
-	Metrics             []vector.Metric
 	Dimensions          int
 	VectorCount         int
 	QueryCount          int
@@ -39,7 +38,6 @@ type Config struct {
 
 type Progress struct {
 	Dataset        DatasetKind
-	Metric         string
 	Build          int
 	Builds         int
 	MaxNeighbors   int
@@ -70,7 +68,6 @@ type indexStatsReport struct {
 func DefaultConfig() Config {
 	return Config{
 		DatasetKinds:        []DatasetKind{DatasetUniform, DatasetClustered, DatasetDuplicate},
-		Metrics:             []vector.Metric{vector.MetricL2Squared, vector.MetricCosine},
 		Dimensions:          32,
 		VectorCount:         1_000,
 		QueryCount:          100,
@@ -96,7 +93,7 @@ func Run(ctx context.Context, config Config) (Report, error) {
 		return Report{}, err
 	}
 	report := Report{SchemaVersion: SchemaVersion, Benchmark: BenchmarkName}
-	builds := len(config.DatasetKinds) * len(config.Metrics) * len(config.MaxNeighbors) * len(config.EfConstruction) * len(config.BuildSeeds)
+	builds := len(config.DatasetKinds) * len(config.MaxNeighbors) * len(config.EfConstruction) * len(config.BuildSeeds)
 	buildNumber := 0
 	for _, kind := range config.DatasetKinds {
 		dataset, err := GenerateDataset(DatasetConfig{
@@ -107,25 +104,23 @@ func Run(ctx context.Context, config Config) (Report, error) {
 		if err != nil {
 			return Report{}, err
 		}
-		for _, metric := range config.Metrics {
-			searcher, err := exact.New(dataset.Vectors, config.Dimensions, metric, config.VectorCount)
-			if err != nil {
-				return Report{}, fmt.Errorf("vectorsearch: build exact searcher: %w", err)
-			}
-			truth, err := exactTruthSweeps(ctx, searcher, dataset.Queries, config)
-			if err != nil {
-				return Report{}, err
-			}
-			for _, maxNeighbors := range config.MaxNeighbors {
-				for _, efConstruction := range config.EfConstruction {
-					for _, seed := range config.BuildSeeds {
-						buildNumber++
-						runs, err := runBuild(ctx, config, dataset, metric, searcher, truth, maxNeighbors, efConstruction, seed, buildNumber, builds)
-						if err != nil {
-							return Report{}, err
-						}
-						report.Runs = append(report.Runs, runs...)
+		searcher, err := exact.New(dataset.Vectors, config.Dimensions, config.VectorCount)
+		if err != nil {
+			return Report{}, fmt.Errorf("vectorsearch: build exact searcher: %w", err)
+		}
+		truth, err := exactTruthSweeps(ctx, searcher, dataset.Queries, config)
+		if err != nil {
+			return Report{}, err
+		}
+		for _, maxNeighbors := range config.MaxNeighbors {
+			for _, efConstruction := range config.EfConstruction {
+				for _, seed := range config.BuildSeeds {
+					buildNumber++
+					runs, err := runBuild(ctx, config, dataset, searcher, truth, maxNeighbors, efConstruction, seed, buildNumber, builds)
+					if err != nil {
+						return Report{}, err
 					}
+					report.Runs = append(report.Runs, runs...)
 				}
 			}
 		}
@@ -133,7 +128,7 @@ func Run(ctx context.Context, config Config) (Report, error) {
 	return report, nil
 }
 
-func runBuild(ctx context.Context, config Config, dataset Dataset, metric vector.Metric, searcher *exact.Searcher, truth []truthSweep, maxNeighbors, efConstruction int, seed uint64, buildNumber, builds int) ([]RunReport, error) {
+func runBuild(ctx context.Context, config Config, dataset Dataset, searcher *exact.Searcher, truth []truthSweep, maxNeighbors, efConstruction int, seed uint64, buildNumber, builds int) ([]RunReport, error) {
 	hnswConfig := hnsw.Config{
 		Build: hnsw.BuildConfig{
 			MaxNeighbors: maxNeighbors, EfConstruction: efConstruction, Seed: seed,
@@ -143,7 +138,7 @@ func runBuild(ctx context.Context, config Config, dataset Dataset, metric vector
 		},
 	}
 	progress := Progress{
-		Dataset: dataset.Config.Kind, Metric: metric.String(), Build: buildNumber, Builds: builds,
+		Dataset: dataset.Config.Kind, Build: buildNumber, Builds: builds,
 		MaxNeighbors: maxNeighbors, EfConstruction: efConstruction, Seed: seed,
 		Order: BuildOrder{Name: buildOrderAscending}, BuildPath: buildPathProduction,
 	}
@@ -159,7 +154,7 @@ func runBuild(ctx context.Context, config Config, dataset Dataset, metric vector
 	runs := make([]RunReport, 0, len(config.EfSearch)*len(truth))
 	for _, configuredEfSearch := range config.EfSearch {
 		for _, filteredTruth := range truth {
-			run, err := runQueries(ctx, config, dataset, metric, reader, filteredTruth, hnswConfig, timing, indexStats, configuredEfSearch)
+			run, err := runQueries(ctx, config, dataset, reader, filteredTruth, hnswConfig, timing, indexStats, configuredEfSearch)
 			if err != nil {
 				return nil, err
 			}
@@ -201,7 +196,7 @@ func ordinalOrder(count int, seed uint64) []int {
 	return order
 }
 
-func runQueries(ctx context.Context, config Config, dataset Dataset, metric vector.Metric, reader *hnsw.Index, truth truthSweep, hnswConfig hnsw.Config, timing buildTiming, indexStats indexStatsReport, configuredEfSearch int) (RunReport, error) {
+func runQueries(ctx context.Context, config Config, dataset Dataset, reader *hnsw.Index, truth truthSweep, hnswConfig hnsw.Config, timing buildTiming, indexStats indexStatsReport, configuredEfSearch int) (RunReport, error) {
 	latencies := make([]time.Duration, len(dataset.Queries))
 	var recall, documentRecall, exactDocuments, annDocuments float64
 	var visited, expanded, distances, rejected, incomplete, visitLimit int
@@ -233,7 +228,7 @@ func runQueries(ctx context.Context, config Config, dataset Dataset, metric vect
 	count := float64(len(dataset.Queries))
 	run := RunReport{
 		Dataset: DatasetReport{
-			Kind: dataset.Config.Kind, Hash: dataset.Hash, Metric: metric.String(), Dimensions: dataset.Config.Dimensions,
+			Kind: dataset.Config.Kind, Hash: dataset.Hash, Metric: "cosine", Dimensions: dataset.Config.Dimensions,
 			VectorCount: len(dataset.Vectors), QueryCount: len(dataset.Queries), Seed: dataset.Config.Seed, Clusters: dataset.Config.Clusters,
 			GeneratorVersion: SyntheticGeneratorVersion, ChunksPerDocument: dataset.Config.ChunksPerDocument,
 			DocumentCount: (len(dataset.Vectors) + dataset.Config.ChunksPerDocument - 1) / dataset.Config.ChunksPerDocument,
@@ -241,7 +236,7 @@ func runQueries(ctx context.Context, config Config, dataset Dataset, metric vect
 		BuildOrder: BuildOrder{Name: buildOrderAscending},
 		BuildPath:  buildPathProduction,
 		BuildParameters: BuildParameters{
-			Dimensions: dataset.Config.Dimensions, Metric: metric.String(), MaxVectors: config.VectorCount,
+			Dimensions: dataset.Config.Dimensions, Metric: "cosine", MaxVectors: config.VectorCount,
 			MaxVectorBytes: uint64(config.VectorCount) * uint64(dataset.Config.Dimensions) * 4, MaxNeighbors: hnswConfig.Build.MaxNeighbors,
 			EfConstruction: hnswConfig.Build.EfConstruction, Seed: hnswConfig.Build.Seed,
 		},
@@ -360,7 +355,7 @@ func topDocumentSet(hits []vector.Hit, k, chunksPerDocument int) map[int]struct{
 
 func validateConfig(config Config) error {
 	if configListsEmpty(config) {
-		return fmt.Errorf("vectorsearch: dataset, metric, filter, and parameter sweeps must not be empty")
+		return fmt.Errorf("vectorsearch: dataset, filter, and parameter sweeps must not be empty")
 	}
 	if config.Dimensions <= 0 || config.VectorCount <= 0 || config.QueryCount <= 0 || config.K <= 0 || config.K > config.VectorCount {
 		return fmt.Errorf("vectorsearch: invalid dimensions, counts, or k")
@@ -370,11 +365,6 @@ func validateConfig(config Config) error {
 	}
 	if config.VisitLimit <= 0 || config.VisitLimit > config.VectorCount {
 		return fmt.Errorf("vectorsearch: visit limit must be in [1, vector count]")
-	}
-	for _, metric := range config.Metrics {
-		if !metric.Valid() {
-			return fmt.Errorf("vectorsearch: invalid metric %d", metric)
-		}
 	}
 	for _, maxNeighbors := range config.MaxNeighbors {
 		for _, efConstruction := range config.EfConstruction {
@@ -397,7 +387,7 @@ func validateConfig(config Config) error {
 }
 
 func configListsEmpty(config Config) bool {
-	return len(config.DatasetKinds) == 0 || len(config.Metrics) == 0 || len(config.MaxNeighbors) == 0 ||
+	return len(config.DatasetKinds) == 0 || len(config.MaxNeighbors) == 0 ||
 		len(config.EfConstruction) == 0 || len(config.EfSearch) == 0 || len(config.BuildSeeds) == 0 ||
 		len(config.FilterSelectivities) == 0
 }

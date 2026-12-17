@@ -1,9 +1,9 @@
 package statecodec
 
 import (
+	"github.com/dariasmyr/fts-engine/v2/internal/binio"
 	"github.com/dariasmyr/fts-engine/v2/internal/binio/record"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 // Config contains the SSTA-specific resource budgets and the shared wire limits.
@@ -23,7 +23,7 @@ type Config struct {
 
 func encodeIndexConfig(e *record.Output, c index.Config) {
 	e.WriteUint32(uint32(c.Dimensions))
-	e.WriteUint8(uint8(c.Metric))
+	e.WriteUint8(binio.VectorMetricCosine)
 	e.WriteUint8(0)
 	e.WriteUint16(0)
 	values := []int{
@@ -49,8 +49,8 @@ func encodeIndexConfig(e *record.Output, c index.Config) {
 }
 
 func decodeIndexConfig(d *record.Input) index.Config {
-	c := index.Config{Dimensions: int(d.ReadUint32()), Metric: vector.Metric(d.ReadUint8())}
-	if d.ReadUint8() != 0 || d.ReadUint16() != 0 {
+	c := index.Config{Dimensions: int(d.ReadUint32())}
+	if d.ReadUint8() != binio.VectorMetricCosine || d.ReadUint8() != 0 || d.ReadUint16() != 0 {
 		d.RejectCorrupt()
 	}
 	c.Operational.Capacity = index.CapacityLimits{

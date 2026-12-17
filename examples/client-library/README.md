@@ -76,6 +76,18 @@ For integration with your own storage, [intersect matches with a candidate bitma
 
 [Search a dense vector store with HNSW](vector/nearest-neighbors/main.go) when you need the nearest vectors without grouping them into documents or chunks.
 
+Run from the repository root. Both commands use the same Float32 inputs and
+cosine query; the flag selects the rows used to build and search the graph:
+
+```sh
+go run ./examples/client-library/vector/nearest-neighbors
+go run ./examples/client-library/vector/nearest-neighbors -representation=int8
+```
+
+[Build an Int8 semantic segment in RAM](semantic/int8-segment/main.go) with
+`index.New` and `Representation: vector.Int8`. No workspace or model server is
+required: `go run ./examples/client-library/semantic/int8-segment`.
+
 ## Running from this repository
 
 Run examples from repository root.

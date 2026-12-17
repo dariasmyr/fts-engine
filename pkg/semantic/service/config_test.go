@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 func TestDefaultConfigReturnsEffectiveConfig(t *testing.T) {
@@ -19,7 +18,7 @@ func TestDefaultConfigReturnsEffectiveConfig(t *testing.T) {
 	}
 	wantChunking := chunk.Config{TargetBytes: 384, MaxBytes: 512, OverlapBytes: 64}
 	if config.Index.Dimensions != client.Model().Dimensions ||
-		config.Index.Metric != vector.MetricCosine || config.Pipeline.Chunking != wantChunking ||
+		config.Pipeline.Chunking != wantChunking ||
 		config.Pipeline.EncodingBehaviorVersion != CurrentEncodingBehaviorVersion {
 		t.Fatalf("default config index/chunking = %+v/%+v", config.Index, config.Pipeline.Chunking)
 	}

@@ -8,7 +8,7 @@ Source `3d9f2933285bd791920154da3fdf31ce1b2b4a4f`, Apple M5 Pro, darwin/arm64, G
 | sample-255k-without-compaction, 244014 rows / 10 segments | 1132.6 [1128.4–1224.3] | 964,718,120 | 928,448,512 |
 | sample-255k, 244014 rows / 1 segment | 1166.5 [1160.5–1260.0] | 982,127,672 | 938,852,352 |
 
-Commands from repository root (repeat the timed Load command five times per fixture):
+Commands from the repository root at the source revision above (repeat the timed Load command five times per fixture):
 
 ```sh
 go test -count=1 ./... ./demo/... ./benchmarks/...

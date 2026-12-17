@@ -98,7 +98,7 @@ func TestDurableCleanupWhenMergeExceedsCap(t *testing.T) {
 	idx := newTestIndex(t)
 	for _, ids := range [][]document.ID{{"a", "b"}, {"c", "d"}} {
 		for _, id := range ids {
-			if err := stageTestDocument(ctx, idx, id, []float32{float32(id[0]), 0}); err != nil {
+			if err := stageTestDocument(ctx, idx, id, []float32{float32(id[0]-'a'), 1}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -134,7 +134,7 @@ func TestDurableCleanupWhenMergeExceedsCap(t *testing.T) {
 		}
 		for _, view := range []*index.IndexView{old, idx.View(), loaded.Index.View()} {
 			for _, id := range []document.ID{"b", "d"} {
-				r, err := view.Search(ctx, [][]float32{{float32(id[0]), 0}}, 1, index.QueryConfig{})
+				r, err := view.Search(ctx, [][]float32{{float32(id[0]-'a'), 1}}, 1, index.QueryConfig{})
 				if err != nil || len(r.Hits) != 1 || r.Hits[0].DocID != id {
 					t.Fatalf("query %s: %+v, %v", id, r, err)
 				}

@@ -5,7 +5,6 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 func TestDefaultLimitsAcceptValidSemanticCapacity(t *testing.T) {
@@ -13,7 +12,7 @@ func TestDefaultLimitsAcceptValidSemanticCapacity(t *testing.T) {
 
 	index, err := index.New(index.Config{
 		Dimensions: 768,
-		Metric:     vector.MetricCosine,
+
 		Operational: index.OperationalLimits{
 			Capacity:  index.CapacityLimits{MaxLiveVectors: 1_000_000, MaxStaleVectors: 1_000_000, MaxSegments: 16},
 			Ingestion: index.IngestionLimits{MaxChunksPerDocument: 64},

@@ -1,10 +1,9 @@
 package vectorsearch
 
-// QualityGate describes the minimum quality required for one dataset, metric,
+// QualityGate describes the minimum quality required for one dataset
 // and applied ANN search budget.
 type QualityGate struct {
 	Dataset              DatasetKind
-	Metric               string
 	AppliedEfSearch      int
 	MinRecallAtK         float64
 	MinDocumentRecallAtK float64
@@ -24,7 +23,7 @@ func CheckQualityGates(report Report, gates []QualityGate) []QualityGateFailure 
 	var failures []QualityGateFailure
 	for _, run := range report.Runs {
 		for _, gate := range gates {
-			if run.Dataset.Kind != gate.Dataset || run.Dataset.Metric != gate.Metric || run.Request.AppliedEfSearch != gate.AppliedEfSearch {
+			if run.Dataset.Kind != gate.Dataset || run.Request.AppliedEfSearch != gate.AppliedEfSearch {
 				continue
 			}
 			if run.Quality.MeanRecallAtK < gate.MinRecallAtK {

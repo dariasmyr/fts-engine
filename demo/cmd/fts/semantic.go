@@ -112,6 +112,8 @@ func buildSemanticRuntime(ctx context.Context, log *slog.Logger, cfg config.Sema
 		return nil, fmt.Errorf("create semantic config: %w", err)
 	}
 	serviceConfig.Index.Operational.Capacity.MaxLiveVectors = cfg.MaxLiveVectors
+	serviceConfig.Index.Build.MaxNeighbors = cfg.Build.MaxNeighbors
+	serviceConfig.Index.Build.EfConstruction = cfg.Build.EfConstruction
 	serviceConfig.Index.Operational.Capacity.MaxStaleVectors = cfg.MaxLiveVectors
 	semanticService, err := service.New(client, serviceConfig)
 	if err != nil {

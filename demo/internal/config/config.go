@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 	"github.com/ilyakaznacheev/cleanenv"
 )
 
@@ -22,10 +23,16 @@ type SemanticConfig struct {
 	Workers             int                       `yaml:"workers"`
 	CheckpointDocuments int                       `yaml:"checkpoint_documents"`
 	MaxLiveVectors      int                       `yaml:"max_live_vectors"`
+	Build               SemanticBuildConfig       `yaml:"build"`
 	Search              SemanticSearchConfig      `yaml:"search"`
 	Ollama              SemanticOllamaConfig      `yaml:"ollama"`
 	Persistence         SemanticPersistenceConfig `yaml:"persistence"`
 	Compaction          SemanticCompactionConfig  `yaml:"compaction"`
+}
+
+type SemanticBuildConfig struct {
+	MaxNeighbors   int `yaml:"max_neighbors"`
+	EfConstruction int `yaml:"ef_construction"`
 }
 
 type SemanticSearchConfig struct {
@@ -232,8 +239,9 @@ func defaultConfig() Config {
 			Workers:             2,
 			CheckpointDocuments: 25_000,
 			MaxLiveVectors:      1_000_000,
+			Build:               SemanticBuildConfig{MaxNeighbors: 16, EfConstruction: 128},
 			Search: SemanticSearchConfig{
-				EfSearch:        20,
+				EfSearch:        96,
 				CandidateChunks: 20,
 			},
 			Ollama: SemanticOllamaConfig{
@@ -328,6 +336,16 @@ func validateConfig(cfg *Config) error {
 	}
 	if cfg.Semantic.MaxLiveVectors <= 0 {
 		cfg.Semantic.MaxLiveVectors = defaults.Semantic.MaxLiveVectors
+	}
+	build := &cfg.Semantic.Build
+	if build.MaxNeighbors == 0 {
+		build.MaxNeighbors = defaults.Semantic.Build.MaxNeighbors
+	}
+	if build.EfConstruction == 0 {
+		build.EfConstruction = max(defaults.Semantic.Build.EfConstruction, build.MaxNeighbors)
+	}
+	if err := (hnsw.BuildConfig{MaxNeighbors: build.MaxNeighbors, EfConstruction: build.EfConstruction}).Validate(); err != nil {
+		return fmt.Errorf("semantic build: max_neighbors=%d ef_construction=%d: %w", build.MaxNeighbors, build.EfConstruction, err)
 	}
 	if cfg.Semantic.Search.EfSearch < 0 {
 		return fmt.Errorf("semantic search ef_search must be >= 0")

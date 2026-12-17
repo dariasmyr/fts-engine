@@ -14,7 +14,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/currentcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/manifestcodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
@@ -167,7 +166,7 @@ func TestPersistedVectorIdentityDoesNotDependOnSearchPolicy(t *testing.T) {
 	for i, maxCandidates := range []int{8, 16} {
 		index, err := index.New(index.Config{
 			Dimensions: 2,
-			Metric:     vector.MetricL2Squared,
+
 			Operational: index.OperationalLimits{
 				Capacity:  index.CapacityLimits{MaxLiveVectors: 16},
 				Ingestion: index.IngestionLimits{MaxChunksPerDocument: 2},

@@ -2,6 +2,8 @@ package persistence
 
 import (
 	"context"
+	"fmt"
+	"os"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
@@ -10,16 +12,17 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
-func loadSnapshot(ctx context.Context, layout layout, limits Limits, persisted storedGeneration, loadVectors vectorLoader) (index.Snapshot, error) {
+func loadSnapshot(ctx context.Context, layout layout, limits Limits, persisted storedGeneration, representation vector.Representation) (index.Snapshot, error) {
 	config := persisted.metadata.Config
 	graphConfig := hnsw.Config{Build: config.Build, Search: config.Operational.SearchDefaults}
 	metadata := persisted.metadata.IndexMetadata
 	if len(metadata.Segments) != len(persisted.manifest.Segments) {
 		return index.Snapshot{}, ErrCorrupt
 	}
+	metadata.Revision.Config.Representation = representation
 	snapshot := index.Snapshot{Revision: metadata.Revision, Segments: make([]index.SegmentSnapshot, len(metadata.Segments))}
 	for i, ref := range persisted.manifest.Segments {
-		physical, err := getSegment(ctx, layout, limits, ref, graphConfig, loadVectors)
+		physical, err := getSegment(ctx, layout, limits, ref, graphConfig, representation)
 		if err != nil {
 			return index.Snapshot{}, err
 		}
@@ -87,9 +90,11 @@ func Load(ctx context.Context, dst string, options LoadOptions) (Loaded, error) 
 	if err != nil {
 		return Loaded{}, err
 	}
-	loadVectors, err := options.VectorAccess.loader()
-	if err != nil {
-		return Loaded{}, err
+	if options.VectorAccess != VectorAccessHeap {
+		return Loaded{}, fmt.Errorf("semantic/persistence: unknown vector access mode %d: %w", options.VectorAccess, os.ErrInvalid)
+	}
+	if options.Representation != vector.Float32 && options.Representation != vector.Int8 {
+		return Loaded{}, fmt.Errorf("semantic/persistence: unknown representation %d: %w", options.Representation, os.ErrInvalid)
 	}
 	client := options.Client
 	var model embedding.Model
@@ -110,7 +115,7 @@ func Load(ctx context.Context, dst string, options LoadOptions) (Loaded, error) 
 		if client != nil && (pipeline == nil || pipeline.Model != model) {
 			return Loaded{}, service.ErrModelServiceUnavailable
 		}
-		snapshot, err := loadSnapshot(ctx, operation.layout, operation.limits, persisted, loadVectors)
+		snapshot, err := loadSnapshot(ctx, operation.layout, operation.limits, persisted, options.Representation)
 		if err != nil {
 			return Loaded{}, corruptMissingReference(err)
 		}

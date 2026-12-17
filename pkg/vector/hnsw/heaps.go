@@ -1,12 +1,15 @@
 package hnsw
 
 import (
+	"cmp"
 	"math"
 	"slices"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
+// candidateCloser breaks equal-distance ties by ordinal so construction and
+// search make the same choice regardless of heap or adjacency-list order.
 func candidateCloser(a, b candidate) bool {
 	if a.distance != b.distance {
 		return a.distance < b.distance
@@ -14,14 +17,16 @@ func candidateCloser(a, b candidate) bool {
 	return a.node < b.node
 }
 
-func resultBetter(a, b candidate) bool {
-	if a.distance != b.distance {
-		return a.distance < b.distance
+func compareCandidates(a, b candidate) int {
+	if candidateCloser(a, b) {
+		return -1
 	}
-	return a.node < b.node
+	if candidateCloser(b, a) {
+		return 1
+	}
+	// Neighbor sorting also falls back to ordinal when distances are unordered.
+	return cmp.Compare(a.node, b.node)
 }
-
-func resultWorse(a, b candidate) bool { return resultBetter(b, a) }
 
 type candidateHeap struct {
 	items []candidate
@@ -91,7 +96,7 @@ func (h *resultHeap) Add(value candidate) {
 		return
 	}
 	if len(h.items) == h.capacity {
-		if !resultBetter(value, h.items[0]) {
+		if !candidateCloser(value, h.items[0]) {
 			return
 		}
 		h.items[0] = value
@@ -101,7 +106,7 @@ func (h *resultHeap) Add(value candidate) {
 	h.items = append(h.items, value)
 	for child := len(h.items) - 1; child > 0; {
 		parent := (child - 1) / 2
-		if !resultWorse(h.items[child], h.items[parent]) {
+		if !candidateCloser(h.items[parent], h.items[child]) {
 			break
 		}
 		h.items[parent], h.items[child] = h.items[child], h.items[parent]
@@ -110,23 +115,13 @@ func (h *resultHeap) Add(value candidate) {
 }
 
 func (h *resultHeap) Hits(k int) []vector.Hit {
-	slices.SortFunc(h.items, compareResults)
+	slices.SortFunc(h.items, compareCandidates)
 	items := h.items[:min(k, len(h.items))]
 	hits := make([]vector.Hit, len(items))
 	for i, item := range items {
 		hits[i] = vector.Hit{Ordinal: vector.Ordinal(item.node), Distance: item.distance}
 	}
 	return hits
-}
-
-func compareResults(a, b candidate) int {
-	if resultBetter(a, b) {
-		return -1
-	}
-	if resultBetter(b, a) {
-		return 1
-	}
-	return 0
 }
 
 func (h *resultHeap) siftDown(parent int) {
@@ -137,10 +132,10 @@ func (h *resultHeap) siftDown(parent int) {
 		}
 		worst := left
 		right := left + 1
-		if right < len(h.items) && resultWorse(h.items[right], h.items[left]) {
+		if right < len(h.items) && candidateCloser(h.items[left], h.items[right]) {
 			worst = right
 		}
-		if !resultWorse(h.items[worst], h.items[parent]) {
+		if !candidateCloser(h.items[parent], h.items[worst]) {
 			return
 		}
 		h.items[parent], h.items[worst] = h.items[worst], h.items[parent]

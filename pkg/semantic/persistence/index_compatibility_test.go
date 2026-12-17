@@ -11,7 +11,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/statecodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 func TestCheckSameIndex(t *testing.T) {
@@ -55,13 +54,6 @@ func TestCheckSameIndex(t *testing.T) {
 			name: "index dimensions",
 			mutate: func(metadata *statecodec.State) {
 				metadata.Config.Dimensions++
-			},
-			want: ErrImmutableConfigMismatch,
-		},
-		{
-			name: "index metric",
-			mutate: func(metadata *statecodec.State) {
-				metadata.Config.Metric = vector.MetricCosine
 			},
 			want: ErrImmutableConfigMismatch,
 		},

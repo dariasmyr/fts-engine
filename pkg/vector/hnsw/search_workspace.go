@@ -1,6 +1,9 @@
 package hnsw
 
-import "sync"
+import (
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"sync"
+)
 
 const (
 	maxDenseSearchNodes       = 1 << 18
@@ -20,6 +23,7 @@ type searchWorkspace struct {
 
 	scoredNodes []nodeOrdinal
 	queryBuffer []float32
+	query       vector.Query
 
 	frontier    []candidate
 	results     []candidate
@@ -57,15 +61,12 @@ func (p *searchWorkspacePool) release(workspace *searchWorkspace) {
 	if p == nil || workspace == nil {
 		return
 	}
+	workspace.query = vector.Query{}
 	workspace.prepareForPool()
 	if !workspace.retainable() {
 		return
 	}
 	p.pool.Put(workspace)
-}
-
-func (w *searchWorkspace) prepareQuery(dimensions int) {
-	w.queryBuffer = resetFloat32s(w.queryBuffer, dimensions)
 }
 
 func (w *searchWorkspace) resetSearch(nodeCount, visitLimit, efSearch int) {
@@ -82,9 +83,9 @@ func (w *searchWorkspace) resetSearch(nodeCount, visitLimit, efSearch int) {
 		w.nodes.dense = true
 		w.nodes.sparseCandidates = nil
 		w.nodes.sparseSeen = nil
-		w.nodes.candidates = resetCandidateSlots(w.nodes.candidates, nodeCount)
-		w.nodes.candidateEpoch = resetUint32s(w.nodes.candidateEpoch, nodeCount)
-		w.nodes.seenEpoch = resetUint32s(w.nodes.seenEpoch, nodeCount)
+		w.nodes.candidates = resizeBuffer(w.nodes.candidates, nodeCount)
+		w.nodes.candidateEpoch = resizeBuffer(w.nodes.candidateEpoch, nodeCount)
+		w.nodes.seenEpoch = resizeBuffer(w.nodes.seenEpoch, nodeCount)
 		w.nodes.epoch++
 		if w.nodes.epoch == 0 {
 			clear(w.nodes.candidateEpoch)
@@ -194,29 +195,13 @@ func (w *searchWorkspace) prepareForPool() {
 // Resetting the length keeps reusable backing storage while making the buffer
 // ready for append-based construction.
 func prepareEmptyBuffer[T any](buffer []T, requiredCapacity int) []T {
-	if cap(buffer) < requiredCapacity {
-		return make([]T, 0, requiredCapacity)
-	}
-	return buffer[:0]
+	return resizeBuffer(buffer, requiredCapacity)[:0]
 }
 
-func resetCandidateSlots(values []candidate, length int) []candidate {
+// resizeBuffer reuses storage without clearing it or copying its old contents on growth.
+func resizeBuffer[T any](values []T, length int) []T {
 	if cap(values) < length {
-		return make([]candidate, length)
-	}
-	return values[:length]
-}
-
-func resetUint32s(values []uint32, length int) []uint32 {
-	if cap(values) < length {
-		return make([]uint32, length)
-	}
-	return values[:length]
-}
-
-func resetFloat32s(values []float32, length int) []float32 {
-	if cap(values) < length {
-		return make([]float32, length)
+		return make([]T, length)
 	}
 	return values[:length]
 }

@@ -107,7 +107,7 @@ func (s *IndexView) Search(
 		return DocumentSearchResult{}, ErrInvalidQuery
 	}
 
-	values := make([]vector.Value, len(queries))
+	values := make([]vector.Vector, len(queries))
 	for i, query := range queries {
 		if err := ctx.Err(); err != nil {
 			return DocumentSearchResult{}, err

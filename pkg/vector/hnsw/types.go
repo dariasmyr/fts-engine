@@ -7,13 +7,6 @@ const (
 	TerminationVisitLimit = "visit_limit"
 )
 
-// ResultFilter is an alias for vector.ResultFilter.
-type ResultFilter = vector.ResultFilter
-
-// Hit preserves the former HNSW result name for source compatibility.
-// New code may use vector.Hit directly.
-type Hit = vector.Hit
-
 // QueryConfig contains request-local HNSW tuning.
 type QueryConfig struct {
 	EfSearch     int

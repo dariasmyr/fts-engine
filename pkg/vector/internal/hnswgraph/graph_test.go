@@ -10,7 +10,7 @@ import (
 func TestNewTakesOwnershipAndExposesGraph(t *testing.T) {
 	t.Parallel()
 
-	spec, err := vector.NewSpec(2, vector.MetricL2Squared)
+	spec, err := vector.NewSpec(2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestNewTakesOwnershipAndExposesGraph(t *testing.T) {
 func TestNewRejectsInvalidGraph(t *testing.T) {
 	t.Parallel()
 
-	spec, err := vector.NewSpec(1, vector.MetricL2Squared)
+	spec, err := vector.NewSpec(1)
 	if err != nil {
 		t.Fatal(err)
 	}

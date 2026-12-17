@@ -11,7 +11,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 func TestReuseCompactionWork(t *testing.T) {
@@ -80,8 +80,8 @@ func TestReuseDoesNotTrustFilesOrMutableHandles(t *testing.T) {
 	}
 	graph := snap.Segments[0].Index
 	identity := graph.Identity()
-	rows := graph.Vectors()
-	replacement, err := store.New(rows.Spec().Dimensions(), rows.Spec().Metric(), [][]float32{{42, 2}})
+	rows := graph.Vectors().(*vector.Float32Matrix)
+	replacement, err := vector.NewFloat32Matrix(rows.Spec(), [][]float32{{-1, 0}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestReuseDoesNotTrustFilesOrMutableHandles(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := make([]float32, 2)
-	if err := s.Segments[0].Index.Vectors().ReadInto(ctx, 0, dst); err != nil || dst[0] != 42 {
+	if err := s.Segments[0].Index.Vectors().(*vector.Float32Matrix).ReadInto(ctx, 0, dst); err != nil || dst[0] != -1 || dst[1] != 0 {
 		t.Fatalf("stale reuse: %v, %v", dst, err)
 	}
 	ref := cache.generation.Load().segments[s.Segments[0].ID].ref

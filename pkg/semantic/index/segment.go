@@ -8,11 +8,9 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
-// segment searches one immutable HNSW segment. The HNSW index retains the
-// authoritative vector store; rows map its local ordinals to semantic identities.
+// segment binds the search graph to semantic rows in the same ordinal order.
 type segment struct {
 	id    SegmentID
 	rows  []VectorRow
@@ -26,7 +24,7 @@ func buildSegment(
 	ctx context.Context,
 	id SegmentID,
 	spec vector.Spec,
-	source *store.Dense,
+	source vector.Matrix,
 	rows []VectorRow,
 	config hnsw.Config,
 ) (*segment, error) {
@@ -75,20 +73,28 @@ func (s *segment) len() int {
 // ValidateSegmentCompatibility checks the relationship between a physical
 // index and its semantic configuration and row count, without traversing either.
 func ValidateSegmentCompatibility(index *hnsw.Index, config Config, rowCount int) error {
-	spec, err := vector.NewSpec(config.Dimensions, config.Metric)
+	spec, err := vector.NewSpec(config.Dimensions)
 	if err != nil {
 		return ErrInvalidConfig
 	}
-	return validateSegmentCompatibility(index, spec, config.Build, rowCount)
-}
-
-func validateSegmentCompatibility(index *hnsw.Index, spec vector.Spec, build hnsw.BuildConfig, rowCount int) error {
 	vectors := index.Vectors()
-	if vectors == nil || vectors.Len() != rowCount || index.Len() != rowCount || vectors.Spec() != spec {
+	switch m := vectors.(type) {
+	case *vector.Float32Matrix:
+		if m == nil || config.Representation != vector.Float32 {
+			return ErrInvalidSegment
+		}
+	case *vector.Int8Matrix:
+		if m == nil || config.Representation != vector.Int8 {
+			return ErrInvalidSegment
+		}
+	default:
+		return ErrInvalidSegment
+	}
+	if vectors.Len() != rowCount || index.Len() != rowCount || vectors.Spec() != spec {
 		return ErrInvalidSegment
 	}
 	info := index.BuildInfo()
-	if info.MaxNeighbors != build.MaxNeighbors || info.EfConstruction != build.EfConstruction || info.Seed != build.Seed {
+	if info.MaxNeighbors != config.Build.MaxNeighbors || info.EfConstruction != config.Build.EfConstruction || info.Seed != config.Build.Seed {
 		return ErrInvalidSegment
 	}
 	return nil
@@ -142,7 +148,7 @@ func resolveEfSearch(efSearch int, defaults hnsw.SearchConfig) int {
 	return efSearch
 }
 
-func (view segmentView) search(ctx context.Context, query vector.Value, k int, searchOptions hnsw.QueryConfig) (chunkSearchResult, error) {
+func (view segmentView) search(ctx context.Context, query vector.Vector, k int, searchOptions hnsw.QueryConfig) (chunkSearchResult, error) {
 	if k <= 0 {
 		return chunkSearchResult{}, fmt.Errorf("%w: k must be positive: got %d", ErrInvalidQueryConfig, k)
 	}
@@ -159,7 +165,7 @@ func (view segmentView) search(ctx context.Context, query vector.Value, k int, s
 		return chunkSearchResult{Hits: []ChunkHit{}}, nil
 	}
 	searchOptions.ResultFilter = view.liveness
-	result, err := view.segment.index.SearchValue(ctx, query, k, searchOptions)
+	result, err := view.segment.index.SearchVector(ctx, query, k, searchOptions)
 	if err != nil {
 		return chunkSearchResult{}, err
 	}

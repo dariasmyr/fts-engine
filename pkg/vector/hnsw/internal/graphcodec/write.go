@@ -45,7 +45,7 @@ func Write(writer io.Writer, graph *hnswgraph.Graph, vectors binio.FileRef) (Met
 	binary.LittleEndian.PutUint16(header[4:6], graphVersion)
 	binary.LittleEndian.PutUint16(header[6:8], graphHeaderSize)
 	binary.LittleEndian.PutUint32(header[8:12], uint32(spec.Dimensions()))
-	header[12], header[13] = uint8(spec.Metric()), uint8(spec.Normalization())
+	header[12], header[13] = binio.VectorMetricCosine, binio.VectorNormalizationUnitLength
 	if hasEntry {
 		header[14] = 1
 	}

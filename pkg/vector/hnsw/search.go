@@ -21,7 +21,6 @@ type candidate struct {
 type searchState struct {
 	ctx        context.Context
 	index      *Index
-	query      vector.Value
 	filter     vector.ResultFilter
 	visitLimit int
 	workspace  *searchWorkspace
@@ -29,12 +28,10 @@ type searchState struct {
 }
 
 type searchRequest struct {
-	k                  int
 	configuredEfSearch int
 	appliedEfSearch    int
 	visitLimit         int
 	allowedCount       int
-	filter             vector.ResultFilter
 }
 
 func resolveSearchRequest(defaults SearchConfig, vectorCount, k int, config QueryConfig) (searchRequest, error) {
@@ -49,12 +46,7 @@ func resolveSearchRequest(defaults SearchConfig, vectorCount, k int, config Quer
 	if configuredEfSearch == 0 {
 		configuredEfSearch = defaults.EfSearch
 	}
-	appliedEfSearch := max(k, configuredEfSearch)
-	if vectorCount > 0 {
-		appliedEfSearch = min(appliedEfSearch, vectorCount)
-	} else {
-		appliedEfSearch = 0
-	}
+	appliedEfSearch := min(max(k, configuredEfSearch), vectorCount)
 
 	visitLimit := config.VisitLimit
 	if visitLimit == 0 {
@@ -75,12 +67,12 @@ func resolveSearchRequest(defaults SearchConfig, vectorCount, k int, config Quer
 		}
 	}
 	return searchRequest{
-		k: k, configuredEfSearch: configuredEfSearch, appliedEfSearch: appliedEfSearch,
-		visitLimit: visitLimit, allowedCount: allowedCount, filter: config.ResultFilter,
+		configuredEfSearch: configuredEfSearch, appliedEfSearch: appliedEfSearch,
+		visitLimit: visitLimit, allowedCount: allowedCount,
 	}, nil
 }
 
-func search(ctx context.Context, idx *Index, query []float32, value *vector.Value, k int, config QueryConfig) (SearchResult, error) {
+func search(ctx context.Context, idx *Index, query []float32, value *vector.Vector, k int, config QueryConfig) (SearchResult, error) {
 	if ctx == nil {
 		return SearchResult{}, vector.ErrNilContext
 	}
@@ -98,12 +90,12 @@ func search(ctx context.Context, idx *Index, query []float32, value *vector.Valu
 	}
 	workspace := idx.workspacePool.acquire()
 	defer idx.workspacePool.release(workspace)
-	var queryValue vector.Value
+	var queryValue vector.Vector
 	if value == nil {
-		workspace.prepareQuery(spec.Dimensions())
+		workspace.queryBuffer = resizeBuffer(workspace.queryBuffer, spec.Dimensions())
 		queryValue, err = spec.PrepareInto(workspace.queryBuffer, query)
 	} else {
-		err = spec.ValidateValue(*value)
+		err = spec.ValidateVector(*value)
 		queryValue = *value
 	}
 	if err != nil {
@@ -127,24 +119,25 @@ func search(ctx context.Context, idx *Index, query []float32, value *vector.Valu
 	if !ok || maxLevel < 0 || maxLevel > maxLevelLimit || uint64(entry) >= uint64(vectorCount) {
 		return SearchResult{}, errInvalidGraph
 	}
+	workspace.query = vector.NewQuery(queryValue)
 	state := searchState{
-		ctx: ctx, index: idx, query: queryValue, filter: request.filter,
+		ctx: ctx, index: idx, filter: config.ResultFilter,
 		visitLimit: request.visitLimit,
 		workspace:  workspace,
 		stats:      stats,
 	}
 	entryCandidate, err := state.scoreNode(entry)
 	if err != nil {
-		return finishSearch(state, resultHeap{}, request.k, err)
+		return finishSearch(state, resultHeap{}, k, err)
 	}
 	// Sparse upper levels choose one local minimum; level 0 then widens into a beam.
 	entryCandidate, err = greedySearch(&state, entryCandidate, maxLevel)
 	if err != nil {
-		return finishSearch(state, state.acceptedResults(min(request.appliedEfSearch, request.allowedCount)), request.k, err)
+		return finishSearch(state, state.acceptedResults(min(request.appliedEfSearch, request.allowedCount)), k, err)
 	}
 	workspace.stopTrackingScored()
 	results, err := searchLevelZero(&state, entryCandidate, request.appliedEfSearch, request.allowedCount)
-	return finishSearch(state, results, request.k, err)
+	return finishSearch(state, results, k, err)
 }
 
 func greedySearch(state *searchState, currentCandidate candidate, maxLevel int) (candidate, error) {
@@ -325,10 +318,11 @@ func (e *searchState) scoreNode(node nodeOrdinal) (candidate, error) {
 	if err := e.ctx.Err(); err != nil {
 		return candidate{}, err
 	}
-	distance, err := e.index.vectors.Distance(e.query, ordinal)
+	distances, err := e.index.vectors.DistanceQuery(&e.workspace.query, [4]vector.Ordinal{ordinal}, 1)
 	if err != nil {
 		return candidate{}, fmt.Errorf("%w: calculate distance to vector row %d: %v", errInvalidGraph, ordinal, err)
 	}
+	distance := distances[0]
 	if math.IsNaN(distance) || math.IsInf(distance, 0) {
 		return candidate{}, errInvalidGraph
 	}
@@ -389,7 +383,7 @@ func (e *searchState) scoreNodes(nodes [4]nodeOrdinal, count int) ([4]candidate,
 		if err := e.ctx.Err(); err != nil {
 			return [4]candidate{}, 0, err
 		}
-		distances, err := e.index.vectors.DistanceBatch(e.query, ordinals, missingCount)
+		distances, err := e.index.vectors.DistanceQuery(&e.workspace.query, ordinals, missingCount)
 		if err != nil {
 			return [4]candidate{}, 0, fmt.Errorf("%w: calculate distances to vector batch: %v", errInvalidGraph, err)
 		}

@@ -8,7 +8,6 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
@@ -165,8 +164,8 @@ func newBenchmarkIndex(tb testing.TB, maxLive, maxStale, maxSegments int) *Index
 func benchmarkConfig(maxLive, maxStale, maxSegments int) Config {
 	return Config{
 		Dimensions: benchmarkDimensions,
-		Metric:     vector.MetricL2Squared,
-		Build:      hnsw.BuildConfig{MaxNeighbors: 16, EfConstruction: 64, Seed: 1},
+
+		Build: hnsw.BuildConfig{MaxNeighbors: 16, EfConstruction: 64, Seed: 1},
 		Operational: OperationalLimits{
 			Capacity:       CapacityLimits{MaxLiveVectors: maxLive, MaxStaleVectors: maxStale, MaxSegments: maxSegments},
 			Ingestion:      IngestionLimits{MaxChunksPerDocument: 1},

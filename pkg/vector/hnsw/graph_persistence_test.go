@@ -18,12 +18,11 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/binio"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw/internal/graphcodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 const (
 	graphV2GoldenFile   = "graph_v2.golden"
-	graphV2GoldenSHA256 = "df40152c1cb11cfaa79246c39cff05eb2ba913fca2325d89b53d9f1721a7c113"
+	graphV2GoldenSHA256 = "ee5e0365085d03eca43bedefc2146de9ebc60a4f9e20ed6dca6f1f32d1f102ac"
 )
 
 func TestGraphFileV2Compatibility(t *testing.T) {
@@ -50,8 +49,8 @@ func TestGraphFileV2Compatibility(t *testing.T) {
 	if writtenMetadata.Size != 172 {
 		t.Fatalf("encoded size = %d, want 172", writtenMetadata.Size)
 	}
-	if writtenMetadata.CRC32 != 0x6ddbe63a {
-		t.Fatalf("encoded CRC32 = %08x, want 6ddbe63a", writtenMetadata.CRC32)
+	if writtenMetadata.CRC32 != 0xa0e394e6 {
+		t.Fatalf("encoded CRC32 = %08x, want a0e394e6", writtenMetadata.CRC32)
 	}
 	if got := hex.EncodeToString(writtenMetadata.SHA256[:]); got != graphV2GoldenSHA256 {
 		t.Fatalf("encoded SHA256 = %s, want %s", got, graphV2GoldenSHA256)
@@ -116,11 +115,19 @@ func TestReadGraphExactSizeAndIntegrity(t *testing.T) {
 	if _, err := read(broken, tight); !errors.Is(err, ErrUnsupportedGraphVersion) {
 		t.Fatalf("version should take priority over CRC: %v", err)
 	}
+	footer := len(data) - 4
+	for _, offset := range []int{12, 13} { // Metric and normalization wire IDs.
+		broken = slices.Clone(data)
+		broken[offset] = 0xff
+		binary.LittleEndian.PutUint32(broken[footer:], binio.CRC32(broken[:footer]))
+		if _, err := read(broken, limits); !errors.Is(err, ErrCorruptGraph) {
+			t.Fatalf("unsupported ID at offset %d: %v", offset, err)
+		}
+	}
 	broken = slices.Clone(data)
 	// The first level-zero offset follows the header and padded levels.
 	start := 128 + ((vectors.Len() + 3) &^ 3)
 	binary.LittleEndian.PutUint32(broken[start:], 1)
-	footer := len(broken) - 4
 	binary.LittleEndian.PutUint32(broken[footer:], binio.CRC32(broken[:footer]))
 	if _, err := read(broken, limits); !errors.Is(err, ErrCorruptGraph) {
 		t.Fatalf("valid CRC with invalid topology: %v", err)
@@ -180,11 +187,11 @@ func TestGraphFileRoundTrip(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	spec, err := vector.NewSpec(2, vector.MetricL2Squared)
+	spec, err := vector.NewSpec(2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	vectors, err := store.New(spec.Dimensions(), spec.Metric(), [][]float32{{0, 0}, {1, 0}, {3, 0}, {10, 0}})
+	vectors, err := vector.NewFloat32Matrix(spec, [][]float32{{0, 1}, {1, 1}, {3, 1}, {10, 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +203,7 @@ func TestGraphFileRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := index.Search(ctx, []float32{1.1, 0}, 4, QueryConfig{})
+	want, err := index.Search(ctx, []float32{1.1, 1}, 4, QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +240,7 @@ func TestGraphFileRoundTrip(t *testing.T) {
 	if _, _, err := DecodeGraph(ctx, encoded.Bytes(), vectors, wrongBinding, limits, config); !errors.Is(err, ErrCorruptGraph) {
 		t.Fatalf("DecodeGraph() with wrong vector binding = %v, want ErrCorruptGraph", err)
 	}
-	got, err := restored.Search(ctx, []float32{1.1, 0}, 4, QueryConfig{})
+	got, err := restored.Search(ctx, []float32{1.1, 1}, 4, QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,10 +249,16 @@ func TestGraphFileRoundTrip(t *testing.T) {
 	}
 }
 
-func graphV2GoldenDependencies(t *testing.T) (*store.Dense, FileRef, Config, DecodeLimits) {
+func graphV2GoldenDependencies(t *testing.T) (*vector.Float32Matrix, FileRef, Config, DecodeLimits) {
 	t.Helper()
 
-	vectors, err := store.New(2, vector.MetricL2Squared, [][]float32{{0, 0}, {2, 0}})
+	spec, err := vector.NewSpec(2)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	vectors, err := vector.NewFloat32Matrix(spec, [][]float32{{1, 0}, {0, 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,12 +279,10 @@ func graphV2GoldenDependencies(t *testing.T) (*store.Dense, FileRef, Config, Dec
 
 func graphV2GoldenRecord(vectorRef FileRef) graphcodec.Record {
 	return graphcodec.Record{
-		Dimensions:    2,
-		Metric:        uint8(vector.MetricL2Squared),
-		Normalization: uint8(vector.NormalizationNone),
-		HasEntry:      true,
-		Entry:         0,
-		MaxLevel:      0,
+		Dimensions: 2,
+		HasEntry:   true,
+		Entry:      0,
+		MaxLevel:   0,
 		Build: graphcodec.BuildInfo{
 			BuildVersion:          1,
 			LevelGeneratorVersion: 1,

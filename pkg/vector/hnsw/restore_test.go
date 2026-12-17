@@ -6,17 +6,22 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 func TestRestorePreservesSearchAndOrdinals(t *testing.T) {
 	t.Parallel()
 
-	vectors, err := store.New(2, vector.MetricL2Squared, [][]float32{
-		{0, 0},
-		{1, 0},
-		{3, 0},
-		{10, 0},
+	spec, err := vector.NewSpec(2)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	vectors, err := vector.NewFloat32Matrix(spec, [][]float32{
+		{0, 1},
+		{1, 1},
+		{3, 1},
+		{10, 1},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -30,7 +35,7 @@ func TestRestorePreservesSearchAndOrdinals(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want, err := index.Search(context.Background(), []float32{1.1, 0}, 4, QueryConfig{})
+	want, err := index.Search(context.Background(), []float32{1.1, 1}, 4, QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +47,7 @@ func TestRestorePreservesSearchAndOrdinals(t *testing.T) {
 	if got := restoredGraphValuesFrom(t, restored); !reflect.DeepEqual(got, restoredGraphValuesFrom(t, index)) {
 		t.Fatal("Restore changed validated graph")
 	}
-	got, err := restored.Search(context.Background(), []float32{1.1, 0}, 4, QueryConfig{})
+	got, err := restored.Search(context.Background(), []float32{1.1, 1}, 4, QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +59,13 @@ func TestRestorePreservesSearchAndOrdinals(t *testing.T) {
 func TestRestoreAcceptsOlderBuildAndRejectsUnknownVersions(t *testing.T) {
 	t.Parallel()
 
-	vectors, err := store.New(1, vector.MetricL2Squared, [][]float32{{0}, {1}})
+	spec, err := vector.NewSpec(1)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	vectors, err := vector.NewFloat32Matrix(spec, [][]float32{{-1}, {1}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +105,7 @@ func restoreCloneForTest(
 	t *testing.T,
 	index *Index,
 	build BuildInfo,
-	vectors *store.Dense,
+	vectors *vector.Float32Matrix,
 	config Config,
 ) (*Index, error) {
 	t.Helper()

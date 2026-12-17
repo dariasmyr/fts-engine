@@ -58,6 +58,7 @@ func BenchmarkIncrementalReversePruning(b *testing.B) {
 		values[node][node-1] = 1
 	}
 	values[0] = make([]float32, 17)
+	values[0][16] = 1
 	values[17] = make([]float32, 17)
 	for dimension := range values[17] {
 		values[17][dimension] = -0.1
@@ -103,12 +104,12 @@ func BenchmarkBuildVerificationMetadata(b *testing.B) {
 			values[row*dimensions+dimension] = float32(math.Sin(float64((row + 1) * (dimension + 1))))
 		}
 	}
-	spec, err := vector.NewSpec(dimensions, vector.MetricL2Squared)
+	spec, err := vector.NewSpec(dimensions)
 	if err != nil {
 		b.Fatal(err)
 	}
 	config := BuildConfig{MaxNeighbors: 16, EfConstruction: 64, Seed: 1}
-	dense, err := newCanonicalTestDense(dimensions, vector.MetricL2Squared, values)
+	dense, err := newCanonicalTestDense(spec, values)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -116,7 +117,7 @@ func BenchmarkBuildVerificationMetadata(b *testing.B) {
 	b.ReportAllocs()
 	var built *buildState
 	for b.Loop() {
-		built = newBuildState(config, spec, dense, rows)
+		built = newBuildState(config, dense)
 		for range rows {
 			if err := built.addNextNode(context.Background()); err != nil {
 				b.Fatal(err)

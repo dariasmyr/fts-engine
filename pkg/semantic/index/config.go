@@ -11,10 +11,10 @@ const defaultMaxSegments = 16
 
 // Config is the complete frozen contract of an Index.
 type Config struct {
-	Dimensions  int
-	Metric      vector.Metric
-	Build       hnsw.BuildConfig
-	Operational OperationalLimits
+	Representation vector.Representation
+	Dimensions     int
+	Build          hnsw.BuildConfig
+	Operational    OperationalLimits
 }
 
 // OperationalLimits groups the frozen capacity, ingestion, and search policy.
@@ -68,10 +68,10 @@ func (c Config) NormalizeForNew() (Config, error) {
 		c.Build.MaxNeighbors = 16
 	}
 	if c.Build.EfConstruction == 0 {
-		c.Build.EfConstruction = max(64, c.Build.MaxNeighbors)
+		c.Build.EfConstruction = max(128, c.Build.MaxNeighbors)
 	}
 	if defaults.EfSearch == 0 {
-		defaults.EfSearch = max(search.MaxResults, min(search.MaxCandidateChunks, 64))
+		defaults.EfSearch = max(search.MaxResults, min(search.MaxCandidateChunks, 96))
 		if search.MaxEfSearch > 0 {
 			defaults.EfSearch = min(defaults.EfSearch, search.MaxEfSearch)
 		}
@@ -99,6 +99,15 @@ func (c Config) NormalizeForNew() (Config, error) {
 
 // ValidateCanonical checks that a persisted config is valid without applying defaults.
 func (c Config) ValidateCanonical() error {
+	switch c.Representation {
+	case vector.Float32:
+	case vector.Int8:
+		if c.Dimensions > vector.MaxInt8Dimensions {
+			return ErrInvalidConfig
+		}
+	default:
+		return ErrInvalidConfig
+	}
 	capacity := c.Operational.Capacity
 	ingestion := c.Operational.Ingestion
 	search := c.Operational.Search
@@ -126,7 +135,7 @@ func (c Config) ValidateCanonical() error {
 			return ErrInvalidConfig
 		}
 	}
-	if !c.Metric.Valid() || ingestion.MaxChunksPerDocument > capacity.MaxLiveVectors ||
+	if ingestion.MaxChunksPerDocument > capacity.MaxLiveVectors ||
 		search.MaxCandidateChunks < search.MaxResults ||
 		search.MaxCandidateChunks > capacity.MaxLiveVectors ||
 		search.MaxChunksPerResult > ingestion.MaxChunksPerDocument ||

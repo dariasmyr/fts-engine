@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,8 +13,8 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/binio"
 	"github.com/dariasmyr/fts-engine/v2/internal/fsio"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/manifestcodec"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 type segmentVerification bool
@@ -55,24 +54,11 @@ func (d *lockedDirectory) verifySegmentFiles(ctx context.Context, ref manifestco
 	return nil
 }
 
-type vectorLoader func(context.Context, *os.File, uint64, store.FileLimits) (*store.Dense, store.FileMetadata, error)
-
-func (access VectorAccess) loader() (vectorLoader, error) {
-	if access != VectorAccessHeap {
-		return nil, fmt.Errorf("semantic/persistence: unknown vector access mode %d: %w", access, os.ErrInvalid)
-	}
-	return loadVectorsIntoHeap, nil
-}
-
-func loadVectorsIntoHeap(ctx context.Context, file *os.File, size uint64, limits store.FileLimits) (*store.Dense, store.FileMetadata, error) {
-	return store.Read(ctx, sizeLimitedReader(file, size), size, limits)
-}
-
 func getSegment(
 	ctx context.Context,
 	layout layout, limits Limits, ref manifestcodec.SegmentRef,
 	config hnsw.Config,
-	loadVectors vectorLoader,
+	representation vector.Representation,
 ) (*hnsw.Index, error) {
 	path, err := existingObjectPath(layout, ref)
 	if err != nil {
@@ -83,8 +69,8 @@ func getSegment(
 		filepath.Join(path, storedVectorsFileName),
 		ref.VectorsFile,
 		limits.maxVectorFileBytes(),
-		func(file *os.File) (*store.Dense, error) {
-			vectors, metadata, err := loadVectors(ctx, file, ref.VectorsFile.Size, limits.vectorFileLimits())
+		func(file *os.File) (vector.Matrix, error) {
+			vectors, metadata, err := vector.ReadMatrix(ctx, sizeLimitedReader(file, ref.VectorsFile.Size), ref.VectorsFile.Size, limits.vectorFileLimits(), representation)
 			if err != nil {
 				return nil, err
 			}
@@ -148,7 +134,7 @@ func validateSegmentLimits(index *hnsw.Index, limits Limits) error {
 	if !ok || vectorBytes > limits.MaxVectorBytes {
 		return ErrLimitExceeded
 	}
-	vectorFileBytes, err := store.FileSize(length, dimensions)
+	vectorFileBytes, err := vector.FileSize(length, dimensions)
 	if err != nil || vectorFileBytes > limits.MaxFileBytes {
 		return ErrLimitExceeded
 	}

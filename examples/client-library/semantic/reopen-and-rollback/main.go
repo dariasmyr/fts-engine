@@ -14,7 +14,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 func main() {
@@ -26,7 +25,6 @@ func main() {
 	embedder := persistenceEmbedder{}
 	config, err := service.DefaultConfig(embedder.Model())
 	must(err)
-	config.Index.Metric = vector.MetricL2Squared
 	config.Pipeline.Chunking = chunk.Config{
 		TargetBytes: 512, MaxBytes: 768, OverlapBytes: 64,
 	}
@@ -178,11 +176,11 @@ func (persistenceEmbedder) Embed(
 	for i, text := range texts {
 		switch text {
 		case "document: a-v1", "query: query-v1":
-			result[i] = []float32{0, 0}
+			result[i] = []float32{0, 1}
 		case "document: a-v2", "query: query-v2":
-			result[i] = []float32{4, 0}
+			result[i] = []float32{4, 1}
 		default:
-			result[i] = []float32{10, 0}
+			result[i] = []float32{10, 1}
 		}
 	}
 	return result, nil

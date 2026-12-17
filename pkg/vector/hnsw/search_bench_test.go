@@ -4,19 +4,17 @@ import (
 	"context"
 	"fmt"
 	"testing"
-
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 var searchBenchmarkResult SearchResult
 
-func BenchmarkSearchValueAccess(b *testing.B) {
+func BenchmarkSearchVectorAccess(b *testing.B) {
 	const (
 		rows       = 4_000
 		dimensions = 768
 	)
 
-	store := newBuildBenchmarkStoreForMetric(b, rows, dimensions, vector.MetricCosine)
+	store := newBuildBenchmarkStore(b, rows, dimensions)
 	config := Config{
 		Build:  BuildConfig{MaxNeighbors: 16, EfConstruction: 64, Seed: 1},
 		Search: SearchConfig{EfSearch: 200, VisitLimit: rows},
@@ -38,7 +36,7 @@ func BenchmarkSearchValueAccess(b *testing.B) {
 		b.Run(fmt.Sprintf("efSearch=%d", efSearch), func(b *testing.B) {
 			b.StopTimer()
 			request := QueryConfig{EfSearch: efSearch, VisitLimit: rows}
-			sample, err := base.SearchValue(context.Background(), query, 10, request)
+			sample, err := base.SearchVector(context.Background(), query, 10, request)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -50,7 +48,7 @@ func BenchmarkSearchValueAccess(b *testing.B) {
 			b.StartTimer()
 			b.RunParallel(func(pb *testing.PB) {
 				for pb.Next() {
-					result, err := base.SearchValue(context.Background(), query, 10, request)
+					result, err := base.SearchVector(context.Background(), query, 10, request)
 					if err != nil {
 						b.Fatal(err)
 					}
@@ -61,13 +59,13 @@ func BenchmarkSearchValueAccess(b *testing.B) {
 	}
 }
 
-func BenchmarkSearchValueDistanceProfile(b *testing.B) {
+func BenchmarkSearchVectorDistanceProfile(b *testing.B) {
 	const (
 		rows       = 4_000
 		dimensions = 768
 	)
 
-	store := newBuildBenchmarkStoreForMetric(b, rows, dimensions, vector.MetricCosine)
+	store := newBuildBenchmarkStore(b, rows, dimensions)
 	config := Config{
 		Build:  BuildConfig{MaxNeighbors: 16, EfConstruction: 64, Seed: 1},
 		Search: SearchConfig{EfSearch: 200, VisitLimit: rows},
@@ -76,14 +74,16 @@ func BenchmarkSearchValueDistanceProfile(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	query, err := index.PrepareQuery(make([]float32, dimensions))
+	queryValues := make([]float32, dimensions)
+	queryValues[0] = 1
+	query, err := index.PrepareQuery(queryValues)
 	if err != nil {
 		b.Fatal(err)
 	}
 	request := QueryConfig{EfSearch: 200, VisitLimit: rows}
 	b.ReportAllocs()
 	for b.Loop() {
-		result, err := index.SearchValue(context.Background(), query, 10, request)
+		result, err := index.SearchVector(context.Background(), query, 10, request)
 		if err != nil {
 			b.Fatal(err)
 		}

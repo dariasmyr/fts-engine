@@ -8,8 +8,8 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 func TestRound4SaveDoesNotSilentlyReuseDifferentPhysicalSegment(t *testing.T) {
@@ -35,7 +35,11 @@ func TestRound4SaveDoesNotSilentlyReuseDifferentPhysicalSegment(t *testing.T) {
 		t.Fatalf("Snapshot: segments = %d, error = %v", len(metadata.Segments), err)
 	}
 	wantRow := []float32{-1, 0}
-	replacement, err := store.New(config.Dimensions, config.Metric, [][]float32{wantRow})
+	spec, err := vector.NewSpec(config.Dimensions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := vector.NewFloat32Matrix(spec, [][]float32{wantRow})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +74,7 @@ func TestRound4SaveDoesNotSilentlyReuseDifferentPhysicalSegment(t *testing.T) {
 		t.Fatalf("loaded Snapshot: segments = %d, error = %v", len(reloaded.Segments), err)
 	}
 	gotRow := make([]float32, len(wantRow))
-	if err := reloaded.Segments[0].Index.Vectors().ReadInto(ctx, 0, gotRow); err != nil {
+	if err := reloaded.Segments[0].Index.Vectors().(*vector.Float32Matrix).ReadInto(ctx, 0, gotRow); err != nil {
 		t.Fatal(err)
 	}
 	gotSearch, err := loaded.Index.Search(ctx, query, 1, index.QueryConfig{})

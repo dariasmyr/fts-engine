@@ -11,9 +11,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/internal/binio"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/hnswgraph"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 func TestBuildProducesDeterministicValidGraph(t *testing.T) {
@@ -21,13 +21,13 @@ func TestBuildProducesDeterministicValidGraph(t *testing.T) {
 
 	values := make([][]float32, 32)
 	for i := range values {
-		values[i] = []float32{float32(i % 8), float32(i / 8)}
+		values[i] = []float32{float32(i % 8), float32(1 + i/8)}
 	}
-	spec, err := vector.NewSpec(2, vector.MetricL2Squared)
+	spec, err := vector.NewSpec(2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := store.New(spec.Dimensions(), spec.Metric(), values)
+	store, err := vector.NewFloat32Matrix(spec, values)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,17 +58,17 @@ func TestBuildMatchesReversePruningBaselineGraph(t *testing.T) {
 	values := make([][]float32, rows)
 	for row := range rows {
 		values[row] = []float32{
-			float32((row*17)%101) / 101,
+			float32(1+(row*17)%101) / 101,
 			float32((row*31)%103) / 103,
 			float32((row*47)%107) / 107,
 			float32((row*61)%109) / 109,
 		}
 	}
-	spec, err := vector.NewSpec(4, vector.MetricL2Squared)
+	spec, err := vector.NewSpec(4)
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := store.New(spec.Dimensions(), spec.Metric(), values)
+	store, err := vector.NewFloat32Matrix(spec, values)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestBuildMatchesReversePruningBaselineGraph(t *testing.T) {
 	}
 
 	fingerprint := sha256.Sum256([]byte(fmt.Sprintf("%#v", dumpGraph(index))))
-	const baseline = "3428eb32841de5eed21224df1c76451f89ffcd523427ac2948e8d384a45ade33"
+	const baseline = "0746b6f825e999dfa063fbd979306159164b5fccc908f2b6d7f8035ddd62eb33"
 	if got := fmt.Sprintf("%x", fingerprint); got != baseline {
 		t.Fatalf("graph fingerprint = %s, want baseline %s", got, baseline)
 	}
@@ -101,11 +101,11 @@ func TestBuildRecallAtTen(t *testing.T) {
 		randomState = randomState*6364136223846793005 + 1442695040888963407
 		values[i] = float32(int32(randomState>>32)) / float32(1<<31)
 	}
-	spec, err := vector.NewSpec(dimensions, vector.MetricL2Squared)
+	spec, err := vector.NewSpec(dimensions)
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := newCanonicalTestDense(spec.Dimensions(), spec.Metric(), values)
+	store, err := newCanonicalTestDense(spec, values)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,13 +176,13 @@ func TestBuildRecallAtTen(t *testing.T) {
 	}
 }
 
-func mustDistanceRows(t *testing.T, dense *store.Dense, a, b vector.Ordinal) float64 {
+func mustDistanceRows(t *testing.T, dense *vector.Float32Matrix, a, b vector.Ordinal) float64 {
 	t.Helper()
-	distance, err := dense.DistanceRows(a, b)
+	distance, err := dense.DistanceRows(a, [4]vector.Ordinal{b}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return distance
+	return distance[0]
 }
 
 func TestBuildCosineGraphAndRecallAtTen(t *testing.T) {
@@ -199,7 +199,7 @@ func TestBuildCosineGraphAndRecallAtTen(t *testing.T) {
 		randomState = randomState*6364136223846793005 + 1442695040888963407
 		values[i] = float32(int32(randomState>>32)) / float32(1<<31)
 	}
-	spec, err := vector.NewSpec(dimensions, vector.MetricCosine)
+	spec, err := vector.NewSpec(dimensions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestBuildCosineGraphAndRecallAtTen(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	store, err := newCanonicalTestDense(spec.Dimensions(), spec.Metric(), values)
+	store, err := newCanonicalTestDense(spec, values)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +287,7 @@ func TestBuildBorrowedDenseLifetimeAndConcurrentReads(t *testing.T) {
 		rows       = 512
 		dimensions = 64
 	)
-	spec, err := vector.NewSpec(dimensions, vector.MetricL2Squared)
+	spec, err := vector.NewSpec(dimensions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +295,7 @@ func TestBuildBorrowedDenseLifetimeAndConcurrentReads(t *testing.T) {
 	for i := range values {
 		values[i] = float32(math.Sin(float64(i + 1)))
 	}
-	store, err := newCanonicalTestDense(spec.Dimensions(), spec.Metric(), values)
+	store, err := newCanonicalTestDense(spec, values)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +345,9 @@ func TestBuildBorrowedDenseLifetimeAndConcurrentReads(t *testing.T) {
 	store = nil
 	values = nil
 	runtime.GC()
-	result, err := index.Search(t.Context(), make([]float32, dimensions), 10, QueryConfig{})
+	query := make([]float32, dimensions)
+	query[0] = 1
+	result, err := index.Search(t.Context(), query, 10, QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -472,8 +474,8 @@ func assertLevel0Connected(t *testing.T, graph *Index) {
 
 type graphDump struct {
 	Dimensions       int
-	Metric           vector.Metric
-	Normalization    vector.Normalization
+	Metric           uint8
+	Normalization    uint8
 	Build            hnswgraph.BuildInfo
 	Entry            uint32
 	HasEntry         bool
@@ -491,8 +493,8 @@ func dumpGraph(graph *Index) graphDump {
 	build := graph.graph.BuildInfo()
 	return graphDump{
 		Dimensions:    spec.Dimensions(),
-		Metric:        spec.Metric(),
-		Normalization: spec.Normalization(),
+		Metric:        binio.VectorMetricCosine,
+		Normalization: binio.VectorNormalizationUnitLength,
 		Build: hnswgraph.BuildInfo{
 			BuildVersion:          build.BuildVersion,
 			LevelGeneratorVersion: build.LevelGeneratorVersion,

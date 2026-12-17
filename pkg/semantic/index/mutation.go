@@ -28,7 +28,7 @@ func (p *pendingBatch) reset() {
 
 type pendingVector struct {
 	row    VectorRow
-	vector vector.Value
+	vector vector.Vector
 }
 
 type vectorLocation struct {
@@ -103,7 +103,7 @@ func (i *Index) DeleteDocument(ctx context.Context, docID document.ID) error {
 
 type chunkValue struct {
 	ref    Ref
-	vector vector.Value
+	vector vector.Vector
 }
 
 func (i *Index) prepareBatch(ctx context.Context, docID document.ID, batch []ChunkEmbedding) ([]chunkValue, error) {

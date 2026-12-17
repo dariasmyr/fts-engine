@@ -80,8 +80,11 @@ semantic:
   workers: 2
   checkpoint_documents: 25000
   max_live_vectors: 1000000
+  build:
+    max_neighbors: 16
+    ef_construction: 128
   search:
-    ef_search: 20
+    ef_search: 96
     candidate_chunks: 20
   ollama:
     base_url: "http://localhost:11434"
@@ -102,6 +105,14 @@ semantic:
 `candidate_chunks` is the per-request candidate budget (the service ceiling is
 200). HNSW requires `max(configured_ef_search, candidate_chunks)` before the
 per-segment index-size cap, so keep both values within the operational limit.
+
+For higher recall, set `semantic.search.ef_search: 200` in your existing
+configuration, or run `(cd demo && go run ./cmd/fts -config ./config/config_high_recall.yaml)`
+with the demo's default paths. Both profiles return the same candidate budget.
+Search settings apply on the next launch, including to a loaded graph.
+`semantic.build` applies only when creating a new index: loading `CURRENT`
+retains its persisted build settings. To use the new construction settings
+with an older corpus, build it in a fresh semantic persistence path.
 
 In the CUI, `Ctrl+T` cycles through `syntax`, `plain`, and `semantic` modes.
 Semantic mode uses natural-language queries and displays cosine distance; lower

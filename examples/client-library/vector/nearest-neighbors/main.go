@@ -2,22 +2,37 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
+	"os"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
-// This example builds an HNSW index over an immutable store.Dense.
+// The same HNSW build and search work with either in-memory representation.
 func main() {
+	mode := flag.String("representation", "float32", "row storage: float32 or int8")
+	flag.Parse()
+	var representation vector.Representation
+	switch *mode {
+	case "float32":
+		representation = vector.Float32
+	case "int8":
+		representation = vector.Int8
+	default:
+		fmt.Fprintf(os.Stderr, "unknown representation %q: use float32 or int8\n", *mode)
+		os.Exit(2)
+	}
+
 	ctx := context.Background()
-	// store.New prepares the rows and copies them into immutable dense storage.
-	vectors, err := store.New(2, vector.MetricL2Squared, [][]float32{
-		{0, 0},
+	spec, err := vector.NewSpec(2)
+	must(err)
+	vectors, err := vector.NewMatrix(spec, [][]float32{
+		{1, 1},
 		{1, 0},
 		{0, 2},
-	})
+	}, representation)
 	must(err)
 
 	index, err := hnsw.Build(ctx, vectors, hnsw.Config{

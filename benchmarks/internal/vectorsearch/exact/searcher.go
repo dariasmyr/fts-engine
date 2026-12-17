@@ -8,7 +8,6 @@ import (
 	"fmt"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 var (
@@ -43,22 +42,26 @@ type Result struct {
 // Searcher finds nearest vectors by scanning every eligible row in an immutable
 // canonical vector matrix. It is a correctness baseline for approximate search.
 type Searcher struct {
-	store *store.Dense
+	store *vector.Float32Matrix
 	spec  vector.Spec
 	maxK  int
 }
 
 // New prepares and copies the complete vector set into an immutable Searcher.
-func New(vectors [][]float32, dimensions int, metric vector.Metric, maxK int) (*Searcher, error) {
-	store, err := store.New(dimensions, metric, vectors)
+func New(vectors [][]float32, dimensions, maxK int) (*Searcher, error) {
+	spec, err := vector.NewSpec(dimensions)
 	if err != nil {
 		return nil, err
 	}
-	return NewFromDense(store, maxK)
+	store, err := vector.NewFloat32Matrix(spec, vectors)
+	if err != nil {
+		return nil, err
+	}
+	return NewFromFloat32Matrix(store, maxK)
 }
 
-// NewFromDense constructs a Searcher over an immutable in-memory matrix.
-func NewFromDense(store *store.Dense, maxK int) (*Searcher, error) {
+// NewFromFloat32Matrix constructs a Searcher over an immutable in-memory matrix.
+func NewFromFloat32Matrix(store *vector.Float32Matrix, maxK int) (*Searcher, error) {
 	if store == nil {
 		return nil, ErrInvalidOptions
 	}
@@ -96,6 +99,7 @@ func (s *Searcher) Search(ctx context.Context, query []float32, k int, options O
 	}
 
 	topK := newTopK(min(k, allowedCount))
+	q := vector.NewQuery(queryValue)
 	stats := Stats{Termination: TerminationComplete}
 	incomplete := false
 	for row := range s.store.Len() {
@@ -113,12 +117,12 @@ func (s *Searcher) Search(ctx context.Context, query []float32, k int, options O
 			stats.RejectedNodes++
 			continue
 		}
-		distance, err := s.store.Distance(queryValue, ordinal)
+		distances, err := s.store.DistanceQuery(&q, [4]vector.Ordinal{ordinal}, 1)
 		if err != nil {
 			return Result{}, err
 		}
 		stats.DistanceComputations++
-		topK.add(vector.Hit{Ordinal: ordinal, Distance: distance})
+		topK.add(vector.Hit{Ordinal: ordinal, Distance: distances[0]})
 	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
@@ -130,7 +134,7 @@ func (s *Searcher) Search(ctx context.Context, query []float32, k int, options O
 func (s *Searcher) Len() int { return s.store.Len() }
 
 // Store returns the immutable matrix used by exhaustive search.
-func (s *Searcher) Store() *store.Dense { return s.store }
+func (s *Searcher) Store() *vector.Float32Matrix { return s.store }
 
 func allowedCount(rowCount int, filter vector.ResultFilter) (int, error) {
 	if filter == nil {

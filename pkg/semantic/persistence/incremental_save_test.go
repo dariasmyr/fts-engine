@@ -107,7 +107,7 @@ func TestIncrementalSaveWritesOnlyNewSegmentFiles(t *testing.T) {
 	if err != nil || loaded.Generation != current {
 		t.Fatalf("load saved generation: %+v, %v", loaded.Generation, err)
 	}
-	hits, err := loaded.Index.Search(ctx, [][]float32{{1, 2}}, 2, index.QueryConfig{})
+	hits, err := loaded.Index.Search(ctx, [][]float32{{2, 2}}, 2, index.QueryConfig{})
 	if err != nil || len(hits.Hits) != 2 || hits.Hits[0].DocID != "kept" || hits.Hits[1].DocID != "new" {
 		t.Fatalf("unexpected search after save: %+v, %v", hits, err)
 	}

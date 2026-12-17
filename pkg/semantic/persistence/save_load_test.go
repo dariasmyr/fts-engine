@@ -12,7 +12,6 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 func TestLoadRejectsVectorAccessBeforeOpeningRoot(t *testing.T) {
@@ -29,7 +28,7 @@ func TestSaveLoadRestoresHNSWSearch(t *testing.T) {
 	ctx := context.Background()
 	config := index.Config{
 		Dimensions: 2,
-		Metric:     vector.MetricL2Squared,
+
 		Operational: index.OperationalLimits{
 			Capacity:  index.CapacityLimits{MaxLiveVectors: 16},
 			Ingestion: index.IngestionLimits{MaxChunksPerDocument: 2},
@@ -44,8 +43,8 @@ func TestSaveLoadRestoresHNSWSearch(t *testing.T) {
 		docID  document.ID
 		vector []float32
 	}{
-		{docID: "near", vector: []float32{0, 0}},
-		{docID: "far", vector: []float32{10, 0}},
+		{docID: "near", vector: []float32{0, 1}},
+		{docID: "far", vector: []float32{10, 1}},
 	} {
 		err := idx.AddDocument(ctx, item.docID, []index.ChunkEmbedding{{
 			Ref: index.Ref{
@@ -64,7 +63,7 @@ func TestSaveLoadRestoresHNSWSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	query := [][]float32{{0.1, 0}}
+	query := [][]float32{{0.1, 1}}
 	want, err := idx.Search(ctx, query, 2, index.QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
@@ -109,7 +108,7 @@ func TestCompactSaveLoadContinuesWriting(t *testing.T) {
 	ctx := context.Background()
 	config := index.Config{
 		Dimensions: 2,
-		Metric:     vector.MetricL2Squared,
+
 		Operational: index.OperationalLimits{
 			Capacity:  index.CapacityLimits{MaxLiveVectors: 16, MaxStaleVectors: 16, MaxSegments: 8},
 			Ingestion: index.IngestionLimits{MaxChunksPerDocument: 2},
@@ -140,8 +139,8 @@ func TestCompactSaveLoadContinuesWriting(t *testing.T) {
 		}
 	}
 
-	add("replace", []float32{0, 0})
-	add("delete", []float32{10, 0})
+	add("replace", []float32{0, 1})
+	add("delete", []float32{10, 1})
 	if err := idx.Commit(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +148,7 @@ func TestCompactSaveLoadContinuesWriting(t *testing.T) {
 		Ref: index.Ref{
 			ID: "replace-new", DocID: "replace", Field: document.DefaultField, EndByte: 1,
 		},
-		Embedding: []float32{20, 0},
+		Embedding: []float32{20, 1},
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +181,7 @@ func TestCompactSaveLoadContinuesWriting(t *testing.T) {
 		got.LiveVectors != 1 || got.StaleVectors != 0 || got.MaxAllocatedVectorID != 3 {
 		t.Fatalf("loaded compacted statistics = %+v", got)
 	}
-	result, err := loaded.Search(ctx, [][]float32{{20, 0}}, 2, index.QueryConfig{})
+	result, err := loaded.Search(ctx, [][]float32{{20, 1}}, 2, index.QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +190,7 @@ func TestCompactSaveLoadContinuesWriting(t *testing.T) {
 	}
 
 	idx = loaded
-	add("continued", []float32{30, 0})
+	add("continued", []float32{30, 1})
 	nextGeneration, err := semanticpersist.CommitAndSave(ctx, root, loaded, semanticpersist.SaveOptions{
 		ExpectedCurrentGeneration: &loadedGeneration,
 	})
@@ -209,7 +208,7 @@ func TestCompactSaveLoadContinuesWriting(t *testing.T) {
 	if got := reopened.Statistics(); got.Documents != 2 || got.LiveVectors != 2 || got.MaxAllocatedVectorID != 4 {
 		t.Fatalf("continued statistics = %+v", got)
 	}
-	result, err = reopened.Search(ctx, [][]float32{{30, 0}}, 1, index.QueryConfig{})
+	result, err = reopened.Search(ctx, [][]float32{{30, 1}}, 1, index.QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}

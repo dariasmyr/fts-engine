@@ -19,7 +19,7 @@ func collectCandidates(
 	ctx context.Context,
 	segments []segmentView,
 	liveCount int,
-	queryVectors []vector.Value,
+	queryVectors []vector.Vector,
 	request searchRequest,
 ) ([]ChunkHit, DocumentSearchResult, error) {
 	type chunkKey struct {

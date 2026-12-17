@@ -4,29 +4,22 @@ import (
 	"context"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 // buildState owns the mutable state used to construct one HNSW graph. It is
 // single-writer and is not searchable.
 type buildState struct {
 	config    BuildConfig
-	spec      vector.Spec
-	vectors   *store.Dense
+	vectors   vector.Matrix
 	graph     mutableGraph
 	rng       levelRNG
 	workspace buildWorkspace
 }
 
-func newBuildState(
-	config BuildConfig,
-	spec vector.Spec,
-	vectors *store.Dense,
-	vectorCount int,
-) *buildState {
+func newBuildState(config BuildConfig, vectors vector.Matrix) *buildState {
+	vectorCount := vectors.Len()
 	return &buildState{
 		config:  config,
-		spec:    spec,
 		vectors: vectors,
 		graph: mutableGraph{
 			nodes: make([]mutableNode, 0, vectorCount),
@@ -82,7 +75,7 @@ func (b *buildState) finish(ctx context.Context, config Config) (*Index, error) 
 		}
 	}
 
-	graph, err := packGraph(ctx, b.spec, b.config.info(), b.graph)
+	graph, err := packGraph(ctx, b.vectors.Spec(), b.config.info(), b.graph)
 	if err != nil {
 		return nil, err
 	}

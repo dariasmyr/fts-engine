@@ -17,7 +17,7 @@ func TestCleanupSelection(t *testing.T) {
 	for segment, count := range []int{14, 5} {
 		for n := range count {
 			id := document.ID(fmt.Sprintf("%d/%d", segment, n))
-			addTestDocument(t, i, id, testChunk(id, "a", float32(n), 0))
+			addTestDocument(t, i, id, testChunk(id, "a", float32(n), 1))
 		}
 		mustCommit(t, i)
 	}
@@ -119,7 +119,7 @@ func TestPolicyPublication(t *testing.T) {
 			t.Fatalf("got %+v, %v; want %v", r, err, want)
 		}
 		for n := range 3 {
-			assertNearestDocument(t, i, []float32{float32(n), 0}, document.ID(fmt.Sprintf("doc-%02d", n)))
+			assertNearestDocument(t, i, []float32{float32(n), 1}, document.ID(fmt.Sprintf("doc-%02d", n)))
 		}
 	}
 }

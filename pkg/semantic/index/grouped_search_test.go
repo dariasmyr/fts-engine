@@ -16,11 +16,11 @@ func TestGlobalCandidateCutoffBreaksTiesByDocument(t *testing.T) {
 		i := newTestIndex(t)
 		// One row per segment: the local HNSW cutoff cannot discard a tie.
 		for _, id := range order {
-			addTestDocument(t, i, id, testChunk(id, "same", 0, 0))
+			addTestDocument(t, i, id, testChunk(id, "same", 0, 1))
 			mustCommit(t, i)
 		}
 		for range 100 {
-			r, err := i.Search(t.Context(), [][]float32{{0, 0}}, 1, QueryConfig{CandidateChunks: 1})
+			r, err := i.Search(t.Context(), [][]float32{{0, 1}}, 1, QueryConfig{CandidateChunks: 1})
 			if err != nil {
 				t.Fatal(err)
 			}

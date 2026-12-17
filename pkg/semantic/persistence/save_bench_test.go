@@ -15,7 +15,6 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 const (
@@ -212,7 +211,7 @@ func newPersistenceBenchmarkIndex(tb testing.TB) *index.Index {
 	tb.Helper()
 	idx, err := index.New(index.Config{
 		Dimensions: persistenceBenchmarkDimensions,
-		Metric:     vector.MetricL2Squared,
+
 		Operational: index.OperationalLimits{
 			Capacity:  index.CapacityLimits{MaxLiveVectors: persistenceBenchmarkDocuments},
 			Ingestion: index.IngestionLimits{MaxChunksPerDocument: 1},

@@ -13,13 +13,12 @@ import (
 // Index owns in-memory staged document mutations and one immutable committed view.
 // AddDocument, ReplaceDocument, and DeleteDocument only stage changes. Commit
 // builds an HNSW segment and makes all staged changes searchable atomically.
-// Index performs no persistence I/O; use pkg/semantic/persistence for durable
-// storage.
+// Both representations live in RAM; persistence is managed outside the index.
 type Index struct {
 	// writerGate serializes staging, commit, and compaction. It is a channel
 	// rather than sync.Mutex so callers can stop waiting through context.
-	writerGate chan struct{}
-	indexFieldsMu      sync.RWMutex
+	writerGate    chan struct{}
+	indexFieldsMu sync.RWMutex
 
 	id     IndexID
 	config Config
@@ -44,7 +43,7 @@ func New(config Config) (*Index, error) {
 	if err != nil {
 		return nil, err
 	}
-	spec, err := vector.NewSpec(config.Dimensions, config.Metric)
+	spec, err := vector.NewSpec(config.Dimensions)
 	if err != nil {
 		return nil, ErrInvalidConfig
 	}
@@ -66,7 +65,7 @@ func New(config Config) (*Index, error) {
 		return nil, fmt.Errorf("semantic: generate index ID: %w", err)
 	}
 	return &Index{
-		writerGate:  make(chan struct{}, 1),
+		writerGate:    make(chan struct{}, 1),
 		id:            id,
 		config:        config,
 		spec:          spec,

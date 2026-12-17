@@ -10,7 +10,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/manifestcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/statecodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 func checkSameIndex(
@@ -133,7 +133,7 @@ func validateVectorFileSizes(ctx context.Context, metadata index.IndexMetadata, 
 		if err := contextcheck.PeriodicError(ctx, i); err != nil {
 			return err
 		}
-		size, err := store.FileSize(len(segment.Rows), metadata.Config.Dimensions)
+		size, err := vector.FileSize(len(segment.Rows), metadata.Config.Dimensions)
 		if err != nil || size != refs[i].VectorsFile.Size {
 			return fmt.Errorf("%w: segment %d vector file size disagrees with state", ErrCorrupt, segment.ID)
 		}

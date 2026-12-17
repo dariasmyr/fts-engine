@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 func TestMapFormatErrorTranslatesHNSWErrors(t *testing.T) {
@@ -20,9 +20,9 @@ func TestMapFormatErrorTranslatesHNSWErrors(t *testing.T) {
 		{name: "corrupt", source: hnsw.ErrCorruptGraph, want: ErrCorrupt},
 		{name: "unsupported version", source: hnsw.ErrUnsupportedGraphVersion, want: ErrUnsupportedVersion},
 		{name: "limit exceeded", source: hnsw.ErrGraphLimitExceeded, want: ErrLimitExceeded},
-		{name: "vector file corrupt", source: store.ErrCorruptFile, want: ErrCorrupt},
-		{name: "vector file unsupported version", source: store.ErrUnsupportedVersion, want: ErrUnsupportedVersion},
-		{name: "vector file limit exceeded", source: store.ErrLimitExceeded, want: ErrLimitExceeded},
+		{name: "vector file corrupt", source: vector.ErrCorruptFile, want: ErrCorrupt},
+		{name: "vector file unsupported version", source: vector.ErrUnsupportedVersion, want: ErrUnsupportedVersion},
+		{name: "vector file limit exceeded", source: vector.ErrLimitExceeded, want: ErrLimitExceeded},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

@@ -7,7 +7,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 func BenchmarkPersistenceRead(b *testing.B) {
@@ -15,7 +14,7 @@ func BenchmarkPersistenceRead(b *testing.B) {
 		b.Run(fmt.Sprintf("chunks=%d", chunks), func(b *testing.B) {
 			ctx := b.Context()
 			idx, err := index.New(index.Config{
-				Dimensions: persistenceBenchmarkDimensions, Metric: vector.MetricL2Squared,
+				Dimensions: persistenceBenchmarkDimensions,
 				Operational: index.OperationalLimits{
 					Capacity:  index.CapacityLimits{MaxLiveVectors: 512, MaxSegments: 8},
 					Ingestion: index.IngestionLimits{MaxChunksPerDocument: chunks},
@@ -36,7 +35,7 @@ func BenchmarkPersistenceRead(b *testing.B) {
 					rows := make([]index.ChunkEmbedding, chunks)
 					for c := range rows {
 						v := make([]float32, persistenceBenchmarkDimensions)
-						v[0], v[1] = float32(segment*16+n), float32(c)
+						v[0], v[1] = float32(segment*16+n), float32(c+1)
 						rows[c] = index.ChunkEmbedding{
 							Ref:       index.Ref{ID: index.ChunkID(fmt.Sprint(c)), DocID: id, Field: document.DefaultField, EndByte: 1},
 							Embedding: v,

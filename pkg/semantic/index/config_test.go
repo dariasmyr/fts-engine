@@ -5,14 +5,12 @@ import (
 	"errors"
 	"math"
 	"testing"
-
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 func TestIndexConfigNormalizeForNewProducesCanonicalFrozenPolicy(t *testing.T) {
 	input := Config{
 		Dimensions: 3,
-		Metric:     vector.MetricL2Squared,
+
 		Operational: OperationalLimits{
 			Capacity:  CapacityLimits{MaxLiveVectors: 100},
 			Ingestion: IngestionLimits{MaxChunksPerDocument: 7},
@@ -37,7 +35,7 @@ func TestIndexConfigNormalizeForNewProducesCanonicalFrozenPolicy(t *testing.T) {
 
 	want := input
 	want.Build.MaxNeighbors = 16
-	want.Build.EfConstruction = 64
+	want.Build.EfConstruction = 128
 	want.Operational.Capacity.MaxStaleVectors = 100
 	want.Operational.Capacity.MaxSegments = defaultMaxSegments
 	want.Operational.Search.MaxQueryChunks = 7
@@ -104,17 +102,17 @@ func TestIndexEnforcesCanonicalOperationalLimits(t *testing.T) {
 	}
 
 	threeChunks := []ChunkEmbedding{
-		testChunk("too-many", "1", 1, 0),
-		testChunk("too-many", "2", 2, 0),
-		testChunk("too-many", "3", 3, 0),
+		testChunk("too-many", "1", 1, 1),
+		testChunk("too-many", "2", 2, 1),
+		testChunk("too-many", "3", 3, 1),
 	}
 	if err := index.AddDocument(context.Background(), "too-many", threeChunks); !errors.Is(err, ErrInvalidBatch) {
 		t.Fatalf("AddDocument() ingestion error = %v, want ErrInvalidBatch", err)
 	}
-	addTestDocument(t, index, "a", testChunk("a", "1", 1, 0), testChunk("a", "2", 2, 0))
-	addTestDocument(t, index, "b", testChunk("b", "1", 3, 0), testChunk("b", "2", 4, 0))
+	addTestDocument(t, index, "a", testChunk("a", "1", 1, 1), testChunk("a", "2", 2, 1))
+	addTestDocument(t, index, "b", testChunk("b", "1", 3, 1), testChunk("b", "2", 4, 1))
 	if err := index.AddDocument(context.Background(), "over-capacity", []ChunkEmbedding{
-		testChunk("over-capacity", "1", 5, 0),
+		testChunk("over-capacity", "1", 5, 1),
 	}); !errors.Is(err, ErrCapacityExceeded) {
 		t.Fatalf("AddDocument() capacity error = %v, want ErrCapacityExceeded", err)
 	}
@@ -182,7 +180,7 @@ func TestIndexConfigValidateCanonicalOwnsRuntimeInvariants(t *testing.T) {
 
 func TestRestoreRejectsNonCanonicalConfigBeforeSegmentData(t *testing.T) {
 	index := newTestIndex(t)
-	addTestDocument(t, index, "doc", testChunk("doc", "chunk", 1, 0))
+	addTestDocument(t, index, "doc", testChunk("doc", "chunk", 1, 1))
 	mustCommit(t, index)
 	snapshot, err := index.Snapshot(context.Background())
 	if err != nil {
@@ -218,7 +216,7 @@ func TestRestoreRejectsNonCanonicalConfigBeforeSegmentData(t *testing.T) {
 func testCanonicalIndexConfig() Config {
 	return Config{
 		Dimensions: 8,
-		Metric:     vector.MetricL2Squared,
+
 		Operational: OperationalLimits{
 			Capacity:  CapacityLimits{MaxLiveVectors: 128},
 			Ingestion: IngestionLimits{MaxChunksPerDocument: 8},

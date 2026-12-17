@@ -9,7 +9,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 // CompactOptions selects segments and optionally supplies a publication callback.
@@ -186,11 +185,8 @@ func compactView(
 	}
 	var compacted *segment
 	if plan.liveVectors > 0 {
-		store, rows, err := materializeLiveRows(ctx, plan)
-		if err != nil {
-			return nil, nil, 0, err
-		}
-		compacted, err = buildSegment(ctx, segmentID, view.spec, store, rows, config)
+		var err error
+		compacted, err = materializeLiveRows(ctx, plan, segmentID, config)
 		if err != nil {
 			return nil, nil, 0, err
 		}
@@ -247,36 +243,45 @@ func compactView(
 	return compactedView, locations, segmentID, nil
 }
 
-func materializeLiveRows(ctx context.Context, plan compactionPlan) (*store.Dense, []VectorRow, error) {
-	spec := plan.base.spec
-	mutable, err := store.NewMutable(spec.Dimensions(), spec.Metric(), plan.liveVectors)
-	if err != nil {
-		return nil, nil, err
+func materializeLiveRows(ctx context.Context, plan compactionPlan, id SegmentID, config hnsw.Config) (*segment, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	liveRows := make([]VectorRow, 0, plan.liveVectors)
-	for _, item := range plan.base.segments[plan.firstSegmentIndex:plan.pastLastSegmentIndex] {
-		if err := ctx.Err(); err != nil {
-			return nil, nil, err
+	selected := plan.base.segments[plan.firstSegmentIndex:plan.pastLastSegmentIndex]
+	if len(selected) == 0 {
+		return nil, ErrInvalidSegment
+	}
+	var rep vector.Representation
+	switch selected[0].segment.index.Vectors().(type) {
+	case *vector.Int8Matrix:
+		rep = vector.Int8
+	case *vector.Float32Matrix:
+		rep = vector.Float32
+	default:
+		return nil, ErrInvalidSegment
+	}
+	rows := make([]VectorRow, 0, plan.liveVectors)
+	matrix, err := vector.CopyRows(plan.base.spec, plan.liveVectors, rep, func(yield func(vector.RowRef, error) bool) {
+		for _, item := range selected {
+			source := item.segment.index.Vectors()
+			for n, row := range item.segment.rows {
+				if err := contextcheck.PeriodicError(ctx, n); err != nil {
+					yield(vector.RowRef{}, err)
+					return
+				}
+				ord := vector.Ordinal(n)
+				if !item.liveness.Allows(ord) {
+					continue
+				}
+				if !yield(vector.RowRef{Matrix: source, Ordinal: ord}, nil) {
+					return
+				}
+				rows = append(rows, row)
+			}
 		}
-		for ordinal, row := range item.segment.rows {
-			if err := contextcheck.PeriodicError(ctx, ordinal); err != nil {
-				return nil, nil, err
-			}
-			if !item.liveness.Allows(vector.Ordinal(ordinal)) {
-				continue
-			}
-			if err := mutable.AppendRow(item.segment.index.Vectors(), vector.Ordinal(ordinal)); err != nil {
-				return nil, nil, err
-			}
-			liveRows = append(liveRows, row)
-		}
-	}
-	if len(liveRows) != plan.liveVectors {
-		return nil, nil, ErrInternalState
-	}
-	store, err := mutable.Seal()
+	})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return store, liveRows, nil
+	return buildSegment(ctx, id, plan.base.spec, matrix, rows, config)
 }

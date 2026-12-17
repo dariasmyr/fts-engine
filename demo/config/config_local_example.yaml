@@ -55,8 +55,11 @@ semantic:
   workers: 2
   checkpoint_documents: 25000
   max_live_vectors: 1000000
+  build:
+    max_neighbors: 16
+    ef_construction: 128
   search:
-    ef_search: 20
+    ef_search: 96
     candidate_chunks: 20
   ollama:
     base_url: "http://localhost:11434"

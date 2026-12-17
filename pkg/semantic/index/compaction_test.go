@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"math"
 	"slices"
 	"testing"
@@ -48,10 +49,10 @@ func TestCompactSelectedReusesUnselectedSegments(t *testing.T) {
 		t.Fatalf("replacement did not preserve the live row: %v", rows)
 	}
 	var got, want [2]float32
-	if err := snapshot.Segments[3].Index.Vectors().ReadInto(ctx, 0, want[:]); err != nil {
+	if err := snapshot.Segments[3].Index.Vectors().(*vector.Float32Matrix).ReadInto(ctx, 0, want[:]); err != nil {
 		t.Fatal(err)
 	}
-	if err := after.Segments[3].Index.Vectors().ReadInto(ctx, 0, got[:]); err != nil {
+	if err := after.Segments[3].Index.Vectors().(*vector.Float32Matrix).ReadInto(ctx, 0, got[:]); err != nil {
 		t.Fatal(err)
 	}
 	for i := range got {
@@ -75,7 +76,7 @@ func TestCompactSelectedReusesUnselectedSegments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertNearestDocument(t, restored, []float32{3, 0}, "doc-03")
+	assertNearestDocument(t, restored, []float32{3, 1}, "doc-03")
 	if err := restored.DeleteDocument(ctx, "doc-03"); err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +133,7 @@ func TestCompactSelectionValidation(t *testing.T) {
 	if _, _, _, err := compactView(ctx, idx.View(), idx.locations, plan, idx.nextSegmentID, idx.config.hnswConfig()); !errors.Is(err, ErrInternalState) {
 		t.Fatalf("executor accepted stale plan: %v", err)
 	}
-	addTestDocument(t, idx, "pending", testChunk("pending", "chunk", 10, 0))
+	addTestDocument(t, idx, "pending", testChunk("pending", "chunk", 10, 1))
 	if _, err := idx.Compact(ctx, CompactOptions{SegmentIDs: []SegmentID{3}}); !errors.Is(err, ErrPendingMutations) {
 		t.Fatalf("compact with pending mutations = %v", err)
 	}
@@ -183,7 +184,7 @@ func TestCompactCancellationBeforePublication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := materializeLiveRows(ctx, plan); !errors.Is(err, context.Canceled) {
+	if _, err := materializeLiveRows(ctx, plan, nextID, idx.config.hnswConfig()); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled materialization = %v", err)
 	}
 	if idx.View() != base || idx.nextSegmentID != nextID {
@@ -210,7 +211,7 @@ func TestCompactPublicationCallback(t *testing.T) {
 		if idx.View() != base || len(snapshot.Segments) != 2 || snapshot.Revision.NextSegmentID != nextID+1 {
 			t.Fatal("callback did not see the prepared candidate with the old view still active")
 		}
-		assertNearestDocument(t, idx, []float32{0, 0}, "doc-00")
+		assertNearestDocument(t, idx, []float32{0, 1}, "doc-00")
 		cancel()
 		return nil // An accepted candidate must publish even on cancellation.
 	}
@@ -229,7 +230,7 @@ func compactionTestIndex(t *testing.T, segments int) *Index {
 	}
 	for i := range segments {
 		id := document.ID(fmt.Sprintf("doc-%02d", i))
-		addTestDocument(t, idx, id, testChunk(id, "chunk", float32(i), float32(math.Copysign(0, -1))))
+		addTestDocument(t, idx, id, testChunk(id, "chunk", float32(i), 1))
 		mustCommit(t, idx)
 	}
 	return idx

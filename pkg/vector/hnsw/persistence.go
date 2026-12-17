@@ -10,7 +10,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/binio"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw/internal/graphcodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 const maxPersistedHNSWLevel = 63
@@ -43,7 +42,7 @@ type DecodeLimits struct {
 func DecodeGraph(
 	ctx context.Context,
 	data []byte,
-	vectors *store.Dense,
+	vectors vector.Matrix,
 	binding FileRef,
 	limits DecodeLimits,
 	config Config,
@@ -57,7 +56,7 @@ func ReadGraph(
 	ctx context.Context,
 	reader io.Reader,
 	size uint64,
-	vectors *store.Dense,
+	vectors vector.Matrix,
 	binding FileRef,
 	limits DecodeLimits,
 	config Config,
@@ -89,9 +88,8 @@ func ReadGraph(
 	if record.Vectors != binding {
 		return nil, GraphMetadata{}, ErrCorruptGraph
 	}
-	spec, err := vector.NewSpec(int(record.Dimensions), vector.Metric(record.Metric))
-	if err != nil || spec.Normalization() != vector.Normalization(record.Normalization) ||
-		vectors.Len() != len(record.Levels) || vectors.Spec() != spec {
+	spec, err := vector.NewSpec(int(record.Dimensions))
+	if err != nil || vectors.Len() != len(record.Levels) || vectors.Spec() != spec {
 		return nil, GraphMetadata{}, ErrCorruptGraph
 	}
 	components, ok := binio.CheckedMultiplyUint64(uint64(len(record.Levels)), uint64(record.Dimensions))

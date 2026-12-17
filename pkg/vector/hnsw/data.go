@@ -1,9 +1,5 @@
 package hnsw
 
-import (
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/hnswgraph"
-)
-
 // BuildInfo identifies the algorithm and parameters that produced an index.
 type BuildInfo struct {
 	BuildVersion          uint32
@@ -42,43 +38,4 @@ type Diagnostics struct {
 	NodeMetadataBytes uint64
 	OffsetBytes       uint64
 	LinkBytes         uint64
-}
-
-func statsFromGraph(graph *hnswgraph.Graph) Stats {
-	if graph == nil {
-		return Stats{}
-	}
-	stats := graph.Stats()
-	return Stats{
-		NodeCount:             stats.NodeCount,
-		Level0LinkCount:       stats.Level0LinkCount,
-		UpperLayerNodeCount:   stats.UpperLayerNodeCount,
-		UpperLinkCount:        stats.UpperLinkCount,
-		MaxNeighbors:          stats.MaxNeighbors,
-		LevelZeroMaxNeighbors: stats.LevelZeroMaxNeighbors,
-		EfConstruction:        stats.EfConstruction,
-		Seed:                  stats.Seed,
-	}
-}
-
-func toInternalBuildInfo(info BuildInfo) hnswgraph.BuildInfo {
-	return hnswgraph.BuildInfo{
-		BuildVersion:          info.BuildVersion,
-		LevelGeneratorVersion: info.LevelGeneratorVersion,
-		MaxNeighbors:          info.MaxNeighbors,
-		LevelZeroMaxNeighbors: info.LevelZeroMaxNeighbors,
-		EfConstruction:        info.EfConstruction,
-		Seed:                  info.Seed,
-	}
-}
-
-func buildInfoFromInternal(info hnswgraph.BuildInfo) BuildInfo {
-	return BuildInfo{
-		BuildVersion:          info.BuildVersion,
-		LevelGeneratorVersion: info.LevelGeneratorVersion,
-		MaxNeighbors:          info.MaxNeighbors,
-		LevelZeroMaxNeighbors: info.LevelZeroMaxNeighbors,
-		EfConstruction:        info.EfConstruction,
-		Seed:                  info.Seed,
-	}
 }

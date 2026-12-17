@@ -18,7 +18,7 @@ func FuzzDecodeGraph(f *testing.F) {
 		MaxDimensions: 128,
 		MaxLevel:      63,
 	}
-	spec, err := vector.NewSpec(2, vector.MetricL2Squared)
+	spec, err := vector.NewSpec(2)
 	if err != nil {
 		f.Fatal(err)
 	}
@@ -42,8 +42,8 @@ func FuzzDecodeGraph(f *testing.F) {
 		if err != nil {
 			return
 		}
-		spec, err := vector.NewSpec(int(decoded.Dimensions), vector.Metric(decoded.Metric))
-		if err != nil || spec.Normalization() != vector.Normalization(decoded.Normalization) {
+		spec, err := vector.NewSpec(int(decoded.Dimensions))
+		if err != nil {
 			return
 		}
 		build := hnswgraph.BuildInfo{

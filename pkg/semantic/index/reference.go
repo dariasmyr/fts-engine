@@ -21,7 +21,7 @@ type Ref struct {
 }
 
 // ChunkEmbedding couples source-chunk metadata with one raw finite embedding.
-// Index validates, copies, and performs metric-specific preparation.
+// Index validates, copies, and normalizes the embedding to unit length.
 type ChunkEmbedding struct {
 	Ref       Ref
 	Embedding []float32

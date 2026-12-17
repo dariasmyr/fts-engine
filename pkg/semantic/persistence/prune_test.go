@@ -13,7 +13,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/fsio"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 func TestPruneRetainsCurrentAndLatestValidGenerations(t *testing.T) {
@@ -303,7 +302,7 @@ func newTestIndex(t *testing.T) *index.Index {
 
 	idx, err := index.New(index.Config{
 		Dimensions: 2,
-		Metric:     vector.MetricL2Squared,
+
 		Operational: index.OperationalLimits{
 			Capacity:  index.CapacityLimits{MaxLiveVectors: 16},
 			Ingestion: index.IngestionLimits{MaxChunksPerDocument: 2},

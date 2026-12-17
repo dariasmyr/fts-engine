@@ -14,7 +14,7 @@ func TestCommitAtSegmentLimitPreservesOtherGraphs(t *testing.T) {
 	ctx := t.Context()
 	old := i.View()
 	next := i.nextSegmentID
-	addTestDocument(t, i, "new", testChunk("new", "a", 20, 0))
+	addTestDocument(t, i, "new", testChunk("new", "a", 20, 1))
 	i.nextSegmentID = math.MaxUint64 - 1 // enough for pending but not the replacement
 	if err := i.Commit(ctx, nil); !errors.Is(err, ErrSegmentIDExhausted) || i.View() != old || i.nextSegmentID != math.MaxUint64-1 {
 		t.Fatalf("exhaustion: %v", err)
@@ -33,7 +33,7 @@ func TestCommitAtSegmentLimitPreservesOtherGraphs(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	assertNearestDocument(t, i, []float32{20, 0}, "new")
+	assertNearestDocument(t, i, []float32{20, 1}, "new")
 }
 
 func TestCommitCombinedPressurePrefersStalePair(t *testing.T) {
@@ -48,7 +48,7 @@ func TestCommitCombinedPressurePrefersStalePair(t *testing.T) {
 	for j, width := range []int{1, 1, 6} {
 		for n := range width {
 			id := document.ID(fmt.Sprintf("%d/%d", j, n))
-			addTestDocument(t, i, id, testChunk(id, "a", float32(j), float32(n)))
+			addTestDocument(t, i, id, testChunk(id, "a", float32(j), float32(n+1)))
 		}
 		mustCommit(t, i)
 	}
@@ -57,7 +57,7 @@ func TestCommitCombinedPressurePrefersStalePair(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	addTestDocument(t, i, "new", testChunk("new", "a", 7, 0))
+	addTestDocument(t, i, "new", testChunk("new", "a", 7, 1))
 	base := i.View()
 	mustCommit(t, i)
 	if got := i.Statistics(); got.Segments != 3 || got.StaleVectors != 0 || got.LiveVectors != 7 || i.View().segments[0].segment != base.segments[0].segment {
@@ -78,7 +78,7 @@ func TestCommitStalePressurePassLimit(t *testing.T) {
 			for j := range tc.count {
 				for n := range 2 {
 					id := document.ID(fmt.Sprintf("%d/%d", j, n))
-					addTestDocument(t, i, id, testChunk(id, "a", float32(j), float32(n)))
+					addTestDocument(t, i, id, testChunk(id, "a", float32(j), float32(n+1)))
 				}
 				mustCommit(t, i)
 			}

@@ -11,7 +11,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 // This example shows that mutations become searchable only after Commit.
@@ -20,7 +19,6 @@ func main() {
 	embedder := exampleEmbedder{}
 	config, err := service.DefaultConfig(embedder.Model())
 	must(err)
-	config.Index.Metric = vector.MetricL2Squared
 	config.Index.Operational.Capacity.MaxLiveVectors = 100
 	config.Index.Operational.Capacity.MaxStaleVectors = 100
 	config.Index.Operational.Ingestion.MaxChunksPerDocument = 10
@@ -74,7 +72,7 @@ func (exampleEmbedder) Embed(_ context.Context, texts []string) ([][]float32, er
 	result := make([][]float32, len(texts))
 	for i, text := range texts {
 		if text == "doc-a" || text == "query" {
-			result[i] = []float32{0, 0}
+			result[i] = []float32{0, 1}
 		} else {
 			result[i] = []float32{1, 0}
 		}

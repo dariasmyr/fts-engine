@@ -10,8 +10,8 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/internal/fsio"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/manifestcodec"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 func (d *lockedDirectory) verifyReusedSegment(ctx context.Context, candidate manifestcodec.SegmentRef) error {
@@ -42,10 +42,11 @@ func (d *lockedDirectory) writeSegment(ctx context.Context, index *hnsw.Index) (
 	if err := d.checkpoints.before(ctx, checkpointWriteVectors); err != nil {
 		return manifestcodec.SegmentRef{}, err
 	}
-	if index == nil || index.Vectors() == nil {
+	rows, ok := index.Vectors().(*vector.Float32Matrix)
+	if !ok || rows == nil {
 		return manifestcodec.SegmentRef{}, ErrCorrupt
 	}
-	vectorsRef, err := writeVectors(ctx, d.limits, filepath.Join(segmentTemp, storedVectorsFileName), index.Vectors())
+	vectorsRef, err := writeVectors(ctx, d.limits, filepath.Join(segmentTemp, storedVectorsFileName), rows)
 	if err != nil {
 		return manifestcodec.SegmentRef{}, err
 	}
@@ -112,10 +113,11 @@ func matchesSegment(ctx context.Context, limits Limits, checkpoints checkpoints,
 	if err := checkpoints.before(ctx, checkpointIdentityProbe); err != nil {
 		return false, err
 	}
-	if index == nil || index.Vectors() == nil {
+	rows, ok := index.Vectors().(*vector.Float32Matrix)
+	if !ok || rows == nil {
 		return false, ErrCorrupt
 	}
-	vectors, err := encodeVectors(ctx, limits, io.Discard, index.Vectors())
+	vectors, err := encodeVectors(ctx, limits, io.Discard, rows)
 	if err != nil || vectors != candidate.VectorsFile {
 		return false, mapFormatError(err)
 	}
@@ -133,8 +135,8 @@ func (d *lockedDirectory) verifyAndSyncExistingSegment(ctx context.Context, ref 
 	return fsio.SyncDirectory(d.layout.segments)
 }
 
-func encodeVectors(ctx context.Context, limits Limits, writer io.Writer, source *store.Dense) (manifestcodec.FileRef, error) {
-	metadata, err := store.Write(ctx, writer, source, limits.vectorFileLimits())
+func encodeVectors(ctx context.Context, limits Limits, writer io.Writer, source *vector.Float32Matrix) (manifestcodec.FileRef, error) {
+	metadata, err := vector.Write(ctx, writer, source, limits.vectorFileLimits())
 	return metadata.FileRef, err
 }
 
@@ -143,7 +145,7 @@ func encodeGraph(ctx context.Context, writer io.Writer, index *hnsw.Index, vecto
 	return metadata.FileRef, err
 }
 
-func writeVectors(ctx context.Context, limits Limits, path string, source *store.Dense) (manifestcodec.FileRef, error) {
+func writeVectors(ctx context.Context, limits Limits, path string, source *vector.Float32Matrix) (manifestcodec.FileRef, error) {
 
 	ref, err := writeFile(path, func(writer io.Writer) (manifestcodec.FileRef, error) {
 		return encodeVectors(ctx, limits, writer, source)

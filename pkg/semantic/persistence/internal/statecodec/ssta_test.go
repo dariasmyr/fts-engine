@@ -22,7 +22,6 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
@@ -153,6 +152,26 @@ func TestDecodeStateClassifiesCounts(t *testing.T) {
 	}
 }
 
+func TestStateMetricWireID(t *testing.T) {
+	limits := testStateLimits()
+	data, _, err := EncodeState(testIndexState(t), limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const offset = record.HeaderSize + stateIndexIDSize + record.Uint32Size
+	if data[offset] != 1 {
+		t.Fatalf("encoded metric = %d, want cosine wire ID 1", data[offset])
+	}
+	for _, invalid := range []byte{0, 255} {
+		data[offset] = invalid
+		body := data[:len(data)-record.ChecksumSize]
+		binary.LittleEndian.PutUint32(data[len(body):], crc32.ChecksumIEEE(body))
+		if _, err := DecodeState(data, limits); !errors.Is(err, record.ErrCorrupt) {
+			t.Fatalf("metric %d: DecodeState() error = %v, want ErrCorrupt", invalid, err)
+		}
+	}
+}
+
 func TestStateVersionAndLifecycleLimitsRoundTrip(t *testing.T) {
 	value := testIndexState(t)
 	limits := testStateLimits()
@@ -242,7 +261,7 @@ func TestStateWireLayoutIsReproducible(t *testing.T) {
 		t.Fatal("EncodeState produced different bytes for the same value")
 	}
 	const wantSize = 353
-	const wantHash = "e5676cfb9b0073eefc39315f60f38a2efc3bea242e6e44c6064d26716c52b76f"
+	const wantHash = "7007eceb9b04d7999f63a527ec180e6b6d92e156ebe2fe0c835534bf0521de26"
 	if got := len(first); got != wantSize {
 		t.Fatalf("encoded size = %d, want %d", got, wantSize)
 	}
@@ -360,8 +379,8 @@ func testIndexState(tb testing.TB) State {
 				ID: index.IndexID{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
 				Config: index.Config{
 					Dimensions: 2,
-					Metric:     vector.MetricL2Squared,
-					Build:      hnsw.BuildConfig{MaxNeighbors: 4, EfConstruction: 8, Seed: 99},
+
+					Build: hnsw.BuildConfig{MaxNeighbors: 4, EfConstruction: 8, Seed: 99},
 					Operational: index.OperationalLimits{
 						Capacity:       index.CapacityLimits{MaxLiveVectors: 8, MaxStaleVectors: 7, MaxSegments: 3},
 						Ingestion:      index.IngestionLimits{MaxChunksPerDocument: 2},

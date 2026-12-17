@@ -9,7 +9,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 type commitState struct {
@@ -18,8 +17,8 @@ type commitState struct {
 	locations locationTable
 }
 
-// Commit publishes the pending batch in memory. It performs no persistence
-// I/O itself. An optional BeforePublish callback may establish an external
+// Commit publishes the pending batch in memory. An optional BeforePublish
+// callback may establish an external
 // commit point. If it returns an error, the previous view remains searchable
 // and the batch stays pending for retry. Pass nil to commit without constructing a snapshot.
 //
@@ -61,7 +60,7 @@ func (i *Index) prepareCommitCandidate(ctx context.Context) (stateCandidate, err
 		state.segmentID,
 		state.pending.additions,
 		i.spec,
-		hnswConfig,
+		hnswConfig, i.config.Representation,
 	)
 	if err != nil {
 		return stateCandidate{}, err
@@ -159,30 +158,38 @@ func buildPendingSegment(
 	segmentID SegmentID,
 	pending []pendingVector,
 	spec vector.Spec,
-	config hnsw.Config,
+	config hnsw.Config, representation vector.Representation,
 ) (*segment, error) {
 	if len(pending) == 0 {
 		return nil, nil
 	}
-	mutable, err := store.NewMutable(spec.Dimensions(), spec.Metric(), len(pending))
-	if err != nil {
-		return nil, err
-	}
 	rows := make([]VectorRow, len(pending))
-	for n, item := range pending {
-		if err := contextcheck.PeriodicError(ctx, n); err != nil {
-			return nil, err
+	values := func(yield func(vector.Vector, error) bool) {
+		for n, item := range pending {
+			if err := contextcheck.PeriodicError(ctx, n); err != nil {
+				yield(vector.Vector{}, err)
+				return
+			}
+			if !yield(item.vector, nil) {
+				return
+			}
+			rows[n] = item.row
 		}
-		if err := mutable.Append(item.vector); err != nil {
-			return nil, err
-		}
-		rows[n] = item.row
 	}
-	store, err := mutable.Seal()
+	var matrix vector.Matrix
+	var err error
+	switch representation {
+	case vector.Float32:
+		matrix, err = vector.NewFloat32MatrixFromVectors(spec, len(rows), values)
+	case vector.Int8:
+		matrix, err = vector.NewInt8MatrixFromVectors(spec, len(rows), values)
+	default:
+		return nil, ErrInvalidConfig
+	}
 	if err != nil {
 		return nil, err
 	}
-	return buildSegment(ctx, segmentID, spec, store, rows, config)
+	return buildSegment(ctx, segmentID, spec, matrix, rows, config)
 }
 
 // buildCommittedView derives the next immutable view and location table from a

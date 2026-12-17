@@ -8,7 +8,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 func BenchmarkServiceCommit(b *testing.B) {
@@ -19,7 +18,7 @@ func BenchmarkServiceCommit(b *testing.B) {
 		encoder := &benchmarkEncoder{}
 		idx, err := index.New(index.Config{
 			Dimensions: 2,
-			Metric:     vector.MetricL2Squared,
+
 			Operational: index.OperationalLimits{
 				Capacity:  index.CapacityLimits{MaxLiveVectors: documents},
 				Ingestion: index.IngestionLimits{MaxChunksPerDocument: 1},

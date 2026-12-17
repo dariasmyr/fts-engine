@@ -8,7 +8,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/manifestcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/statecodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 // SaveOptions configures one save to a storage directory.
@@ -38,6 +38,9 @@ const VectorAccessHeap VectorAccess = 0
 
 // LoadOptions configures one Load operation.
 type LoadOptions struct {
+	// Representation selects the in-memory rows used to score the stored graph.
+	// Float32 is the default. Int8 quantizes SVEC during Load without rebuilding the graph.
+	Representation vector.Representation
 	// Reuse optionally records verified objects for subsequent saves.
 	Reuse *ReuseCache
 	// Limits bounds files and decoded data. Zero fields use DefaultLimits.
@@ -108,7 +111,7 @@ func DefaultLimits() Limits {
 		maxVectorCount--
 	}
 	return Limits{
-		MaxFileBytes: 512 << 20, MaxVectorBytes: math.MaxUint64 - store.FileOverhead, MaxGraphBytes: 512 << 20,
+		MaxFileBytes: 512 << 20, MaxVectorBytes: math.MaxUint64 - vector.FileOverhead, MaxGraphBytes: 512 << 20,
 		MaxGraphLinks: math.MaxUint64, MaxLoadBytes: 1 << 30, MaxEfSearch: maxWireInt,
 		MaxVisitLimit: maxWireInt, MaxDimensions: maxWireInt, MaxVectors: maxVectorCount,
 		MaxDocuments: maxWireInt, MaxStringBytes: maxWireInt,
@@ -155,7 +158,7 @@ func defaultIfZero[T comparable](value, fallback T) T {
 
 func validateLimits(limits Limits) error {
 	if limits.MaxFileBytes == 0 || limits.MaxFileBytes >= math.MaxInt64 ||
-		limits.MaxVectorBytes == 0 || limits.MaxVectorBytes > math.MaxUint64-store.FileOverhead ||
+		limits.MaxVectorBytes == 0 || limits.MaxVectorBytes > math.MaxUint64-vector.FileOverhead ||
 		limits.MaxGraphBytes == 0 || limits.MaxGraphBytes >= math.MaxInt64 || limits.MaxGraphLinks == 0 ||
 		limits.MaxLoadBytes < limits.MaxFileBytes || limits.MaxLoadBytes >= math.MaxInt64 ||
 		limits.MaxEfSearch <= 0 || limits.MaxVisitLimit <= 0 || limits.MaxDimensions <= 0 ||
@@ -194,15 +197,15 @@ func (limits Limits) stateConfig() statecodec.Config {
 	}
 }
 
-func (limits Limits) vectorFileLimits() store.FileLimits {
-	return store.FileLimits{
+func (limits Limits) vectorFileLimits() vector.FileLimits {
+	return vector.FileLimits{
 		MaxVectorBytes: limits.MaxVectorBytes, MaxVectors: limits.MaxVectors,
 		MaxDimensions: limits.MaxDimensions,
 	}
 }
 
 func (limits Limits) maxVectorFileBytes() uint64 {
-	return min(limits.MaxFileBytes, limits.MaxVectorBytes+store.FileOverhead)
+	return min(limits.MaxFileBytes, limits.MaxVectorBytes+vector.FileOverhead)
 }
 
 func (limits Limits) maxGraphFileBytes() uint64 {

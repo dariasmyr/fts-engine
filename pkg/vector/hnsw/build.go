@@ -6,14 +6,13 @@ import (
 	"math"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 // Build constructs an immutable HNSW index over vector rows in stable ordinal
 // order 0..vectors.Len()-1. The index retains vectors for searching.
 func Build(
 	ctx context.Context,
-	vectors *store.Dense,
+	vectors vector.Matrix,
 	config Config,
 ) (*Index, error) {
 	if ctx == nil {
@@ -35,15 +34,11 @@ func Build(
 	}
 
 	vectorCount := vectors.Len()
-	if uint64(vectorCount) >= math.MaxUint32 {
-		return nil, ErrInvalidSource
-	}
-	components, ok := checkedMultiply(uint64(vectorCount), uint64(spec.Dimensions()))
-	if !ok || components > uint64(math.MaxInt) {
+	if uint64(vectorCount) >= math.MaxUint32 || vectorCount > math.MaxInt/spec.Dimensions() {
 		return nil, ErrInvalidSource
 	}
 
-	buildState := newBuildState(config.Build, spec, vectors, vectorCount)
+	buildState := newBuildState(config.Build, vectors)
 
 	for row := range vectorCount {
 		if err := ctx.Err(); err != nil {
@@ -55,11 +50,4 @@ func Build(
 	}
 
 	return buildState.finish(ctx, config)
-}
-
-func checkedMultiply(a, b uint64) (uint64, bool) {
-	if a != 0 && b > math.MaxUint64/a {
-		return 0, false
-	}
-	return a * b, true
 }

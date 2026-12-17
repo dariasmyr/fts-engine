@@ -14,7 +14,6 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 type serviceTestEncoder struct {
@@ -274,7 +273,7 @@ func TestServiceCommitPreservesPendingOnCallbackFailure(t *testing.T) {
 func serviceTestConfig() index.Config {
 	return index.Config{
 		Dimensions: 2,
-		Metric:     vector.MetricCosine,
+
 		Operational: index.OperationalLimits{
 			Capacity:  index.CapacityLimits{MaxLiveVectors: 8},
 			Ingestion: index.IngestionLimits{MaxChunksPerDocument: 2},
@@ -326,7 +325,6 @@ func TestNewAcceptsCompleteConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config.Index.Metric = vector.MetricL2Squared
 	config.Pipeline.Chunking = chunk.Config{TargetBytes: 32, MaxBytes: 48, OverlapBytes: 4}
 	config.Index.Operational.Capacity.MaxLiveVectors = 256
 	config.Index.Operational.Capacity.MaxStaleVectors = 256
@@ -526,7 +524,6 @@ func TestNewRejectsInvalidConfig(t *testing.T) {
 		name   string
 		mutate func(*Config)
 	}{
-		{name: "invalid metric", mutate: func(c *Config) { c.Index.Metric = 255 }},
 		{name: "invalid indexed vectors", mutate: func(c *Config) { c.Index.Operational.Capacity.MaxLiveVectors = 0 }},
 		{name: "invalid document chunks", mutate: func(c *Config) { c.Index.Operational.Ingestion.MaxChunksPerDocument = 0 }},
 		{name: "invalid search config", mutate: func(c *Config) { c.Index.Operational.Search = index.SearchLimits{} }},

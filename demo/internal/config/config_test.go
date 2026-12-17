@@ -39,6 +39,9 @@ func TestLoadReadsSemanticSearchConfig(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	data := []byte(`semantic:
+  build:
+    max_neighbors: 24
+    ef_construction: 160
   search:
     ef_search: 12
     candidate_chunks: 18
@@ -52,6 +55,9 @@ func TestLoadReadsSemanticSearchConfig(t *testing.T) {
 		t.Fatalf("Load() error = %v", err)
 	}
 	want := SemanticSearchConfig{EfSearch: 12, CandidateChunks: 18}
+	if cfg.Semantic.Build != (SemanticBuildConfig{MaxNeighbors: 24, EfConstruction: 160}) {
+		t.Fatalf("unexpected semantic build settings: %+v", cfg.Semantic.Build)
+	}
 	if cfg.Semantic.Search != want {
 		t.Fatalf("Semantic.Search = %+v, want %+v", cfg.Semantic.Search, want)
 	}
@@ -74,6 +80,26 @@ func TestLoadReadsMaxDocuments(t *testing.T) {
 	}
 }
 
+func TestSemanticHNSWProfiles(t *testing.T) {
+	for file, ef := range map[string]int{
+		"config_local_example.yaml": 96,
+		"config_high_recall.yaml":   200,
+	} {
+		t.Run(file, func(t *testing.T) {
+			path := filepath.Join("..", "..", "config", file)
+			cfg, source, err := Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantBuild := SemanticBuildConfig{MaxNeighbors: 16, EfConstruction: 128}
+			wantSearch := SemanticSearchConfig{EfSearch: ef, CandidateChunks: 20}
+			if source != path || !cfg.Semantic.Enabled || cfg.Semantic.Build != wantBuild || cfg.Semantic.Search != wantSearch {
+				t.Fatalf("profile %s: source=%s build=%+v search=%+v", file, source, cfg.Semantic.Build, cfg.Semantic.Search)
+			}
+		})
+	}
+}
+
 func TestValidateConfigAppliesFallbacksFromDefaultConfig(t *testing.T) {
 	cfg := defaultConfig()
 	cfg.Env = ""
@@ -92,6 +118,8 @@ func TestValidateConfigAppliesFallbacksFromDefaultConfig(t *testing.T) {
 	cfg.Semantic.Workers = 0
 	cfg.Semantic.CheckpointDocuments = 0
 	cfg.Semantic.MaxLiveVectors = 0
+	cfg.Semantic.Build = SemanticBuildConfig{}
+	cfg.Semantic.Search = SemanticSearchConfig{}
 	cfg.Semantic.Ollama = SemanticOllamaConfig{}
 	cfg.Semantic.Persistence.Path = ""
 	cfg.Semantic.Persistence.MaxFileBytes = 0

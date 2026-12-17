@@ -2,10 +2,10 @@ package hnsw
 
 import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
-func newCanonicalTestDense(dimensions int, metric vector.Metric, values []float32) (*store.Dense, error) {
+func newCanonicalTestDense(spec vector.Spec, values []float32) (*vector.Float32Matrix, error) {
+	dimensions := spec.Dimensions()
 	if dimensions <= 0 || len(values)%dimensions != 0 {
 		return nil, vector.ErrDimensionMismatch
 	}
@@ -14,5 +14,5 @@ func newCanonicalTestDense(dimensions int, metric vector.Metric, values []float3
 		start := row * dimensions
 		rows[row] = values[start : start+dimensions]
 	}
-	return store.New(dimensions, metric, rows)
+	return vector.NewFloat32Matrix(spec, rows)
 }

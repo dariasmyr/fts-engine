@@ -7,7 +7,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 // This example uses index.Index directly. The caller owns chunking and
@@ -16,7 +15,7 @@ func main() {
 	ctx := context.Background()
 	idx, err := index.New(index.Config{
 		Dimensions: 2,
-		Metric:     vector.MetricCosine,
+
 		Operational: index.OperationalLimits{
 			Capacity:  index.CapacityLimits{MaxLiveVectors: 100, MaxStaleVectors: 100},
 			Ingestion: index.IngestionLimits{MaxChunksPerDocument: 10},

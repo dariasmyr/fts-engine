@@ -6,17 +6,16 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 func TestGraphStats(t *testing.T) {
 	t.Parallel()
 
-	spec, err := vector.NewSpec(2, vector.MetricL2Squared)
+	spec, err := vector.NewSpec(2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	vectors, err := store.New(spec.Dimensions(), spec.Metric(), [][]float32{{0, 0}, {1, 0}, {3, 0}, {10, 0}})
+	vectors, err := vector.NewFloat32Matrix(spec, [][]float32{{0, 1}, {1, 1}, {3, 1}, {10, 1}})
 	if err != nil {
 		t.Fatal(err)
 	}

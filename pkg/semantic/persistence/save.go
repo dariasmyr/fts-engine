@@ -12,6 +12,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/manifestcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/statecodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 // Save writes the committed index to dst as a new generation. It rejects
@@ -287,6 +288,9 @@ func prepareState(
 	limits Limits,
 ) (statecodec.PreparedState, error) {
 	metadata := snapshot.Metadata()
+	if metadata.Config.Representation != vector.Float32 {
+		return statecodec.PreparedState{}, fmt.Errorf("%w: Int8 generation persistence is not supported", ErrUnsupportedVersion)
+	}
 	record := statecodec.State{IndexMetadata: metadata, Pipeline: pipeline}
 	// Check the domain even for a candidate supplied directly to the private
 	// write helper. The SSTA codec enforces separate external budgets.

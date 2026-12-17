@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 func TestRepairLevel0ConnectivityLeavesConnectedGraphUnchanged(t *testing.T) {
@@ -67,7 +66,7 @@ func TestStandardConstructionRepairsOnlyObservedDisconnection(t *testing.T) {
 	t.Parallel()
 
 	const vectorCount = 2048
-	spec, err := vector.NewSpec(2, vector.MetricL2Squared)
+	spec, err := vector.NewSpec(2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,15 +74,13 @@ func TestStandardConstructionRepairsOnlyObservedDisconnection(t *testing.T) {
 	for i := range rows {
 		rows[i] = []float32{1, 1}
 	}
-	dense, err := store.New(spec.Dimensions(), spec.Metric(), rows)
+	dense, err := vector.NewFloat32Matrix(spec, rows)
 	if err != nil {
 		t.Fatal(err)
 	}
 	b := newBuildState(
 		BuildConfig{MaxNeighbors: 2, EfConstruction: 16, Seed: 1},
-		spec,
 		dense,
-		vectorCount,
 	)
 	for range vectorCount {
 		if err := b.addNextNode(t.Context()); err != nil {
@@ -253,7 +250,7 @@ func TestLevel0ConnectivityHonorsCanceledContext(t *testing.T) {
 func TestBuildHandlesEmptyAndSingleNodeConnectivity(t *testing.T) {
 	t.Parallel()
 
-	spec, err := vector.NewSpec(1, vector.MetricL2Squared)
+	spec, err := vector.NewSpec(1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +259,7 @@ func TestBuildHandlesEmptyAndSingleNodeConnectivity(t *testing.T) {
 		Search: SearchConfig{EfSearch: 4, VisitLimit: 4},
 	}
 	for _, values := range [][]float32{nil, {1}} {
-		store, err := newCanonicalTestDense(spec.Dimensions(), spec.Metric(), values)
+		store, err := newCanonicalTestDense(spec, values)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -283,19 +280,21 @@ func newConnectivityTestBuilder(
 	maxNeighbors int,
 ) *buildState {
 	t.Helper()
-	spec, err := vector.NewSpec(1, vector.MetricL2Squared)
+	spec, err := vector.NewSpec(2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dense, err := newCanonicalTestDense(spec.Dimensions(), spec.Metric(), values)
+	rows := make([][]float32, len(values))
+	for i, slope := range values {
+		rows[i] = []float32{1, slope}
+	}
+	dense, err := vector.NewFloat32Matrix(spec, rows)
 	if err != nil {
 		t.Fatal(err)
 	}
 	b := newBuildState(
 		BuildConfig{MaxNeighbors: maxNeighbors, EfConstruction: max(1, maxNeighbors), Seed: 1},
-		spec,
 		dense,
-		len(values),
 	)
 	for owner, nodeLinks := range links {
 		b.graph.nodes = append(b.graph.nodes, mutableNode{

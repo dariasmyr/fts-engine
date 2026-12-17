@@ -2,6 +2,9 @@
 
 Cross-engine benchmark suite for `fts-engine`, `bleve`, and `bluge`.
 
+For the production Float32/Int8 HNSW corpus regression suite, see
+[scalar-baseline](scalar-baseline/README.md).
+
 This module is the repository benchmark layer under `benchmarks/`.
 
 It is intended to run inside the repository root workspace defined by `../go.work`. Its `go.mod` also keeps a local `replace ../` fallback so module-local commands keep resolving the root library module.
@@ -34,6 +37,21 @@ Output:
 `results/` contains local benchmark artifacts and is ignored by git. Keep
 summaries in documentation or PR descriptions; attach raw output separately as
 a review or CI artifact when needed.
+
+## Cosine vector search
+
+From `benchmarks/`, compare HNSW results against exhaustive Float32 cosine search
+on a deterministic synthetic corpus with held-out queries:
+
+```bash
+go run ./cmd/vector-search -datasets=clustered \
+  -dimensions=32 -vectors=1000 -queries=20 -k=10 \
+  -max-neighbors=8 -ef-construction=64 -ef-search=32,64 -build-seeds=1
+```
+
+Both paths use cosine distance and normalize
+nonzero vectors before scoring. The report includes recall against the exact
+neighbors for each search configuration.
 
 ## Candidate Traversal Regression Runs
 

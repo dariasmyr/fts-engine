@@ -2,6 +2,7 @@ package index
 
 import (
 	"context"
+	"iter"
 	"slices"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
@@ -17,8 +18,22 @@ type SegmentSnapshot struct {
 
 // Snapshot represents a committed revision or a candidate awaiting publication.
 type Snapshot struct {
-	Revision Revision
-	Segments []SegmentSnapshot
+	Revision  Revision
+	Segments  []SegmentSnapshot
+	additions []pendingVector
+}
+
+// AddedVectors yields the prepared vectors of a pending Int8 commit, before
+// quantization. It is empty on standalone snapshots and compact-only candidates.
+// Consumers needing exact vectors after publication must capture them here.
+func (s Snapshot) AddedVectors() iter.Seq2[VectorID, vector.Vector] {
+	return func(yield func(VectorID, vector.Vector) bool) {
+		for _, p := range s.additions {
+			if !yield(p.row.VectorID, p.vector) {
+				return
+			}
+		}
+	}
 }
 
 // Metadata projects the snapshot for metadata-only codecs. The projection
@@ -38,7 +53,11 @@ func (i *Index) snapshotCandidate(
 	preconditions := candidate.preconditions
 	revision := Revision{ID: i.id, Config: i.config, IndexVersion: preconditions.version,
 		MaxAllocatedVectorID: preconditions.maxAllocatedVectorID, NextSegmentID: candidate.nextSegmentID}
-	return snapshotRevision(ctx, revision, candidate.view)
+	s, err := snapshotRevision(ctx, revision, candidate.view)
+	if err == nil && candidate.resetPending && i.config.Representation == vector.Int8 {
+		s.additions = slices.Clone(i.pending.additions)
+	}
+	return s, err
 }
 
 // Snapshot returns the committed state, rejecting pending mutations. Physical
@@ -104,7 +123,7 @@ func Restore(ctx context.Context, snapshot Snapshot) (*Index, error) {
 		return nil, err
 	}
 	config := metadata.Config
-	spec, err := vector.NewSpec(config.Dimensions, config.Metric)
+	spec, err := vector.NewSpec(config.Dimensions)
 	if err != nil {
 		return nil, ErrInvalidConfig
 	}
@@ -114,7 +133,7 @@ func Restore(ctx context.Context, snapshot Snapshot) (*Index, error) {
 			return nil, err
 		}
 		index := persisted.Index
-		if err := validateSegmentCompatibility(index, spec, config.Build, len(persisted.Rows)); err != nil {
+		if err := ValidateSegmentCompatibility(index, config, len(persisted.Rows)); err != nil {
 			return nil, err
 		}
 		liveness, err := ordinalset.FromWords(uint32(len(persisted.Rows)), persisted.LivenessWords)
@@ -145,7 +164,7 @@ func Restore(ctx context.Context, snapshot Snapshot) (*Index, error) {
 	}
 
 	return &Index{
-		writerGate:         make(chan struct{}, 1),
+		writerGate:           make(chan struct{}, 1),
 		id:                   metadata.ID,
 		config:               config,
 		spec:                 spec,

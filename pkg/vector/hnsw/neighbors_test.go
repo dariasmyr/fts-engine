@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 func TestNeighborSelectionUsesFallbackOnlyForDirectLinks(t *testing.T) {
@@ -54,7 +53,7 @@ func TestIncrementalNeighborSelectionMatchesFullRecomputation(t *testing.T) {
 	}{
 		{
 			name:   "verified candidates and new candidate",
-			values: [][]float32{{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}, {2, 0}},
+			values: [][]float32{{1, 0, 0}, {1, 1, 0}, {1, -1, 0}, {1, 0, 1}, {1, 0, -1}, {1, 2, 0}},
 			candidates: []candidate{
 				{node: 1, verified: true},
 				{node: 2, verified: true},
@@ -66,7 +65,7 @@ func TestIncrementalNeighborSelectionMatchesFullRecomputation(t *testing.T) {
 		},
 		{
 			name:   "fallback candidates stay unverified",
-			values: [][]float32{{0}, {1}, {2}, {3}, {4}, {5}},
+			values: [][]float32{{1, 0}, {1, 1}, {1, 2}, {1, 3}, {1, 4}, {1, 5}},
 			candidates: []candidate{
 				{node: 1, verified: true},
 				{node: 2},
@@ -79,7 +78,7 @@ func TestIncrementalNeighborSelectionMatchesFullRecomputation(t *testing.T) {
 		},
 		{
 			name:   "duplicate candidate invalidates reuse",
-			values: [][]float32{{0}, {1}, {2}, {3}},
+			values: [][]float32{{1, 0}, {1, 1}, {1, 2}, {1, 3}},
 			candidates: []candidate{
 				{node: 1, verified: true},
 				{node: 1},
@@ -90,7 +89,7 @@ func TestIncrementalNeighborSelectionMatchesFullRecomputation(t *testing.T) {
 		},
 		{
 			name:   "equal target distances keep ordinal tie breaking",
-			values: [][]float32{{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 0}},
+			values: [][]float32{{1, 0, 0}, {1, 1, 0}, {1, -1, 0}, {1, 0, 1}, {1, 0, -1}, {1, 1, 0}},
 			candidates: []candidate{
 				{node: 4, verified: true},
 				{node: 3, verified: true},
@@ -142,7 +141,7 @@ func TestIncrementalNeighborSelectionSkipsConfirmedPairs(t *testing.T) {
 
 	b := newNeighborSelectionTestBuilder(
 		t,
-		[][]float32{{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}, {2, 0}},
+		[][]float32{{1, 0, 0}, {1, 1, 0}, {1, -1, 0}, {1, 0, 1}, {1, 0, -1}, {1, 2, 0}},
 		4,
 	)
 	candidates := []candidate{
@@ -177,7 +176,7 @@ func TestNeighborSelectionReusesProvidedAndScratchBuffers(t *testing.T) {
 
 	b := newNeighborSelectionTestBuilder(
 		t,
-		[][]float32{{0}, {1}, {2}, {3}, {4}, {5}},
+		[][]float32{{1, 0}, {1, 1}, {1, 2}, {1, 3}, {1, 4}, {1, 5}},
 		2,
 	)
 	candidates := []candidate{
@@ -252,7 +251,7 @@ func TestAddReverseLinkPreallocatesAndReusesLevelCapacity(t *testing.T) {
 func TestVerifiedLinkBitsSupportUpperLevelsAndLargeDegrees(t *testing.T) {
 	t.Parallel()
 
-	b := newNeighborSelectionTestBuilder(t, [][]float32{{0}}, 65)
+	b := newNeighborSelectionTestBuilder(t, [][]float32{{1, 0}}, 65)
 	b.graph.nodes[0].level = 1
 	b.graph.nodes[0].links = make([][]buildNeighbor, 2)
 	b.setVerifiedPrefix(0, 0, 130)
@@ -280,19 +279,17 @@ func newNeighborSelectionTestBuilder(t testing.TB, values [][]float32, maxNeighb
 	if len(values) == 0 {
 		t.Fatal("neighbor selection test requires a target vector")
 	}
-	spec, err := vector.NewSpec(len(values[0]), vector.MetricL2Squared)
+	spec, err := vector.NewSpec(len(values[0]))
 	if err != nil {
 		t.Fatal(err)
 	}
-	dense, err := store.New(spec.Dimensions(), spec.Metric(), values)
+	dense, err := vector.NewFloat32Matrix(spec, values)
 	if err != nil {
 		t.Fatal(err)
 	}
 	b := newBuildState(
 		BuildConfig{MaxNeighbors: maxNeighbors, EfConstruction: maxNeighbors, Seed: 1},
-		spec,
 		dense,
-		len(values),
 	)
 	for _, value := range values {
 		if len(value) != spec.Dimensions() {

@@ -37,8 +37,8 @@ func TestDifferentialRecallAgainstExactSearcherUsingPublicAPIs(t *testing.T) {
 			values[row][dimension] = rng.Float32()*2 - 1
 		}
 	}
-	searcher := benchmarkExactSearcher(t, values, vector.MetricL2Squared)
-	reader := benchmarkBuild(t, searcher.Store(), dimensions, rows, vector.MetricL2Squared)
+	searcher := benchmarkExactSearcher(t, values)
+	reader := benchmarkBuild(t, searcher.Store())
 	var totalRecall float64
 	for range 20 {
 		query := make([]float32, dimensions)

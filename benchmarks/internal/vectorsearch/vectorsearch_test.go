@@ -128,12 +128,12 @@ func TestDocumentRecallAndCardinality(t *testing.T) {
 }
 
 func TestExactTruthGroupsOverAllEligibleChunks(t *testing.T) {
-	searcher, err := exact.New([][]float32{{0}, {0.1}, {0.2}, {0.3}, {0.4}}, 1, vector.MetricL2Squared, 5)
+	searcher, err := exact.New([][]float32{{1, 0}, {2, 1}, {1, 1}, {1, 2}, {0, 1}}, 2, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
 	config := Config{K: 3, ChunksPerDocument: 2, FilterSelectivities: []float64{1}, FilterSeed: 1}
-	truth, err := exactTruthSweeps(context.Background(), searcher, [][]float32{{0}}, config)
+	truth, err := exactTruthSweeps(context.Background(), searcher, [][]float32{{1, 0}}, config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestPercentileNearestRankWithoutMutatingInput(t *testing.T) {
 
 func TestReportJSON(t *testing.T) {
 	report := Report{SchemaVersion: SchemaVersion, Benchmark: BenchmarkName, Runs: []RunReport{{
-		Dataset:      DatasetReport{Kind: DatasetUniform, Hash: "abc", Metric: "l2_squared", Dimensions: 4, VectorCount: 8, QueryCount: 2},
+		Dataset:      DatasetReport{Kind: DatasetUniform, Hash: "abc", Metric: "cosine", Dimensions: 4, VectorCount: 8, QueryCount: 2},
 		StorageStats: StorageStatsReport{GraphFileBytes: 123},
 		Request: RequestParameters{K: 2, ConfiguredEfSearch: 1, AppliedEfSearch: 2, VisitLimit: 8,
 			ResultFilter: FilterParametersReport{RequestedSelectivity: 1, EffectiveSelectivity: 1, EligibleOrdinals: 8, Method: "all_ordinals"}},
@@ -190,7 +190,7 @@ func TestReportJSON(t *testing.T) {
 
 func TestTableDisplaysSubPercentSelectivity(t *testing.T) {
 	report := Report{Runs: []RunReport{{
-		Dataset: DatasetReport{Kind: DatasetUniform, Metric: "l2_squared"},
+		Dataset: DatasetReport{Kind: DatasetUniform, Metric: "cosine"},
 		Request: RequestParameters{ResultFilter: FilterParametersReport{EffectiveSelectivity: 0.001}},
 	}}}
 	var output bytes.Buffer
@@ -205,7 +205,6 @@ func TestTableDisplaysSubPercentSelectivity(t *testing.T) {
 func TestSmokeRunner(t *testing.T) {
 	config := Config{
 		DatasetKinds:        []DatasetKind{DatasetUniform, DatasetClustered, DatasetDuplicate},
-		Metrics:             []vector.Metric{vector.MetricL2Squared},
 		Dimensions:          4,
 		VectorCount:         32,
 		QueryCount:          5,
@@ -233,7 +232,7 @@ func TestSmokeRunner(t *testing.T) {
 	if len(report.Runs) != wantRuns {
 		t.Fatalf("runs = %d, want %d", len(report.Runs), wantRuns)
 	}
-	wantBuilds := len(config.DatasetKinds) * len(config.Metrics) * len(config.MaxNeighbors) * len(config.EfConstruction) * len(config.BuildSeeds)
+	wantBuilds := len(config.DatasetKinds) * len(config.MaxNeighbors) * len(config.EfConstruction) * len(config.BuildSeeds)
 	if len(progress) != wantBuilds {
 		t.Fatalf("progress callbacks = %d, want %d", len(progress), wantBuilds)
 	}
@@ -285,7 +284,6 @@ func TestSmokeRunner(t *testing.T) {
 func TestRunReusesDiagnosticsWithoutAliasingReportSlices(t *testing.T) {
 	config := Config{
 		DatasetKinds:        []DatasetKind{DatasetUniform},
-		Metrics:             []vector.Metric{vector.MetricL2Squared},
 		Dimensions:          4,
 		VectorCount:         32,
 		QueryCount:          3,
@@ -337,7 +335,6 @@ func equalGraphStats(a, b GraphStatsReport) bool {
 func TestQualityGateSmokeRunner(t *testing.T) {
 	config := Config{
 		DatasetKinds:        []DatasetKind{DatasetUniform, DatasetClustered, DatasetDuplicate},
-		Metrics:             []vector.Metric{vector.MetricL2Squared, vector.MetricCosine},
 		Dimensions:          4,
 		VectorCount:         64,
 		QueryCount:          8,
@@ -357,18 +354,16 @@ func TestQualityGateSmokeRunner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gates := make([]QualityGate, 0, len(config.DatasetKinds)*len(config.Metrics))
+	gates := make([]QualityGate, 0, len(config.DatasetKinds))
 	for _, dataset := range config.DatasetKinds {
-		for _, metric := range config.Metrics {
-			gates = append(gates, QualityGate{
-				Dataset: dataset, Metric: metric.String(), AppliedEfSearch: 64,
-				MinRecallAtK: 0.90, MinDocumentRecallAtK: 0.90, RequireComplete: true,
-			})
-		}
+		gates = append(gates, QualityGate{
+			Dataset: dataset, AppliedEfSearch: 64,
+			MinRecallAtK: 0.90, MinDocumentRecallAtK: 0.90, RequireComplete: true,
+		})
 	}
 	if failures := CheckQualityGates(report, gates); len(failures) != 0 {
 		for _, failure := range failures {
-			t.Errorf("quality gate failed dataset=%s metric=%s ef=%d metric=%s got=%v expected=%v", failure.Run.Dataset.Kind, failure.Run.Dataset.Metric, failure.Run.Request.AppliedEfSearch, failure.Metric, failure.Got, failure.Expected)
+			t.Errorf("quality gate failed dataset=%s ef=%d metric=%s got=%v expected=%v", failure.Run.Dataset.Kind, failure.Run.Request.AppliedEfSearch, failure.Metric, failure.Got, failure.Expected)
 		}
 	}
 }
@@ -378,7 +373,7 @@ func TestBuildTimingSeparatesProgressCallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	searcher, err := exact.New(dataset.Vectors, 2, vector.MetricL2Squared, 1)
+	searcher, err := exact.New(dataset.Vectors, 2, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

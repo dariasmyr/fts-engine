@@ -8,13 +8,12 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw/internal/graphcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/hnswgraph"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 // Index is an immutable HNSW graph paired with its authoritative vector store.
 type Index struct {
 	graph          *hnswgraph.Graph
-	vectors        *store.Dense
+	vectors        vector.Matrix
 	searchDefaults SearchConfig
 	workspacePool  *searchWorkspacePool
 }
@@ -23,17 +22,18 @@ type Index struct {
 // remains comparable after GC without retaining either allocation.
 type Identity struct {
 	graph weak.Pointer[hnswgraph.Graph]
-	rows  store.Identity
+	rows  vector.Identity
 }
 
 func (i *Index) Identity() Identity {
 	if i == nil {
 		return Identity{}
 	}
-	return Identity{weak.Make(i.graph), i.vectors.Identity()}
+	rows, _ := i.vectors.(*vector.Float32Matrix)
+	return Identity{weak.Make(i.graph), rows.Identity()}
 }
 
-func newIndex(graph *hnswgraph.Graph, vectors *store.Dense, config Config) (*Index, error) {
+func newIndex(graph *hnswgraph.Graph, vectors vector.Matrix, config Config) (*Index, error) {
 	if graph == nil || vectors == nil || vectors.Len() != graph.Len() || vectors.Spec() != graph.Spec() {
 		return nil, ErrInvalidSource
 	}
@@ -53,7 +53,7 @@ func (i *Index) Stats() Stats {
 	if i == nil {
 		return Stats{}
 	}
-	return statsFromGraph(i.graph)
+	return Stats(i.graph.Stats())
 }
 
 // BuildInfo returns the graph construction identity and parameters.
@@ -61,11 +61,11 @@ func (i *Index) BuildInfo() BuildInfo {
 	if i == nil {
 		return BuildInfo{}
 	}
-	return buildInfoFromInternal(i.graph.BuildInfo())
+	return BuildInfo(i.graph.BuildInfo())
 }
 
 // Vectors returns the immutable in-memory vector store retained by the index.
-func (i *Index) Vectors() *store.Dense {
+func (i *Index) Vectors() vector.Matrix {
 	if i == nil {
 		return nil
 	}
@@ -76,14 +76,14 @@ func (i *Index) Search(ctx context.Context, query []float32, k int, config Query
 	return search(ctx, i, query, nil, k, config)
 }
 
-func (i *Index) PrepareQuery(query []float32) (vector.Value, error) {
+func (i *Index) PrepareQuery(query []float32) (vector.Vector, error) {
 	if i == nil {
-		return vector.Value{}, errInvalidGraph
+		return vector.Vector{}, errInvalidGraph
 	}
 	return i.vectors.Spec().Prepare(query)
 }
 
-func (i *Index) SearchValue(ctx context.Context, query vector.Value, k int, config QueryConfig) (SearchResult, error) {
+func (i *Index) SearchVector(ctx context.Context, query vector.Vector, k int, config QueryConfig) (SearchResult, error) {
 	return search(ctx, i, nil, &query, k, config)
 }
 
@@ -101,20 +101,6 @@ func (i *Index) Dimensions() int {
 	return i.vectors.Spec().Dimensions()
 }
 
-func (i *Index) Metric() vector.Metric {
-	if i == nil {
-		return 0
-	}
-	return i.vectors.Spec().Metric()
-}
-
-func (i *Index) Normalization() vector.Normalization {
-	if i == nil {
-		return 0
-	}
-	return i.vectors.Spec().Normalization()
-}
-
 // Diagnostics returns aggregate topology and storage information without
 // exposing the packed graph representation.
 func (i *Index) Diagnostics() Diagnostics {
@@ -130,8 +116,8 @@ func (i *Index) Diagnostics() Diagnostics {
 	upperLinks := graph.UpperNeighbors()
 
 	diagnostics := Diagnostics{
-		Build:    buildInfoFromInternal(graph.BuildInfo()),
-		Graph:    statsFromGraph(graph),
+		Build:    i.BuildInfo(),
+		Graph:    i.Stats(),
 		MaxLevel: -1,
 	}
 	entry, hasEntry := graph.Entry()
@@ -179,7 +165,9 @@ func (i *Index) Diagnostics() Diagnostics {
 		}
 	}
 	diagnostics.UnreachableNodes = levels.Len() - diagnostics.ReachableNodes
-	diagnostics.VectorBytes = uint64(i.Len()) * uint64(i.Dimensions()) * 4
+	if sized, ok := i.vectors.(interface{ VectorBytes() uint64 }); ok {
+		diagnostics.VectorBytes = sized.VectorBytes()
+	}
 	diagnostics.NodeMetadataBytes = uint64(levels.Len())
 	diagnostics.OffsetBytes = uint64(level0Offsets.Len()+upperNodeOffsets.Len()+upperLinkOffsets.Len()) * 4
 	diagnostics.LinkBytes = uint64(level0Links.Len()+upperLinks.Len()) * 4

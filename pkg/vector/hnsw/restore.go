@@ -5,10 +5,9 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/hnswgraph"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
-// Restore validates packed graph data and creates an immutable search index
+// restore validates packed graph data and creates an immutable search index
 // paired with its authoritative vector matrix. On success it takes ownership
 // of all supplied slices; callers must not access or mutate them afterward.
 func restore(
@@ -22,7 +21,7 @@ func restore(
 	upperNodeOffsets []uint32,
 	upperLinkOffsets []uint32,
 	upperNeighbors []uint32,
-	vectors *store.Dense,
+	vectors vector.Matrix,
 	config Config,
 ) (*Index, error) {
 	if ctx == nil {
@@ -37,7 +36,7 @@ func restore(
 	graph, err := hnswgraph.New(
 		ctx,
 		vectors.Spec(),
-		toInternalBuildInfo(buildInfo),
+		hnswgraph.BuildInfo(buildInfo),
 		entry,
 		hasEntry,
 		levels,

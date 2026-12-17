@@ -3,6 +3,7 @@ package persistence
 import (
 	"context"
 	"errors"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"math"
 	"os"
 	"path/filepath"
@@ -20,7 +21,7 @@ func TestSaveRejectsIndependentIndexLineage(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	first := newTestIndex(t)
-	addTestSegmentWithVector(t, ctx, first, []float32{1, 2})
+	addTestSegmentWithVector(t, ctx, first, []float32{1, 0})
 	generation := saveTestGenerations(t, ctx, root, first, 1)[0]
 
 	second := newTestIndex(t)
@@ -42,11 +43,11 @@ func TestSaveRejectsIndependentIndexLineage(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := make([]float32, 2)
-	if err := snapshot.Segments[0].Index.Vectors().ReadInto(ctx, 0, got); err != nil {
+	if err := snapshot.Segments[0].Index.Vectors().(*vector.Float32Matrix).ReadInto(ctx, 0, got); err != nil {
 		t.Fatal(err)
 	}
-	if got[0] != 1 || got[1] != 2 {
-		t.Fatalf("loaded vector = %v, want [1 2]", got)
+	if got[0] != 1 || got[1] != 0 {
+		t.Fatalf("loaded vector = %v, want [1 0]", got)
 	}
 }
 

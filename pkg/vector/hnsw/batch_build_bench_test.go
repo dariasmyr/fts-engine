@@ -3,8 +3,6 @@ package hnsw
 import (
 	"context"
 	"testing"
-
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 func BenchmarkBuildDenseCosineBatchLarge(b *testing.B) {
@@ -12,7 +10,7 @@ func BenchmarkBuildDenseCosineBatchLarge(b *testing.B) {
 		rows       = 10_000
 		dimensions = 768
 	)
-	source := newBuildBenchmarkStoreForMetric(b, rows, dimensions, vector.MetricCosine)
+	source := newBuildBenchmarkStore(b, rows, dimensions)
 	config := Config{
 		Build:  BuildConfig{MaxNeighbors: 16, EfConstruction: 64, Seed: 1},
 		Search: SearchConfig{EfSearch: 32, VisitLimit: rows},

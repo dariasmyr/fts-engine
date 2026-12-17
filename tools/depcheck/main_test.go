@@ -36,20 +36,7 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 	packages := []listedPackage{
 		{
 			ImportPath: rootModule + "/pkg/vector",
-			Imports:    []string{rootModule + "/pkg/vector/internal/vecmath"},
-		},
-		{
-			ImportPath: rootModule + "/pkg/vector/store",
-			Imports: []string{
-				rootModule + "/internal/contextcheck",
-				rootModule + "/internal/binio",
-				rootModule + "/pkg/vector",
-				rootModule + "/pkg/vector/internal/vecmath",
-			},
-		},
-		{
-			ImportPath: rootModule + "/pkg/vector/internal/vecmath",
-			Imports:    []string{rootModule + "/pkg/vector/internal/dot"},
+			Imports:    []string{contextcheckPath, rootModule + "/internal/binio", rootModule + "/pkg/vector/internal/dot"},
 		},
 		{
 			ImportPath: rootModule + "/pkg/embedding/ollama",
@@ -64,7 +51,6 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 				rootModule + "/pkg/vector/internal/hnswgraph",
 				rootModule + "/pkg/vector",
 				rootModule + "/pkg/vector/hnsw/internal/graphcodec",
-				rootModule + "/pkg/vector/store",
 			},
 		},
 		{
@@ -115,7 +101,6 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 				rootModule + "/internal/binio/record",
 				rootModule + "/pkg/semantic/persistence/internal/statecodec",
 				rootModule + "/pkg/vector/hnsw",
-				rootModule + "/pkg/vector/store",
 			},
 		},
 		{
@@ -225,19 +210,7 @@ func TestArchitectureRulesRejectForbiddenEdges(t *testing.T) {
 			to:   rootModule + "/pkg/filter",
 			rule: "pkg/semantic/persistence",
 		},
-		{
-			name: "vector to store",
-			from: rootModule + "/pkg/vector",
-			to:   rootModule + "/pkg/vector/store",
-			rule: "pkg/vector",
-		},
-		{
-			name: "store to dot kernel",
-			from: rootModule + "/pkg/vector/store",
-			to:   rootModule + "/pkg/vector/internal/dot",
-			rule: "pkg/vector/store",
-		},
-		{name: "store cannot import HNSW", from: rootModule + "/pkg/vector/store", to: rootModule + "/pkg/vector/hnsw", rule: "pkg/vector/store"},
+		{name: "vector cannot import HNSW", from: rootModule + "/pkg/vector", to: rootModule + "/pkg/vector/hnsw", rule: "pkg/vector"},
 		{name: "encoding cannot open files", from: rootModule + "/pkg/semantic/encoding", to: "os", rule: "semantic encoding"},
 		{name: "semantic index to FTS", from: rootModule + "/pkg/semantic/index", to: rootModule + "/pkg/fts", rule: "semantic index"},
 		{name: "encoding to FTS", from: rootModule + "/pkg/semantic/encoding", to: rootModule + "/pkg/fts", rule: "semantic encoding"},
@@ -251,10 +224,10 @@ func TestArchitectureRulesRejectForbiddenEdges(t *testing.T) {
 		{name: "document contract grants no child packages", from: rootModule + "/pkg/semantic/index", to: rootModule + "/pkg/document/child", rule: "semantic index"},
 		{name: "CSR cannot import the traversal algorithm", from: rootModule + "/pkg/vector/internal/hnswgraph", to: rootModule + "/pkg/vector/hnsw", rule: "hnswgraph"},
 		{
-			name: "vecmath to vector",
-			from: rootModule + "/pkg/vector/internal/vecmath",
+			name: "dot to vector",
+			from: rootModule + "/pkg/vector/internal/dot",
 			to:   rootModule + "/pkg/vector",
-			rule: "pkg/vector/internal/vecmath",
+			rule: "pkg/vector/internal/dot",
 		},
 		{
 			name: "graph codec to hnsw",

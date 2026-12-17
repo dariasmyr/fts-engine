@@ -108,19 +108,10 @@ func sortBuildNeighbors(ctx context.Context, links []buildNeighbor) error {
 		return err
 	}
 	slices.SortFunc(links, func(a, c buildNeighbor) int {
-		if a.distance < c.distance {
-			return -1
-		}
-		if a.distance > c.distance {
-			return 1
-		}
-		if a.node < c.node {
-			return -1
-		}
-		if a.node > c.node {
-			return 1
-		}
-		return 0
+		return compareCandidates(
+			candidate{node: a.node, distance: a.distance},
+			candidate{node: c.node, distance: c.distance},
+		)
 	})
 	return ctx.Err()
 }

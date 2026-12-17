@@ -16,7 +16,7 @@ const (
 	DatasetClustered DatasetKind = "clustered"
 	DatasetDuplicate DatasetKind = "duplicate"
 
-	SyntheticGeneratorVersion = "synthetic-phase6.v2"
+	SyntheticGeneratorVersion = "synthetic-phase6.v3"
 )
 
 type DatasetConfig struct {
@@ -98,6 +98,7 @@ func fillUniform(rng *rand.Rand, rows [][]float32, dimensions int) {
 		for dimension := range dimensions {
 			rows[row][dimension] = rng.Float32()*2 - 1
 		}
+		ensureDirection(rows[row])
 	}
 }
 
@@ -108,7 +109,18 @@ func fillClustered(rng *rand.Rand, rows, centers [][]float32, sigma float64) {
 		for dimension := range center {
 			rows[row][dimension] = center[dimension] + float32(rng.NormFloat64()*sigma)
 		}
+		ensureDirection(rows[row])
 	}
+}
+
+// Even a one-dimensional sample must have a direction for cosine search.
+func ensureDirection(row []float32) {
+	for _, component := range row {
+		if component != 0 {
+			return
+		}
+	}
+	row[0] = 1
 }
 
 func hashDataset(dataset Dataset) string {

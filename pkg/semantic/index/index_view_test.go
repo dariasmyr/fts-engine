@@ -18,13 +18,13 @@ func TestIndexDocumentIDsReturnsCommittedDocuments(t *testing.T) {
 	index := newTestIndex(t)
 	assertDocumentIDs(t, index, nil)
 
-	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0), testChunk("doc-a", "a-2", 1, 0))
-	addTestDocument(t, index, "doc-b", testChunk("doc-b", "b-1", 2, 0))
+	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1), testChunk("doc-a", "a-2", 1, 1))
+	addTestDocument(t, index, "doc-b", testChunk("doc-b", "b-1", 2, 1))
 	assertDocumentIDs(t, index, nil)
 	mustCommit(t, index)
 	assertDocumentIDs(t, index, []document.ID{"doc-a", "doc-b"})
 
-	replaceTestDocument(t, index, "doc-a", testChunk("doc-a", "a-3", 3, 0))
+	replaceTestDocument(t, index, "doc-a", testChunk("doc-a", "a-3", 3, 1))
 	assertDocumentIDs(t, index, []document.ID{"doc-a", "doc-b"})
 	mustCommit(t, index)
 	assertDocumentIDs(t, index, []document.ID{"doc-a", "doc-b"})
@@ -36,7 +36,7 @@ func TestIndexDocumentIDsReturnsCommittedDocuments(t *testing.T) {
 	mustCommit(t, index)
 	assertDocumentIDs(t, index, []document.ID{"doc-a"})
 
-	addTestDocument(t, index, "doc-c", testChunk("doc-c", "c-1", 4, 0))
+	addTestDocument(t, index, "doc-c", testChunk("doc-c", "c-1", 4, 1))
 	mustCommit(t, index)
 	assertDocumentIDs(t, index, []document.ID{"doc-a", "doc-c"})
 	if _, err := index.Compact(t.Context(), CompactOptions{}); err != nil {
@@ -70,10 +70,10 @@ func TestIndexDocumentIDsUsesImmutableViewDuringCommit(t *testing.T) {
 	t.Parallel()
 
 	index := newTestIndex(t)
-	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
+	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 	mustCommit(t, index)
 	oldView := index.View()
-	addTestDocument(t, index, "doc-b", testChunk("doc-b", "b-1", 1, 0))
+	addTestDocument(t, index, "doc-b", testChunk("doc-b", "b-1", 1, 1))
 
 	done := make(chan error, 1)
 	go func() {
@@ -88,7 +88,7 @@ func TestIndexDocumentIDsUsesImmutableViewDuringCommit(t *testing.T) {
 		if !slices.Equal(ids, []document.ID{"doc-a"}) && !slices.Equal(ids, []document.ID{"doc-a", "doc-b"}) {
 			t.Fatalf("DocumentIDs() during Commit = %v", ids)
 		}
-		if _, err := index.Search(t.Context(), [][]float32{{0, 0}}, 1, QueryConfig{}); err != nil {
+		if _, err := index.Search(t.Context(), [][]float32{{0, 1}}, 1, QueryConfig{}); err != nil {
 			t.Fatal(err)
 		}
 		select {
@@ -139,7 +139,7 @@ func TestIndexViewRejectsSearchOverridesAboveConfiguredMaximum(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			_, err := index.Search(
 				t.Context(),
-				[][]float32{{1, 0}},
+				[][]float32{{1, 1}},
 				1,
 				test.options,
 			)
@@ -155,8 +155,8 @@ func TestIndexViewRejectsRequiredEfSearchAboveConfiguredMaximum(t *testing.T) {
 
 	index, err := New(Config{
 		Dimensions: 2,
-		Metric:     vector.MetricL2Squared,
-		Build:      hnsw.BuildConfig{MaxNeighbors: 2, EfConstruction: 4, Seed: 1},
+
+		Build: hnsw.BuildConfig{MaxNeighbors: 2, EfConstruction: 4, Seed: 1},
 		Operational: OperationalLimits{
 			Capacity:       CapacityLimits{MaxLiveVectors: 32, MaxStaleVectors: 32, MaxSegments: 8},
 			Ingestion:      IngestionLimits{MaxChunksPerDocument: 4},
@@ -169,7 +169,7 @@ func TestIndexViewRejectsRequiredEfSearchAboveConfiguredMaximum(t *testing.T) {
 	}
 	_, err = index.Search(
 		t.Context(),
-		[][]float32{{1, 0}},
+		[][]float32{{1, 1}},
 		1,
 		QueryConfig{CandidateChunks: 21, EfSearch: 8},
 	)
@@ -182,9 +182,9 @@ func TestIndexViewVisitBudgetIsSharedAcrossSegments(t *testing.T) {
 	t.Parallel()
 
 	index := newTestIndex(t)
-	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 0))
+	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 	mustCommit(t, index)
-	addTestDocument(t, index, "doc-b", testChunk("doc-b", "b-1", 1, 0))
+	addTestDocument(t, index, "doc-b", testChunk("doc-b", "b-1", 1, 1))
 	mustCommit(t, index)
 
 	tests := []struct {
@@ -231,7 +231,7 @@ func TestIndexViewVisitBudgetIsSharedAcrossSegments(t *testing.T) {
 
 			result, err := index.Search(
 				context.Background(),
-				[][]float32{{0, 0}},
+				[][]float32{{0, 1}},
 				2,
 				QueryConfig{
 					CandidateChunks: tt.candidateChunks,

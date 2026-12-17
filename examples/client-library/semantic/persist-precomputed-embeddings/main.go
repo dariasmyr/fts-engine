@@ -9,7 +9,6 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 // This example persists a raw index.Index. The caller owns chunking and
@@ -22,7 +21,7 @@ func main() {
 
 	idx, err := index.New(index.Config{
 		Dimensions: 2,
-		Metric:     vector.MetricCosine,
+
 		Operational: index.OperationalLimits{
 			Capacity:  index.CapacityLimits{MaxLiveVectors: 100, MaxStaleVectors: 100},
 			Ingestion: index.IngestionLimits{MaxChunksPerDocument: 10},

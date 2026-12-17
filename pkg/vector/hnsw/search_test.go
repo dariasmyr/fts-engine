@@ -10,8 +10,35 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/hnswgraph"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
+
+func TestSearchInt8Matrix(t *testing.T) {
+	rows := [][]float32{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}
+	spec, err := vector.NewSpec(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	matrix, err := vector.NewMatrix(spec, rows, vector.Int8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx, err := Build(t.Context(), matrix, Config{
+		Build:  BuildConfig{MaxNeighbors: 4, EfConstruction: 16, Seed: 1},
+		Search: SearchConfig{EfSearch: 4, VisitLimit: 4},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := idx.Diagnostics().VectorBytes; got != 24 {
+		t.Fatalf("codes and inverse norms: got %d bytes, want 24", got)
+	}
+	for ordinal, row := range rows {
+		result, err := idx.Search(t.Context(), row, 1, QueryConfig{})
+		if err != nil || len(result.Hits) != 1 || result.Hits[0].Ordinal != vector.Ordinal(ordinal) {
+			t.Fatalf("query %d: hits %v, error %v", ordinal, result.Hits, err)
+		}
+	}
+}
 
 func TestResolveSearchRequestAppliesDefaultsOverridesAndBounds(t *testing.T) {
 	t.Parallel()
@@ -49,8 +76,8 @@ func TestResolveSearchRequestAppliesDefaultsOverridesAndBounds(t *testing.T) {
 func TestSearchReportsVisitLimit(t *testing.T) {
 	t.Parallel()
 
-	index := newCompleteTestIndex(t, [][]float32{{10}, {3}, {2}, {1}})
-	result, err := index.Search(context.Background(), []float32{0}, 1, QueryConfig{EfSearch: 4, VisitLimit: 1})
+	index := newCompleteTestIndex(t, [][]float32{{1, 10}, {1, 3}, {1, 2}, {1, 1}})
+	result, err := index.Search(context.Background(), []float32{1, 0}, 1, QueryConfig{EfSearch: 4, VisitLimit: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,9 +95,13 @@ func TestSearchReportsVisitLimit(t *testing.T) {
 func TestSearchReportsBothExpansionPhases(t *testing.T) {
 	values := make([][]float32, 64)
 	for i := range values {
-		values[i] = []float32{float32(i)}
+		values[i] = []float32{1, float32(i)}
 	}
-	vectors, err := store.New(1, vector.MetricL2Squared, values)
+	spec, err := vector.NewSpec(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vectors, err := vector.NewFloat32Matrix(spec, values)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +112,7 @@ func TestSearchReportsBothExpansionPhases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := idx.Search(t.Context(), []float32{3}, 1, QueryConfig{VisitLimit: 64, EfSearch: 8})
+	r, err := idx.Search(t.Context(), []float32{1, 3}, 1, QueryConfig{VisitLimit: 64, EfSearch: 8})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,8 +125,8 @@ func TestSearchReportsBothExpansionPhases(t *testing.T) {
 func TestSearchKeepsScoredBatchPrefixAtVisitLimit(t *testing.T) {
 	t.Parallel()
 
-	index := newCompleteTestIndex(t, [][]float32{{10}, {3}, {2}, {1}})
-	result, err := index.Search(context.Background(), []float32{0}, 1, QueryConfig{EfSearch: 4, VisitLimit: 2})
+	index := newCompleteTestIndex(t, [][]float32{{1, 10}, {1, 3}, {1, 2}, {1, 1}})
+	result, err := index.Search(context.Background(), []float32{1, 0}, 1, QueryConfig{EfSearch: 4, VisitLimit: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,14 +146,14 @@ func TestSearchEfSearchWidensBeam(t *testing.T) {
 
 	index := newLinkedTestIndex(
 		t,
-		[][]float32{{10}, {1}, {5}, {0}},
+		[][]float32{{1, 10}, {1, 1}, {1, 5}, {1, 0}},
 		[][]nodeOrdinal{{1, 2}, {0}, {0, 3}, {2}},
 	)
-	narrow, err := index.Search(context.Background(), []float32{0}, 1, QueryConfig{EfSearch: 1, VisitLimit: 4})
+	narrow, err := index.Search(context.Background(), []float32{1, 0}, 1, QueryConfig{EfSearch: 1, VisitLimit: 4})
 	if err != nil {
 		t.Fatal(err)
 	}
-	wide, err := index.Search(context.Background(), []float32{0}, 1, QueryConfig{EfSearch: 2, VisitLimit: 4})
+	wide, err := index.Search(context.Background(), []float32{1, 0}, 1, QueryConfig{EfSearch: 2, VisitLimit: 4})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,14 +171,14 @@ func TestSearchEfSearchWidensBeam(t *testing.T) {
 func TestSearchUsesRejectedNodesForFilteredNavigation(t *testing.T) {
 	t.Parallel()
 
-	index := newCompleteTestIndex(t, [][]float32{{10}, {3}, {2}, {1}})
+	index := newCompleteTestIndex(t, [][]float32{{1, 10}, {1, 3}, {1, 2}, {1, 1}})
 	filter, err := ordinalset.New(4, vector.Ordinal(3))
 	if err != nil {
 		t.Fatal(err)
 	}
 	result, err := index.Search(
 		context.Background(),
-		[]float32{0},
+		[]float32{1, 0},
 		1,
 		QueryConfig{EfSearch: 4, VisitLimit: 4, ResultFilter: filter},
 	)
@@ -165,17 +196,17 @@ func TestSearchUsesRejectedNodesForFilteredNavigation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = index.Search(context.Background(), []float32{0}, 1, QueryConfig{ResultFilter: wrongSize})
+	_, err = index.Search(context.Background(), []float32{1, 0}, 1, QueryConfig{ResultFilter: wrongSize})
 	if !errors.Is(err, ErrFilterSizeMismatch) {
 		t.Fatalf("filter size error = %v, want ErrFilterSizeMismatch", err)
 	}
 }
 
-func TestSearchAndSearchValueAgree(t *testing.T) {
+func TestSearchAndSearchVectorAgree(t *testing.T) {
 	t.Parallel()
 
-	index := newCompleteTestIndex(t, [][]float32{{-2}, {-1}, {1}, {2}})
-	query := []float32{0.25}
+	index := newCompleteTestIndex(t, [][]float32{{1, -2}, {1, -1}, {1, 1}, {1, 2}})
+	query := []float32{1, 0.25}
 	value, err := index.PrepareQuery(query)
 	if err != nil {
 		t.Fatal(err)
@@ -184,12 +215,12 @@ func TestSearchAndSearchValueAgree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ready, err := index.SearchValue(context.Background(), value, 3, QueryConfig{EfSearch: 4, VisitLimit: 4})
+	ready, err := index.SearchVector(context.Background(), value, 3, QueryConfig{EfSearch: 4, VisitLimit: 4})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(ready, raw) {
-		t.Fatalf("SearchValue() = %+v, Search() = %+v", ready, raw)
+		t.Fatalf("SearchVector() = %+v, Search() = %+v", ready, raw)
 	}
 }
 
@@ -198,13 +229,13 @@ func TestSearchMemoryFastPathIsConcurrentSafe(t *testing.T) {
 		workers    = 8
 		iterations = 20
 	)
-	index := newCompleteTestIndex(t, [][]float32{{-3}, {-2}, {-1}, {0}, {1}, {2}, {3}})
-	query := []float32{0.25}
+	index := newCompleteTestIndex(t, [][]float32{{1, -3}, {1, -2}, {1, -1}, {1, 0}, {1, 1}, {1, 2}, {1, 3}})
+	query := []float32{1, 0.25}
 	value, err := index.PrepareQuery(query)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := index.SearchValue(t.Context(), value, 4, QueryConfig{})
+	want, err := index.SearchVector(t.Context(), value, 4, QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +252,7 @@ func TestSearchMemoryFastPathIsConcurrentSafe(t *testing.T) {
 				if (worker+iteration)%2 == 0 {
 					got, searchErr = index.Search(t.Context(), query, 4, QueryConfig{})
 				} else {
-					got, searchErr = index.SearchValue(t.Context(), value, 4, QueryConfig{})
+					got, searchErr = index.SearchVector(t.Context(), value, 4, QueryConfig{})
 				}
 				if searchErr != nil {
 					errCh <- searchErr
@@ -244,8 +275,8 @@ func TestSearchMemoryFastPathIsConcurrentSafe(t *testing.T) {
 func TestSearchOrdersEqualDistancesByOrdinal(t *testing.T) {
 	t.Parallel()
 
-	index := newCompleteTestIndex(t, [][]float32{{-1}, {1}, {-1}, {1}})
-	result, err := index.Search(context.Background(), []float32{0}, 4, QueryConfig{EfSearch: 4, VisitLimit: 4})
+	index := newCompleteTestIndex(t, [][]float32{{0, -1}, {0, 1}, {0, -1}, {0, 1}})
+	result, err := index.Search(context.Background(), []float32{1, 0}, 4, QueryConfig{EfSearch: 4, VisitLimit: 4})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,11 +308,11 @@ func newLinkedTestIndex(t *testing.T, values [][]float32, links [][]nodeOrdinal)
 		t.Fatalf("link rows = %d, vector rows = %d", len(links), len(values))
 	}
 
-	spec, err := vector.NewSpec(1, vector.MetricL2Squared)
+	spec, err := vector.NewSpec(2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := store.New(spec.Dimensions(), spec.Metric(), values)
+	store, err := vector.NewFloat32Matrix(spec, values)
 	if err != nil {
 		t.Fatal(err)
 	}

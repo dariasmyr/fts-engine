@@ -19,7 +19,7 @@ behavior changes.
 ## Go API changes since the earlier v2 baseline
 
 The tables compare the public API at `d9b3c848` (F0) with the current source.
-These changes do not require rebuilding v2 snapshots or semantic generations.
+The lexical API changes do not require rebuilding v2 snapshots.
 
 | Earlier v2 API | Current API and caller action |
 |---|---|
@@ -35,11 +35,18 @@ These changes do not require rebuilding v2 snapshots or semantic generations.
 | `persistence.CompactAndSave(ctx, dst, idx, opts)` | Still available; `CompactAndSaveOptions` adds `Policy`. Use the new `CompactAndSaveService` for a model-backed service. |
 | `idx.Commit(ctx)` / `svc.Commit(ctx)` | Pass `nil` for an in-memory commit or supply `Commit(ctx, beforePublish)`. Inspect the candidate inside the callback; return an error to reject or `nil` to publish. The index owns the mutation gate throughout. For compaction set `CompactOptions.BeforePublish`. |
 
-**Vector store sentinels.** Update `errors.Is` checks in `pkg/vector/store`:
+**Vector search.** Use `vector.NewSpec(dimensions)` and
+`vector.NewFloat32MatrixFromVectors(spec, count, rows)` for prepared rows. Remove distance
+metric and normalization settings from callers, including semantic index
+configuration. Both rows and queries must have nonzero norm; the index
+normalizes them and uses cosine distance. Existing cosine data retains its
+distance semantics. Squared-L2 indexes cannot be opened as cosine indexes.
+
+**Vector store sentinels.** Update `errors.Is` checks to use `pkg/vector`:
 
 | Earlier name | Current name |
 |---|---|
-| `ErrMatrixBuilderFinalized` | `ErrSealed` |
+| `ErrMatrixBuilderFinalized` / `ErrSealed` | Removed: matrix construction no longer has a separate finalization step. |
 | `ErrCorruptMatrixFile` | `ErrCorruptFile` |
 | `ErrUnsupportedMatrixFileVersion` | `ErrUnsupportedVersion` |
 | `ErrMatrixFileLimitExceeded` | `ErrLimitExceeded` |

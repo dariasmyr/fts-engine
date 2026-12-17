@@ -18,7 +18,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/statecodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 func TestPersistedConfigRoundTrip(t *testing.T) {
@@ -119,7 +118,7 @@ func TestValidatePersistedConfigRejectsRuntimeContractMismatch(t *testing.T) {
 		t.Fatalf("prepareState() error = %v, want ErrUnsupportedVersion", err)
 	}
 	pipeline.EncodingBehaviorVersion = service.CurrentEncodingBehaviorVersion
-	snapshot.Revision.Config.Metric = 255
+	snapshot.Revision.Config.Dimensions = 0
 	if _, err := prepareState(t.Context(), snapshot, &pipeline, DefaultLimits()); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("prepareState() error = %v, want ErrCorrupt", err)
 	}
@@ -228,18 +227,21 @@ func TestValidateSegmentCompatibility(t *testing.T) {
 	tests := []struct {
 		name   string
 		mutate func(*index.Config)
+		want   error
 	}{
 		{
 			name: "dimensions",
 			mutate: func(config *index.Config) {
 				config.Dimensions++
 			},
+			want: index.ErrInvalidSegment,
 		},
 		{
-			name: "metric",
+			name: "invalid dimensions",
 			mutate: func(config *index.Config) {
-				config.Metric = vector.MetricCosine
+				config.Dimensions = 0
 			},
+			want: index.ErrInvalidConfig,
 		},
 	}
 	for _, test := range tests {
@@ -248,8 +250,8 @@ func TestValidateSegmentCompatibility(t *testing.T) {
 
 			config := indexMetadata.Revision.Config
 			test.mutate(&config)
-			if err := index.ValidateSegmentCompatibility(indexMetadata.Segments[0].Index, config, len(indexMetadata.Segments[0].Rows)); !errors.Is(err, index.ErrInvalidSegment) {
-				t.Fatalf("ValidateSegmentCompatibility() error = %v, want index.ErrInvalidSegment", err)
+			if err := index.ValidateSegmentCompatibility(indexMetadata.Segments[0].Index, config, len(indexMetadata.Segments[0].Rows)); !errors.Is(err, test.want) {
+				t.Fatalf("ValidateSegmentCompatibility() error = %v, want %v", err, test.want)
 			}
 		})
 	}

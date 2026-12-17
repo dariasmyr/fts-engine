@@ -6,7 +6,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 const (
@@ -53,7 +52,7 @@ func DefaultConfig(model embedding.Model) (Config, error) {
 	c := Config{
 		Index: index.Config{
 			Dimensions: model.Dimensions,
-			Metric:     vector.MetricCosine,
+
 			Operational: index.OperationalLimits{
 				Capacity:  index.CapacityLimits{MaxLiveVectors: defaultMaxLiveVectors},
 				Ingestion: index.IngestionLimits{MaxChunksPerDocument: defaultMaxChunksPerDocument},

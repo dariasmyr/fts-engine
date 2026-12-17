@@ -7,8 +7,8 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/binio/record"
 	"github.com/dariasmyr/fts-engine/v2/internal/fsio"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/store"
 )
 
 var (
@@ -57,28 +57,28 @@ func mapFormatError(err error) error {
 	}
 	switch {
 	case errors.Is(err, record.ErrCorrupt),
-		errors.Is(err, store.ErrCorruptFile),
+		errors.Is(err, vector.ErrCorruptFile),
 		errors.Is(err, hnsw.ErrCorruptGraph):
 		if err == record.ErrCorrupt ||
-			err == store.ErrCorruptFile ||
+			err == vector.ErrCorruptFile ||
 			err == hnsw.ErrCorruptGraph {
 			return ErrCorrupt
 		}
 		return fmt.Errorf("%w: %w", ErrCorrupt, err)
 	case errors.Is(err, record.ErrUnsupportedVersion),
-		errors.Is(err, store.ErrUnsupportedVersion),
+		errors.Is(err, vector.ErrUnsupportedVersion),
 		errors.Is(err, hnsw.ErrUnsupportedGraphVersion):
 		if err == record.ErrUnsupportedVersion ||
-			err == store.ErrUnsupportedVersion ||
+			err == vector.ErrUnsupportedVersion ||
 			err == hnsw.ErrUnsupportedGraphVersion {
 			return ErrUnsupportedVersion
 		}
 		return fmt.Errorf("%w: %w", ErrUnsupportedVersion, err)
 	case errors.Is(err, record.ErrLimitExceeded),
-		errors.Is(err, store.ErrLimitExceeded),
+		errors.Is(err, vector.ErrLimitExceeded),
 		errors.Is(err, hnsw.ErrGraphLimitExceeded):
 		if err == record.ErrLimitExceeded ||
-			err == store.ErrLimitExceeded ||
+			err == vector.ErrLimitExceeded ||
 			err == hnsw.ErrGraphLimitExceeded {
 			return ErrLimitExceeded
 		}

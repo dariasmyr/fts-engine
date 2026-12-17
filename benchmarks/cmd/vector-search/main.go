@@ -14,7 +14,6 @@ import (
 	"syscall"
 
 	vectorann "github.com/dariasmyr/fts-engine/v2/benchmarks/internal/vectorsearch"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 func main() {
@@ -71,7 +70,6 @@ func parseFlags(args []string, stderr io.Writer) (vectorann.Config, string, stri
 		flags.PrintDefaults()
 	}
 	datasets := flags.String("datasets", joinKinds(defaults.DatasetKinds), "comma-separated uniform,clustered,duplicate datasets")
-	metrics := flags.String("metrics", "l2_squared,cosine", "comma-separated l2_squared,cosine metrics")
 	dimensions := flags.Int("dimensions", defaults.Dimensions, "vector dimensions")
 	vectors := flags.Int("vectors", defaults.VectorCount, "stored vector count")
 	queries := flags.Int("queries", defaults.QueryCount, "held-out query count")
@@ -98,10 +96,6 @@ func parseFlags(args []string, stderr io.Writer) (vectorann.Config, string, stri
 	config := defaults
 	var err error
 	config.DatasetKinds, err = parseKinds(*datasets)
-	if err != nil {
-		return vectorann.Config{}, "", "", err
-	}
-	config.Metrics, err = parseMetrics(*metrics)
 	if err != nil {
 		return vectorann.Config{}, "", "", err
 	}
@@ -156,22 +150,6 @@ func parseKinds(value string) ([]vectorann.DatasetKind, error) {
 		}
 	}
 	return kinds, nil
-}
-
-func parseMetrics(value string) ([]vector.Metric, error) {
-	parts := splitCSV(value)
-	metrics := make([]vector.Metric, 0, len(parts))
-	for _, part := range parts {
-		switch part {
-		case "l2", "l2_squared":
-			metrics = append(metrics, vector.MetricL2Squared)
-		case "cosine":
-			metrics = append(metrics, vector.MetricCosine)
-		default:
-			return nil, fmt.Errorf("vector-search: unknown metric %q", part)
-		}
-	}
-	return metrics, nil
 }
 
 func parseInts(value string) ([]int, error) {
