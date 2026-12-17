@@ -11,7 +11,7 @@ import (
 
 	"github.com/dariasmyr/fts-engine/demo/internal/config"
 	pkgfts "github.com/dariasmyr/fts-engine/v2/pkg/fts"
-	"github.com/dariasmyr/fts-engine/v2/pkg/ftspersist"
+	ftspersist "github.com/dariasmyr/fts-engine/v2/pkg/fts/persistence"
 )
 
 func tryLoadPersistence(log *slog.Logger, cfg *config.Config, keyGen pkgfts.KeyGenerator, registry *pkgfts.SnapshotRegistry, serviceOpts []*pkgfts.Option) (*pkgfts.Service, bool, error) {

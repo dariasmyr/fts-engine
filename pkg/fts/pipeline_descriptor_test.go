@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 )
 
 type customPipeline struct {
@@ -131,15 +133,15 @@ func TestPipelineDescriptorsIncludesEmptyIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PipelineDescriptors() error = %v", err)
 	}
-	if got := descriptors[DefaultField]; got != descriptor {
-		t.Fatalf("PipelineDescriptors()[%q] = %+v, want %+v", DefaultField, got, descriptor)
+	if got := descriptors[document.DefaultField]; got != descriptor {
+		t.Fatalf("PipelineDescriptors()[%q] = %+v, want %+v", document.DefaultField, got, descriptor)
 	}
 }
 
 func TestPipelineDescriptorsRejectConfiguredPipelineMismatch(t *testing.T) {
 	other, _ := NewPipelineDescriptor("other", testFingerprint("other"))
 	svc := New(newMemoryIndex(), WordKeys, WithPipelineDescriptors(map[string]PipelineDescriptor{
-		DefaultField: other,
+		document.DefaultField: other,
 	}))
 	if _, err := svc.PipelineDescriptors(); err == nil {
 		t.Fatal("PipelineDescriptors() error = nil")

@@ -1,0 +1,9 @@
+# Other options inherit demo defaults. Run from the demo directory.
+semantic:
+  enabled: true
+  build:
+    max_neighbors: 16
+    ef_construction: 128
+  search:
+    ef_search: 200
+    candidate_chunks: 20

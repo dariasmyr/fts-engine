@@ -6,6 +6,8 @@ import (
 	"errors"
 	"slices"
 	"testing"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 )
 
 type memoryIndex struct {
@@ -18,7 +20,7 @@ type memoryIndex struct {
 }
 
 type namedPosting struct {
-	id    DocID
+	id    document.ID
 	count uint32
 }
 
@@ -205,7 +207,7 @@ func TestSearchTextDedupsUniqueMatchesWithinTokenClause(t *testing.T) {
 		t.Fatalf("len(Results) = %d, want 3", len(res.Results))
 	}
 
-	hits := map[DocID]Result{}
+	hits := map[document.ID]Result{}
 	for _, item := range res.Results {
 		hits[item.ID] = item
 	}

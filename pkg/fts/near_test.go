@@ -4,6 +4,8 @@ import (
 	"context"
 	"math"
 	"testing"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 )
 
 func TestSearchQueryNearPhraseMatchesOrderedWindow(t *testing.T) {
@@ -17,7 +19,7 @@ func TestSearchQueryNearPhraseMatchesOrderedWindow(t *testing.T) {
 		"doc-d": "james doe james x doe",
 	}
 	for id, content := range docs {
-		if err := indexDefaultDoc(ctx, svc, DocID(id), content); err != nil {
+		if err := indexDefaultDoc(ctx, svc, document.ID(id), content); err != nil {
 			t.Fatalf("index %s: %v", id, err)
 		}
 	}
@@ -27,7 +29,7 @@ func TestSearchQueryNearPhraseMatchesOrderedWindow(t *testing.T) {
 		t.Fatalf("SearchQuery() error = %v", err)
 	}
 
-	hits := map[DocID]int{}
+	hits := map[document.ID]int{}
 	for _, r := range res.Results {
 		hits[r.ID] = r.TotalMatches
 	}
@@ -146,7 +148,7 @@ func TestSearchQueryNearPhraseMatchesThreeTokenWindow(t *testing.T) {
 		"doc-e": "james x doe speech james doe x speech",
 	}
 	for id, content := range docs {
-		if err := indexDefaultDoc(ctx, svc, DocID(id), content); err != nil {
+		if err := indexDefaultDoc(ctx, svc, document.ID(id), content); err != nil {
 			t.Fatalf("index %s: %v", id, err)
 		}
 	}
@@ -156,7 +158,7 @@ func TestSearchQueryNearPhraseMatchesThreeTokenWindow(t *testing.T) {
 		t.Fatalf("SearchQuery() error = %v", err)
 	}
 
-	hits := map[DocID]int{}
+	hits := map[document.ID]int{}
 	for _, r := range res.Results {
 		hits[r.ID] = r.TotalMatches
 	}

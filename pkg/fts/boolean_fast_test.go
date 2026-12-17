@@ -6,6 +6,8 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/ftse"
 	"github.com/dariasmyr/fts-engine/v2/pkg/posting"
 )
@@ -134,7 +136,7 @@ func TestBooleanAndUsesPostingIntersectionWithCandidates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := New(reader, WordKeys, WithDocRegistrySnapshot([]DocID{"a", "b", "c"}))
+	svc := New(reader, WordKeys, WithDocRegistrySnapshot([]document.ID{"a", "b", "c"}))
 	query := &BooleanQuery{Clauses: []BoolClause{
 		MustClause(TermQuery{Term: "alpha"}),
 		MustClause(TermQuery{Term: "beta"}),
@@ -146,7 +148,7 @@ func TestBooleanAndUsesPostingIntersectionWithCandidates(t *testing.T) {
 	result, err := svc.SearchQuery(
 		WithDiagnostics(ctx),
 		query,
-		SearchOptions{CandidateIDs: []DocID{"a", "c"}, MaxResults: 10},
+		SearchOptions{CandidateIDs: []document.ID{"a", "c"}, MaxResults: 10},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -179,7 +181,7 @@ func fastMustForOrds(ords ...DocOrd) fastMust {
 		docs[i] = Posting{Ord: ord, Count: 1}
 	}
 	return fastMust{
-		expansions: []termExpansion{{field: DefaultField, docs: docs}},
+		expansions: []termExpansion{{field: document.DefaultField, docs: docs}},
 		totalDocs:  len(docs),
 	}
 }

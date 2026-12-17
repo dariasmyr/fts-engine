@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 )
 
@@ -96,7 +98,7 @@ func TestOrdUnchangedByColdPathReindex(t *testing.T) {
 
 func TestOrdMonotonicInPostings(t *testing.T) {
 	idx := New()
-	for i, id := range []fts.DocID{"a", "b", "c", "d", "e"} {
+	for i, id := range []document.ID{"a", "b", "c", "d", "e"} {
 		insertOrd(t, idx, "t", id, fts.DocOrd(i))
 	}
 

@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 	"github.com/dariasmyr/fts-engine/v2/pkg/index/hamt"
 	"github.com/dariasmyr/fts-engine/v2/pkg/index/slicedradix"
@@ -53,7 +55,7 @@ func TestSearchBooleanWandTopKMatchesFullResult(t *testing.T) {
 				t.Fatalf("len(top.Results) = %d, want 2", len(top.Results))
 			}
 
-			wantScores := make(map[fts.DocID]float64, len(full.Results))
+			wantScores := make(map[document.ID]float64, len(full.Results))
 			for _, r := range full.Results {
 				wantScores[r.ID] = r.Score
 			}
@@ -108,7 +110,7 @@ func buildBooleanService(t *testing.T, index fts.Index, scored bool) *fts.Servic
 	}
 	slices.Sort(ids)
 	for _, id := range ids {
-		if err := svc.Index(ctx, fts.Document{ID: fts.DocID(id), Fields: map[string]fts.Field{fts.DefaultField: {Value: corpus[id]}}}); err != nil {
+		if err := svc.Index(ctx, document.Document{ID: document.ID(id), Fields: map[string]document.FieldData{document.DefaultField: {Text: corpus[id]}}}); err != nil {
 			t.Fatalf("Index(%q) error = %v", id, err)
 		}
 	}

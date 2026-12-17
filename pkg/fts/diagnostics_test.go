@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 )
 
 func diagnosticsContext() context.Context {
@@ -81,7 +83,7 @@ func TestSearchDiagnosticsCountsPipelineProcessingPerFieldGroup(t *testing.T) {
 		WordKeys,
 		WithFieldPipelines(map[string]Pipeline{"title": uppercasePipeline{}}),
 	)
-	if err := svc.Index(context.Background(), Document{ID: "doc-1", Fields: map[string]Field{
+	if err := svc.Index(context.Background(), document.Document{ID: "doc-1", Fields: map[string]document.FieldData{
 		"title": {Value: "Alpha"},
 		"body":  {Value: "alpha"},
 	}}); err != nil {
@@ -111,7 +113,7 @@ func TestSearchDiagnosticsBooleanOrWandStrategy(t *testing.T) {
 	idx.entries["alpha"] = refsForIDs(svc.registry, namedPosting{"doc-a", 2}, namedPosting{"doc-b", 1}, namedPosting{"doc-c", 1}, namedPosting{"doc-e", 1})
 	idx.entries["beta"] = refsForIDs(svc.registry, namedPosting{"doc-a", 1}, namedPosting{"doc-c", 2}, namedPosting{"doc-d", 1})
 	idx.entries["gamma"] = refsForIDs(svc.registry, namedPosting{"doc-c", 1}, namedPosting{"doc-d", 3}, namedPosting{"doc-e", 1})
-	observeDefaultFieldLengths(svc, map[DocID]uint32{
+	observeDefaultFieldLengths(svc, map[document.ID]uint32{
 		"doc-a": 3,
 		"doc-b": 1,
 		"doc-c": 4,
@@ -250,7 +252,7 @@ func TestSearchDiagnosticsBooleanAndFastDriverInstrumentation(t *testing.T) {
 	alphaDocs := make([]Posting, 0, 60)
 	betaDocs := make([]Posting, 0, 60)
 	for i := 0; i < 60; i++ {
-		id := DocID(fmt.Sprintf("doc-%d", i))
+		id := document.ID(fmt.Sprintf("doc-%d", i))
 		ord := registry.GetOrAssign(id)
 		alphaDocs = append(alphaDocs, Posting{Ord: ord, Count: 1})
 		betaDocs = append(betaDocs, Posting{Ord: ord, Count: 1})

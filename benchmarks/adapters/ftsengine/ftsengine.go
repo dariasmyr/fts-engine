@@ -7,13 +7,15 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	ftspersist "github.com/dariasmyr/fts-engine/v2/pkg/fts/persistence"
 	"github.com/dariasmyr/fts-engine/v2/pkg/ftsbuiltin"
-	"github.com/dariasmyr/fts-engine/v2/pkg/ftspersist"
 	"github.com/dariasmyr/fts-engine/v2/pkg/ftspreset"
 	"github.com/dariasmyr/fts-engine/v2/pkg/textproc"
 
-	"github.com/dariasmyr/fts-engine/benchmarks/internal/harness"
+	"github.com/dariasmyr/fts-engine/v2/benchmarks/internal/harness"
 )
 
 type Config struct {
@@ -116,10 +118,10 @@ func (a *Adapter) Open(_ context.Context, dir string) error {
 
 func (a *Adapter) Index(ctx context.Context, docs []harness.Document) error {
 	for _, doc := range docs {
-		if err := a.svc.Index(ctx, fts.Document{
-			ID: fts.DocID(doc.ID),
-			Fields: map[string]fts.Field{
-				fts.DefaultField: {Value: doc.Body},
+		if err := a.svc.Index(ctx, document.Document{
+			ID: document.ID(doc.ID),
+			Fields: map[string]document.FieldData{
+				document.DefaultField: {Text: doc.Body},
 			},
 		}); err != nil {
 			return fmt.Errorf("index %q: %w", doc.ID, err)

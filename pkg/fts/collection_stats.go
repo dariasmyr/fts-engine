@@ -1,10 +1,14 @@
 package fts
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+)
 
 type CollectionStatsSnapshot struct {
-	DocsSeen map[DocID]bool
-	DocLen   map[string]map[DocID]uint32
+	DocsSeen map[document.ID]bool
+	DocLen   map[string]map[document.ID]uint32
 	TotalLen map[string]uint64
 }
 
@@ -104,8 +108,8 @@ func (c *collectionStats) snapshot(registry *DocRegistry) *CollectionStatsSnapsh
 	defer c.mu.RUnlock()
 
 	snapshot := &CollectionStatsSnapshot{
-		DocsSeen: make(map[DocID]bool, len(c.docsSeen)),
-		DocLen:   make(map[string]map[DocID]uint32, len(c.docLen)),
+		DocsSeen: make(map[document.ID]bool, len(c.docsSeen)),
+		DocLen:   make(map[string]map[document.ID]uint32, len(c.docLen)),
 		TotalLen: make(map[string]uint64, len(c.totalLen)),
 	}
 	for ord := range c.docsSeen {
@@ -116,7 +120,7 @@ func (c *collectionStats) snapshot(registry *DocRegistry) *CollectionStatsSnapsh
 		snapshot.DocsSeen[id] = true
 	}
 	for field, perField := range c.docLen {
-		copied := make(map[DocID]uint32, len(perField))
+		copied := make(map[document.ID]uint32, len(perField))
 		for ord, tokens := range perField {
 			id := registry.Lookup(ord)
 			if id == "" {

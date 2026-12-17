@@ -3,17 +3,19 @@ package slicedradix
 import (
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 )
 
-func insertOrd(t *testing.T, idx *Index, term string, id fts.DocID, ord fts.DocOrd) {
+func insertOrd(t *testing.T, idx *Index, term string, id document.ID, ord fts.DocOrd) {
 	t.Helper()
 	if err := idx.Insert(term, ord); err != nil {
 		t.Fatalf("Insert(%q, %q, %d) error = %v", term, id, ord, err)
 	}
 }
 
-func insertAtOrd(t *testing.T, idx *Index, term string, id fts.DocID, pos uint32, ord fts.DocOrd) {
+func insertAtOrd(t *testing.T, idx *Index, term string, id document.ID, pos uint32, ord fts.DocOrd) {
 	t.Helper()
 	if err := idx.InsertAt(term, pos, ord); err != nil {
 		t.Fatalf("InsertAt(%q, %q, %d, %d) error = %v", term, id, pos, ord, err)
@@ -218,8 +220,8 @@ func TestSearchPrefix(t *testing.T) {
 	}
 	for word, docs := range inserts {
 		for _, docID := range docs {
-			ord := map[fts.DocID]fts.DocOrd{"doc-a": 0, "doc-b": 1, "doc-c": 2, "doc-d": 3}[fts.DocID(docID)]
-			insertOrd(t, idx, word, fts.DocID(docID), ord)
+			ord := map[document.ID]fts.DocOrd{"doc-a": 0, "doc-b": 1, "doc-c": 2, "doc-d": 3}[document.ID(docID)]
+			insertOrd(t, idx, word, document.ID(docID), ord)
 		}
 	}
 

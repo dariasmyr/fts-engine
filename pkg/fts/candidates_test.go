@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 )
 
 func TestSearchTextCandidateOptions(t *testing.T) {
@@ -25,13 +27,13 @@ func TestSearchTextCandidateOptions(t *testing.T) {
 
 	tests := []struct {
 		name       string
-		candidates []DocID
-		want       []DocID
+		candidates []document.ID
+		want       []document.ID
 	}{
-		{name: "unrestricted", candidates: nil, want: []DocID{"c", "a", "b"}},
-		{name: "selected", candidates: []DocID{"c", "missing", "a", "a"}, want: []DocID{"c", "a"}},
-		{name: "empty", candidates: []DocID{}, want: []DocID{}},
-		{name: "unknown", candidates: []DocID{"missing"}, want: []DocID{}},
+		{name: "unrestricted", candidates: nil, want: []document.ID{"c", "a", "b"}},
+		{name: "selected", candidates: []document.ID{"c", "missing", "a", "a"}, want: []document.ID{"c", "a"}},
+		{name: "empty", candidates: []document.ID{}, want: []document.ID{}},
+		{name: "unknown", candidates: []document.ID{"missing"}, want: []document.ID{}},
 	}
 
 	for _, tt := range tests {
@@ -44,7 +46,7 @@ func TestSearchTextCandidateOptions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := make([]DocID, len(res.Results))
+			got := make([]document.ID, len(res.Results))
 			for i, result := range res.Results {
 				got[i] = result.ID
 			}
@@ -61,12 +63,12 @@ func TestSearchTextCandidateOptions(t *testing.T) {
 func TestSearchOptionsCandidateAPIs(t *testing.T) {
 	svc := New(newOrdAwareMemoryIndex(), WordKeys)
 	ctx := context.Background()
-	for _, id := range []DocID{"a", "b"} {
+	for _, id := range []document.ID{"a", "b"} {
 		if err := indexDefaultDoc(ctx, svc, id, "alpha"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	options := SearchOptions{MaxResults: 10, CandidateIDs: []DocID{"b"}}
+	options := SearchOptions{MaxResults: 10, CandidateIDs: []document.ID{"b"}}
 
 	typed, err := svc.SearchQuery(ctx, TermQuery{Term: "alpha"}, options)
 	if err != nil {
@@ -84,13 +86,13 @@ func TestSearchOptionsCandidateAPIs(t *testing.T) {
 }
 
 func TestCandidateSetAdaptiveRepresentations(t *testing.T) {
-	ids := make([]DocID, 256)
+	ids := make([]document.ID, 256)
 	for i := range ids {
-		ids[i] = DocID(fmt.Sprintf("doc-%03d", i))
+		ids[i] = document.ID(fmt.Sprintf("doc-%03d", i))
 	}
 	svc := New(newMemoryIndex(), WordKeys, WithDocRegistrySnapshot(ids))
 
-	sparse, err := svc.newCandidateSet(context.Background(), []DocID{ids[200], ids[3], ids[3], "missing"})
+	sparse, err := svc.newCandidateSet(context.Background(), []document.ID{ids[200], ids[3], ids[3], "missing"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +103,7 @@ func TestCandidateSetAdaptiveRepresentations(t *testing.T) {
 		t.Fatal("sparse candidate membership is incorrect")
 	}
 
-	denseIDs := make([]DocID, 128)
+	denseIDs := make([]document.ID, 128)
 	copy(denseIDs, ids[:128])
 	dense, err := svc.newCandidateSet(context.Background(), denseIDs)
 	if err != nil {
@@ -116,12 +118,12 @@ func TestCandidateSetAdaptiveRepresentations(t *testing.T) {
 }
 
 func TestCandidateSetFallsBackToOrdinalsAfterDeduplication(t *testing.T) {
-	ids := make([]DocID, 256)
+	ids := make([]document.ID, 256)
 	for i := range ids {
-		ids[i] = DocID(fmt.Sprintf("doc-%03d", i))
+		ids[i] = document.ID(fmt.Sprintf("doc-%03d", i))
 	}
 	svc := New(newMemoryIndex(), WordKeys, WithDocRegistrySnapshot(ids))
-	input := make([]DocID, 128)
+	input := make([]document.ID, 128)
 	for i := range input {
 		input[i] = ids[7]
 	}
@@ -139,7 +141,7 @@ func TestSearchOptionsPreserveBooleanSemantics(t *testing.T) {
 	svc := New(newOrdAwareMemoryIndex(), WordKeys)
 	ctx := context.Background()
 	for _, doc := range []struct {
-		id      DocID
+		id      document.ID
 		content string
 	}{
 		{id: "a", content: "alpha beta"},
@@ -158,7 +160,7 @@ func TestSearchOptionsPreserveBooleanSemantics(t *testing.T) {
 		MustNotClause(TermQuery{Term: "gamma"}),
 	}}
 	res, err := svc.SearchQuery(ctx, query, SearchOptions{
-		CandidateIDs: []DocID{"d", "c", "a"},
+		CandidateIDs: []document.ID{"d", "c", "a"},
 		MaxResults:   10,
 	})
 	if err != nil {
@@ -173,7 +175,7 @@ func TestSearchOptionsPreserveBooleanSemantics(t *testing.T) {
 		ShouldClause(TermQuery{Term: "beta"}),
 	}}
 	res, err = svc.SearchQuery(ctx, orQuery, SearchOptions{
-		CandidateIDs: []DocID{"b", "d"},
+		CandidateIDs: []document.ID{"b", "d"},
 		MaxResults:   10,
 	})
 	if err != nil {
@@ -188,7 +190,7 @@ func TestSearchOptionsRestrictWANDTopK(t *testing.T) {
 	svc := New(newOrdAwareMemoryIndex(), WordKeys, WithScorer(TFIDF()))
 	ctx := context.Background()
 	for _, doc := range []struct {
-		id      DocID
+		id      document.ID
 		content string
 	}{
 		{id: "a", content: "alpha alpha beta"},
@@ -205,7 +207,7 @@ func TestSearchOptionsRestrictWANDTopK(t *testing.T) {
 	}}
 
 	result, err := svc.SearchQuery(ctx, query, SearchOptions{
-		CandidateIDs: []DocID{"b", "c"},
+		CandidateIDs: []document.ID{"b", "c"},
 		MaxResults:   1,
 	})
 	if err != nil {
@@ -216,15 +218,15 @@ func TestSearchOptionsRestrictWANDTopK(t *testing.T) {
 	}
 }
 
-func TestSearchOptionsCandidateOracleMultiFieldAndNearPhrase(t *testing.T) {
+func TestSearchOptionsCandidateReferenceResultsMultiFieldAndNearPhrase(t *testing.T) {
 	svc := NewMultiField(func(string) (MutableIndex, error) {
 		return newOrdAwareMemoryIndex(), nil
 	}, WordKeys, WithScorer(BM25()))
 	ctx := context.Background()
-	for _, doc := range []Document{
-		{ID: "a", Fields: map[string]Field{"title": {Value: "alpha"}, "body": {Value: "james x doe"}}},
-		{ID: "b", Fields: map[string]Field{"title": {Value: "alpha beta"}, "body": {Value: "james doe"}}},
-		{ID: "c", Fields: map[string]Field{"title": {Value: "beta"}, "body": {Value: "james x y doe"}}},
+	for _, doc := range []document.Document{
+		{ID: "a", Fields: map[string]document.FieldData{"title": {Value: "alpha"}, "body": {Value: "james x doe"}}},
+		{ID: "b", Fields: map[string]document.FieldData{"title": {Value: "alpha beta"}, "body": {Value: "james doe"}}},
+		{ID: "c", Fields: map[string]document.FieldData{"title": {Value: "beta"}, "body": {Value: "james x y doe"}}},
 	} {
 		if err := svc.Index(ctx, doc); err != nil {
 			t.Fatal(err)
@@ -234,7 +236,7 @@ func TestSearchOptionsCandidateOracleMultiFieldAndNearPhrase(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		query      Query
-		candidates []DocID
+		candidates []document.ID
 		maxResults int
 	}{
 		{
@@ -243,13 +245,13 @@ func TestSearchOptionsCandidateOracleMultiFieldAndNearPhrase(t *testing.T) {
 				ShouldClause(TermQuery{Field: "title", Term: "alpha"}),
 				ShouldClause(TermQuery{Field: "body", Term: "doe"}),
 			}},
-			candidates: []DocID{"c", "a"},
+			candidates: []document.ID{"c", "a"},
 			maxResults: 2,
 		},
 		{
 			name:       "near_phrase",
 			query:      NearPhraseQuery{Field: "body", Phrase: "james doe", Distance: 1},
-			candidates: []DocID{"b", "a"},
+			candidates: []document.ID{"b", "a"},
 			maxResults: 10,
 		},
 	} {
@@ -258,7 +260,7 @@ func TestSearchOptionsCandidateOracleMultiFieldAndNearPhrase(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			allowed := make(map[DocID]bool, len(tc.candidates))
+			allowed := make(map[document.ID]bool, len(tc.candidates))
 			for _, id := range tc.candidates {
 				allowed[id] = true
 			}
@@ -280,7 +282,7 @@ func TestSearchOptionsCandidateOracleMultiFieldAndNearPhrase(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !slices.Equal(filtered.Results, want) {
-				t.Fatalf("filtered results = %+v, oracle = %+v", filtered.Results, want)
+				t.Fatalf("filtered results = %+v, expected = %+v", filtered.Results, want)
 			}
 		})
 	}
@@ -290,7 +292,7 @@ func TestSearchOptionsPreserveScores(t *testing.T) {
 	svc := New(newOrdAwareMemoryIndex(), WordKeys, WithScorer(BM25()))
 	ctx := context.Background()
 	for _, doc := range []struct {
-		id      DocID
+		id      document.ID
 		content string
 	}{
 		{id: "a", content: "alpha alpha"},
@@ -307,7 +309,7 @@ func TestSearchOptionsPreserveScores(t *testing.T) {
 		t.Fatal(err)
 	}
 	filtered, err := svc.SearchQuery(ctx, TermQuery{Term: "alpha"}, SearchOptions{
-		CandidateIDs: []DocID{"a"},
+		CandidateIDs: []document.ID{"a"},
 		MaxResults:   10,
 	})
 	if err != nil {
@@ -332,7 +334,7 @@ func TestSearchOptionsFilterPhraseAndPrefix(t *testing.T) {
 	svc := New(newOrdAwareMemoryIndex(), WordKeys, WithScorer(BM25()))
 	ctx := context.Background()
 	for _, doc := range []struct {
-		id      DocID
+		id      document.ID
 		content string
 	}{
 		{id: "a", content: "james doe barge"},
@@ -347,7 +349,7 @@ func TestSearchOptionsFilterPhraseAndPrefix(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		query Query
-		want  DocID
+		want  document.ID
 	}{
 		{name: "phrase", query: PhraseQuery{Phrase: "james doe"}, want: "b"},
 		{name: "prefix", query: PrefixQuery{Prefix: "bar"}, want: "b"},
@@ -358,7 +360,7 @@ func TestSearchOptionsFilterPhraseAndPrefix(t *testing.T) {
 				t.Fatal(err)
 			}
 			res, err := svc.SearchQuery(ctx, tc.query, SearchOptions{
-				CandidateIDs: []DocID{"b"},
+				CandidateIDs: []document.ID{"b"},
 				MaxResults:   10,
 			})
 			if err != nil {
@@ -392,7 +394,7 @@ func TestSearchOptionsIgnoreDeletedIDs(t *testing.T) {
 	res, err := svc.SearchQuery(
 		ctx,
 		TermQuery{Term: "alpha"},
-		SearchOptions{CandidateIDs: []DocID{"deleted", "live"}, MaxResults: 10},
+		SearchOptions{CandidateIDs: []document.ID{"deleted", "live"}, MaxResults: 10},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -408,7 +410,7 @@ func TestEmptyCandidatesAvoidIndexSearch(t *testing.T) {
 	idx.entries["alpha"] = refsForIDs(svc.registry, namedPosting{id: "a", count: 1})
 
 	res, err := svc.SearchText(context.Background(), "alpha", SearchOptions{
-		CandidateIDs: []DocID{},
+		CandidateIDs: []document.ID{},
 		MaxResults:   10,
 	})
 	if err != nil {
@@ -425,7 +427,7 @@ func TestSearchOptionsHonorCancellation(t *testing.T) {
 	cancel()
 
 	_, err := svc.SearchQuery(ctx, TermQuery{Term: "alpha"}, SearchOptions{
-		CandidateIDs: []DocID{"a"},
+		CandidateIDs: []document.ID{"a"},
 		MaxResults:   10,
 	})
 	if !errors.Is(err, context.Canceled) {

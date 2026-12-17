@@ -1,15 +1,16 @@
 package fts
 
-import "github.com/dariasmyr/fts-engine/v2/pkg/posting"
-
-type DocID string
+import (
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+	"github.com/dariasmyr/fts-engine/v2/pkg/posting"
+)
 
 type DocOrd = posting.Ord
 
 type Posting = posting.Posting
 
 type Result struct {
-	ID            DocID
+	ID            document.ID
 	UniqueMatches int
 	TotalMatches  int
 	Score         float64
@@ -28,20 +29,9 @@ type SearchResult struct {
 // queries to the listed fields; an empty slice matches no fields.
 type SearchOptions struct {
 	MaxResults   int
-	CandidateIDs []DocID
+	CandidateIDs []document.ID
 	DefaultField string
 	Fields       []string
-}
-
-const DefaultField = "_default"
-
-type Document struct {
-	ID     DocID
-	Fields map[string]Field
-}
-
-type Field struct {
-	Value string
 }
 
 type PositionalPosting = posting.PositionalPosting
