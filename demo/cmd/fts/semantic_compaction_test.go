@@ -130,7 +130,7 @@ func TestVerifySemanticGenerationRejectsUnexpectedGeneration(t *testing.T) {
 		root,
 		semanticpersist.Generation{ID: generation.ID + 1},
 		semanticService.Statistics(),
-		semanticpersist.DefaultLimits(),
+		semanticpersist.LoadOptions{Limits: semanticpersist.DefaultLimits()},
 	)
 	if err == nil {
 		t.Fatal("verifySemanticGeneration() error = nil, want generation mismatch")

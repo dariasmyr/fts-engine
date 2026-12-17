@@ -5,6 +5,7 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 // CompactAndSaveOptions configures one compaction and save.
@@ -47,7 +48,7 @@ func CompactAndSave(
 	var saved saveResult
 	_, err = idx.Compact(ctx, index.CompactOptions{
 		SegmentIDs: options.SegmentIDs, Policy: options.Policy,
-		BeforePublish: saved.beforePublish(ctx, dst, options.Pipeline, expected, &cfg),
+		BeforePublish: saved.beforePublish(ctx, dst, options.Pipeline, expected, &cfg, readCompactionBase),
 	})
 	return saved.result(err)
 }
@@ -66,7 +67,22 @@ func CompactAndSaveService(ctx context.Context, dst string, svc *service.Service
 	var saved saveResult
 	_, err = svc.Compact(ctx, index.CompactOptions{
 		SegmentIDs: options.SegmentIDs, Policy: options.Policy,
-		BeforePublish: saved.beforePublish(ctx, dst, &pipeline, expected, &cfg),
+		BeforePublish: saved.beforePublish(ctx, dst, &pipeline, expected, &cfg, readCompactionBase),
 	})
 	return saved.result(err)
+}
+
+// Int8 compaction reads exact vectors from CURRENT. Its logical revision must
+// match the one being compacted; Float32 compaction writes from memory.
+func readCompactionBase(ctx context.Context, d *lockedDirectory, expected Generation, revision index.Revision, pipeline *service.PipelineConfig) (storedGeneration, error) {
+	current, err := readSaveBase(ctx, d, expected, revision, pipeline)
+	if err != nil {
+		return storedGeneration{}, err
+	}
+	if revision.Config.Representation == vector.Int8 &&
+		(current.manifest.GenerationID == 0 || current.metadata.IndexVersion != revision.IndexVersion ||
+			current.metadata.MaxAllocatedVectorID != revision.MaxAllocatedVectorID) {
+		return storedGeneration{}, ErrStaleGeneration
+	}
+	return current, nil
 }

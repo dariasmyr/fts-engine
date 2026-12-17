@@ -22,6 +22,7 @@ import (
 
 	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 type semanticRuntime struct {
@@ -36,6 +37,7 @@ type semanticRuntime struct {
 	workers           int
 	checkpointDocs    int
 	persistenceLimits semanticpersist.Limits
+	representation    vector.Representation
 	compaction        config.SemanticCompactionConfig
 }
 
@@ -44,7 +46,7 @@ func (s *semanticRuntime) resolveSaveError(ctx context.Context, err error) error
 		return err
 	}
 	s.service, s.generation = nil, semanticpersist.Generation{}
-	loaded, loadErr := semanticpersist.Load(ctx, s.persistencePath, semanticpersist.LoadOptions{Client: s.client, Reuse: &s.reuse, Limits: s.persistenceLimits})
+	loaded, loadErr := semanticpersist.Load(ctx, s.persistencePath, s.serviceLoadOptions())
 	if loadErr != nil {
 		return errors.Join(err, fmt.Errorf("reload CURRENT: %w", loadErr))
 	}
@@ -53,6 +55,13 @@ func (s *semanticRuntime) resolveSaveError(ctx context.Context, err error) error
 	}
 	s.service, s.generation, s.loadedFromDisk = loaded.Service, loaded.Generation, true
 	return fmt.Errorf("reloaded CURRENT generation %d after uncertain write: %w", loaded.Generation.ID, err)
+}
+
+func (s *semanticRuntime) serviceLoadOptions() semanticpersist.LoadOptions {
+	return semanticpersist.LoadOptions{
+		Client: s.client, Reuse: &s.reuse,
+		Limits: s.persistenceLimits, Representation: s.representation,
+	}
 }
 
 func buildSemanticRuntime(ctx context.Context, log *slog.Logger, cfg config.SemanticConfig) (*semanticRuntime, error) {
@@ -86,14 +95,13 @@ func buildSemanticRuntime(ctx context.Context, log *slog.Logger, cfg config.Sema
 		},
 		compaction: cfg.Compaction,
 	}
+	if cfg.Persistence.Quantize {
+		runtimeState.representation = vector.Int8
+	}
 	currentPath := filepath.Join(cfg.Persistence.Path, "CURRENT")
 	if cfg.Persistence.Enabled && cfg.Persistence.LoadOnStart {
 		if _, statErr := os.Stat(currentPath); statErr == nil {
-			loaded, loadErr := semanticpersist.Load(ctx, cfg.Persistence.Path, semanticpersist.LoadOptions{
-				Reuse:  &runtimeState.reuse,
-				Client: client,
-				Limits: runtimeState.persistenceLimits,
-			})
+			loaded, loadErr := semanticpersist.Load(ctx, cfg.Persistence.Path, runtimeState.serviceLoadOptions())
 			if loadErr != nil {
 				return nil, fmt.Errorf("load semantic index: %w", loadErr)
 			}
@@ -113,6 +121,7 @@ func buildSemanticRuntime(ctx context.Context, log *slog.Logger, cfg config.Sema
 	}
 	serviceConfig.Index.Operational.Capacity.MaxLiveVectors = cfg.MaxLiveVectors
 	serviceConfig.Index.Build.MaxNeighbors = cfg.Build.MaxNeighbors
+	serviceConfig.Index.Representation = runtimeState.representation
 	serviceConfig.Index.Build.EfConstruction = cfg.Build.EfConstruction
 	serviceConfig.Index.Operational.Capacity.MaxStaleVectors = cfg.MaxLiveVectors
 	semanticService, err := service.New(client, serviceConfig)

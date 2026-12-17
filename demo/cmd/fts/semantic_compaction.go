@@ -156,7 +156,7 @@ func verifyAndPruneSemanticGenerations(
 		runtimeState.persistencePath,
 		runtimeState.generation,
 		wantStats,
-		runtimeState.persistenceLimits,
+		semanticpersist.LoadOptions{Limits: runtimeState.persistenceLimits, Representation: runtimeState.representation},
 	)
 	report.verifyDuration = time.Since(verifyStartedAt)
 	if verifyErr != nil {
@@ -185,9 +185,9 @@ func verifySemanticGeneration(
 	path string,
 	wantGeneration semanticpersist.Generation,
 	wantStats index.Statistics,
-	limits semanticpersist.Limits,
+	options semanticpersist.LoadOptions,
 ) error {
-	loaded, err := semanticpersist.Load(ctx, path, semanticpersist.LoadOptions{Limits: limits})
+	loaded, err := semanticpersist.Load(ctx, path, options)
 	if err != nil {
 		return err
 	}

@@ -53,7 +53,9 @@ func (invalidPersistenceClient) Embed(context.Context, []string) ([][]float32, e
 func TestCompactAndSaveServiceRestoresModel(t *testing.T) {
 	ctx, root := t.Context(), t.TempDir()
 	client := persistentTestClient(t, "v1")
-	svc, err := service.New(client, persistentTestConfig(t, client))
+	cfg := persistentTestConfig(t, client)
+	cfg.Index.Representation = vector.Int8
+	svc, err := service.New(client, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +68,12 @@ func TestCompactAndSaveServiceRestoresModel(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Resume the next batch from the checkpoint, just as the demo does.
+		loaded, err := semanticpersist.Load(ctx, root, semanticpersist.LoadOptions{Client: client, Representation: vector.Int8})
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc = loaded.Service
 	}
 	opts := semanticpersist.CompactAndSaveOptions{SaveOptions: semanticpersist.SaveOptions{ExpectedCurrentGeneration: &gen}, Policy: &index.CompactionPolicy{MergeSegmentThreshold: 2}}
 	next, err := semanticpersist.CompactAndSaveService(ctx, root, svc, opts)

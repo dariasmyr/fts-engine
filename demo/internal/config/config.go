@@ -51,6 +51,7 @@ type SemanticOllamaConfig struct {
 }
 
 type SemanticPersistenceConfig struct {
+	Quantize     bool   `yaml:"quantize"`
 	Enabled      bool   `yaml:"enabled"`
 	Path         string `yaml:"path"`
 	LoadOnStart  bool   `yaml:"load_on_start"`
@@ -398,9 +399,6 @@ func validateConfig(cfg *Config) error {
 	}
 	if c.MergeSegmentThreshold < 0 || c.MergeSegmentThreshold == 1 || c.StaleRowThreshold < 0 || c.MaxRebuildRows < 0 || c.RetainGenerations < 0 {
 		return fmt.Errorf("invalid semantic compaction thresholds or retention")
-	}
-	if c.Mode == "full" && (c.MergeSegmentThreshold != 0 || c.StaleRowThreshold != 0 || c.MaxRebuildRows != 0) {
-		return fmt.Errorf("semantic compaction thresholds require policy mode")
 	}
 	if cfg.Semantic.Compaction.Enabled {
 		if !cfg.Semantic.Enabled {

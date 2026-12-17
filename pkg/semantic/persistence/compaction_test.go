@@ -3,6 +3,7 @@ package persistence
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,7 +11,59 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
+
+func TestCompactAndSaveInt8UsesOriginalFloat32Rows(t *testing.T) {
+	ctx, root := t.Context(), t.TempDir()
+	src := newTestIndex(t)
+	addTestDocumentSegment(t, ctx, src, "first", []float32{1, 0.317})
+	addTestDocumentSegment(t, ctx, src, "stale", []float32{2, -3})
+	addTestDocumentSegment(t, ctx, src, "last", []float32{-4, 1.137})
+	if err := src.DeleteDocument(ctx, "stale"); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.Commit(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	gen := saveTestGenerations(t, ctx, root, src, 1)[0]
+	loaded, err := Load(ctx, root, LoadOptions{Representation: vector.Int8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := CompactAndSave(ctx, root, loaded.Index, CompactAndSaveOptions{SaveOptions: SaveOptions{ExpectedCurrentGeneration: &gen}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ram := testSnapshot(t, ctx, loaded.Index)
+	if len(ram.Segments) != 1 || ram.Segments[0].Index.Len() != 2 {
+		t.Fatal("expected one segment containing both live rows")
+	}
+	if _, ok := ram.Segments[0].Index.Vectors().(*vector.Int8Matrix); !ok {
+		t.Fatal("compaction changed the search representation")
+	}
+	disk, err := Load(ctx, root, LoadOptions{})
+	if err != nil || disk.Generation != next {
+		t.Fatalf("reload: %v, %v", disk.Generation, err)
+	}
+	if _, err := src.Compact(ctx, index.CompactOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// Serialize both matrices: equality of the SVEC hashes covers every
+	// float32 bit, row order, and the omission of the deleted document.
+	hash := func(idx *index.Index) vector.FileRef {
+		t.Helper()
+		rows := testSnapshot(t, ctx, idx).Segments[0].Index.Vectors().(*vector.Float32Matrix)
+		ref, err := encodeVectors(ctx, DefaultLimits(), io.Discard, rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ref
+	}
+	if hash(disk.Index) != hash(src) {
+		t.Fatal("persisted vectors differ from direct Float32 compaction")
+	}
+}
 
 func TestCompactAndSavePublishesSelectedSegments(t *testing.T) {
 	t.Parallel()
@@ -260,6 +313,6 @@ func setupCompactionSave(t *testing.T, root string) (*index.Index, Generation) {
 
 func compactWithCheckpoints(ctx context.Context, root string, idx *index.Index, ids []index.SegmentID, expected Generation, cfg settings) (Generation, error) {
 	var saved saveResult
-	_, err := idx.Compact(ctx, index.CompactOptions{SegmentIDs: ids, BeforePublish: saved.beforePublish(ctx, root, nil, expected, &cfg)})
+	_, err := idx.Compact(ctx, index.CompactOptions{SegmentIDs: ids, BeforePublish: saved.beforePublish(ctx, root, nil, expected, &cfg, readCompactionBase)})
 	return saved.result(err)
 }

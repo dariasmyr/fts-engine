@@ -72,6 +72,7 @@ semantic:
   persistence:
     enabled: true
     path: "./data/semantic/local"
+    quantize: false # build and load the search index in int8; vectors on disk remain float32
     load_on_start: true
     save_on_build: true
     max_file_bytes: 1073741824 # 1 GiB; compacted 244k x 768 vectors.bin is about 715 MiB

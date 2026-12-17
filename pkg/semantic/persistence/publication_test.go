@@ -102,7 +102,7 @@ func testPublicationFault(t *testing.T, mode, op string, f publicationFault) {
 		cfg.checkpoints.beforeStep = hook
 	}
 	var saved saveResult
-	before := saved.beforePublish(ctx, root, pipeline, previous, &cfg)
+	before := saved.beforePublish(ctx, root, pipeline, previous, &cfg, readSaveBase)
 	if op == "commit" {
 		err = commit(ctx, before)
 	} else {

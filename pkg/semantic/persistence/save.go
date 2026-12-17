@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"os"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
@@ -71,7 +72,7 @@ func CommitAndSave(
 	}
 	expected := *options.ExpectedCurrentGeneration
 	var saved saveResult
-	err = idx.Commit(ctx, saved.beforePublish(ctx, dst, options.Pipeline, expected, &cfg))
+	err = idx.Commit(ctx, saved.beforePublish(ctx, dst, options.Pipeline, expected, &cfg, readSaveBase))
 	return saved.result(err)
 }
 
@@ -105,7 +106,7 @@ func CommitAndSaveService(ctx context.Context, dst string, svc *service.Service,
 	}
 	expected := *options.ExpectedCurrentGeneration
 	var saved saveResult
-	err = svc.Commit(ctx, saved.beforePublish(ctx, dst, &pipeline, expected, &cfg))
+	err = svc.Commit(ctx, saved.beforePublish(ctx, dst, &pipeline, expected, &cfg, readSaveBase))
 	return saved.result(err)
 }
 
@@ -143,9 +144,11 @@ type saveResult struct {
 	err        error
 }
 
-func (s *saveResult) beforePublish(ctx context.Context, dst string, pipeline *service.PipelineConfig, expected Generation, cfg *settings) index.BeforePublish {
+type saveBaseReader func(context.Context, *lockedDirectory, Generation, index.Revision, *service.PipelineConfig) (storedGeneration, error)
+
+func (s *saveResult) beforePublish(ctx context.Context, dst string, pipeline *service.PipelineConfig, expected Generation, cfg *settings, readBase saveBaseReader) index.BeforePublish {
 	return func(snapshot index.Snapshot) error {
-		s.generation, s.err = saveSnapshot(ctx, dst, snapshot, pipeline, expected, *cfg)
+		s.generation, s.err = writeSnapshot(ctx, dst, snapshot, pipeline, expected, *cfg, readBase)
 		// CURRENT may reference this snapshot. Accept it in RAM, but report the disk error.
 		if errors.Is(s.err, ErrIndeterminate) {
 			return nil
@@ -166,14 +169,66 @@ func saveSnapshot(
 	dst string,
 	snapshot index.Snapshot,
 	pipeline *service.PipelineConfig,
+	expected Generation,
+	cfg settings,
+) (Generation, error) {
+	if snapshot.Revision.Config.Representation == vector.Int8 {
+		if err := ctx.Err(); err != nil {
+			return Generation{}, err
+		}
+		return Generation{}, fmt.Errorf("%w: use CommitAndSave to capture Float32 vectors before Int8 publication", ErrUnsupportedVersion)
+	}
+	return writeSnapshot(ctx, dst, snapshot, pipeline, expected, cfg, readSaveBase)
+}
+
+// readSaveBase accepts an empty directory for a first save; otherwise CURRENT
+// must identify the expected generation of the same index and pipeline.
+func readSaveBase(ctx context.Context, d *lockedDirectory, expected Generation, revision index.Revision, pipeline *service.PipelineConfig) (storedGeneration, error) {
+	current, err := readCurrentGeneration(ctx, d.layout, d.limits)
+	if errors.Is(err, ErrCurrentMissing) {
+		if expected.ID != 0 {
+			return storedGeneration{}, ErrStaleGeneration
+		}
+		return storedGeneration{}, nil
+	}
+	if err != nil {
+		return storedGeneration{}, err
+	}
+	if err := index.ValidateMetadata(ctx, current.metadata.IndexMetadata); err != nil {
+		return storedGeneration{}, mapDomainError(err)
+	}
+	if current.manifest.GenerationID != expected.ID {
+		return storedGeneration{}, ErrStaleGeneration
+	}
+	diskConfig := revision.Config
+	diskConfig.Representation = vector.Float32
+	if err := checkSameIndex(current.metadata, revision.ID, diskConfig, pipeline); err != nil {
+		return storedGeneration{}, err
+	}
+	return current, nil
+}
+
+func writeSnapshot(
+	ctx context.Context,
+	dst string,
+	snapshot index.Snapshot,
+	pipeline *service.PipelineConfig,
 	expectedCurrentGeneration Generation,
 	cfg settings,
+	readBase saveBaseReader,
 ) (Generation, error) {
 	if err := ctx.Err(); err != nil {
 		return Generation{}, err
 	}
 
 	// Validate the detached domain state before acquiring filesystem resources.
+	var pendingFloat32ByID map[index.VectorID]vector.Vector
+	if snapshot.Revision.Config.Representation == vector.Int8 {
+		pendingFloat32ByID = make(map[index.VectorID]vector.Vector)
+		for id, row := range snapshot.AddedVectors() {
+			pendingFloat32ByID[id] = row
+		}
+	}
 	state, err := prepareState(ctx, snapshot, pipeline, cfg.limits)
 	if err != nil {
 		return Generation{}, err
@@ -188,22 +243,13 @@ func saveSnapshot(
 
 	var nextGeneration *cachedGeneration
 	generation, err := withLockedDirectory(dst, createIfMissing, cfg, func(operation *lockedDirectory) (Generation, error) {
-		current, err := readCurrentGeneration(ctx, operation.layout, operation.limits)
-		hasCurrent := err == nil
-		if err != nil && !errors.Is(err, ErrCurrentMissing) {
+		current, err := readBase(ctx, operation, expectedCurrentGeneration, snapshot.Revision, pipeline)
+		if err != nil {
 			return Generation{}, err
 		}
-		if hasCurrent {
-			if err := index.ValidateMetadata(ctx, current.metadata.IndexMetadata); err != nil {
-				return Generation{}, mapDomainError(err)
-			}
-		}
-		if current.manifest.GenerationID != expectedCurrentGeneration.ID {
-			return Generation{}, ErrStaleGeneration
-		}
-		if hasCurrent {
-			if err := checkSameIndex(current.metadata, snapshot.Revision.ID, snapshot.Revision.Config, pipeline); err != nil {
-				return Generation{}, err
+		for id := range pendingFloat32ByID {
+			if id <= current.metadata.MaxAllocatedVectorID {
+				return Generation{}, ErrStaleGeneration
 			}
 		}
 
@@ -217,7 +263,7 @@ func saveSnapshot(
 		}
 		nextGeneration = cfg.reuse.newGeneration(dst, snapshot.Revision.ID)
 		cached := cfg.reuse.segmentsFor(nextGeneration, current.manifestRef)
-		segmentRefs, err := operation.persistSegments(ctx, snapshot.Segments, current, cached)
+		segmentRefs, err := operation.persistSegments(ctx, snapshot.Segments, current, cached, pendingFloat32ByID)
 		if err != nil {
 			return Generation{}, err
 		}
@@ -238,7 +284,7 @@ func saveSnapshot(
 	return generation, err
 }
 
-func (d *lockedDirectory) persistSegments(ctx context.Context, segments []index.SegmentSnapshot, current storedGeneration, cached map[index.SegmentID]cachedSegment) ([]manifestcodec.SegmentRef, error) {
+func (d *lockedDirectory) persistSegments(ctx context.Context, segments []index.SegmentSnapshot, current storedGeneration, cached map[index.SegmentID]cachedSegment, pendingFloat32ByID map[index.VectorID]vector.Vector) ([]manifestcodec.SegmentRef, error) {
 	// Segment order follows vector IDs, not necessarily segment IDs. This
 	// lookup finds a candidate, but a matching ID alone does not establish reuse.
 	currentRefs := make(map[index.SegmentID]int, len(current.metadata.Segments))
@@ -255,7 +301,7 @@ func (d *lockedDirectory) persistSegments(ctx context.Context, segments []index.
 			candidate := current.manifest.Segments[position]
 			entry, found := cached[segment.ID]
 			matches := found && entry.ref == candidate && entry.identity == segment.Index.Identity()
-			if !matches {
+			if !matches && pendingFloat32ByID == nil {
 				var err error
 				matches, err = matchesSegment(ctx, d.limits, d.checkpoints, segment.Index, candidate)
 				if err != nil {
@@ -270,7 +316,11 @@ func (d *lockedDirectory) persistSegments(ctx context.Context, segments []index.
 				continue
 			}
 		}
-		ref, err := d.writeSegment(ctx, segment.Index)
+		var vectors iter.Seq2[vector.Vector, error]
+		if pendingFloat32ByID != nil {
+			vectors = d.getVectorsToSave(ctx, current, segment.Rows, pendingFloat32ByID)
+		}
+		ref, err := d.writeSegment(ctx, segment.Index, vectors)
 		if err != nil {
 			return nil, err
 		}
@@ -288,9 +338,8 @@ func prepareState(
 	limits Limits,
 ) (statecodec.PreparedState, error) {
 	metadata := snapshot.Metadata()
-	if metadata.Config.Representation != vector.Float32 {
-		return statecodec.PreparedState{}, fmt.Errorf("%w: Int8 generation persistence is not supported", ErrUnsupportedVersion)
-	}
+	// SVEC is always canonical Float32, regardless of the live search matrix.
+	metadata.Config.Representation = vector.Float32
 	record := statecodec.State{IndexMetadata: metadata, Pipeline: pipeline}
 	// Check the domain even for a candidate supplied directly to the private
 	// write helper. The SSTA codec enforces separate external budgets.
@@ -304,7 +353,7 @@ func prepareState(
 		if err := contextcheck.PeriodicError(ctx, i); err != nil {
 			return statecodec.PreparedState{}, err
 		}
-		if err := index.ValidateSegmentCompatibility(segment.Index, metadata.Config, len(segment.Rows)); err != nil {
+		if err := index.ValidateSegmentCompatibility(segment.Index, snapshot.Revision.Config, len(segment.Rows)); err != nil {
 			return statecodec.PreparedState{}, mapDomainError(err)
 		}
 		if err := validateSegmentLimits(segment.Index, limits); err != nil {

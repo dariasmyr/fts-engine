@@ -49,6 +49,58 @@ func TestLoadQuantizesStoredSegment(t *testing.T) {
 	}
 }
 
+func TestCommitAndSaveInt8PreservesFloat32AcrossResume(t *testing.T) {
+	ctx, root := t.Context(), t.TempDir()
+	cfg := newTestIndex(t).Config()
+	cfg.Representation = vector.Int8
+	cfg.Operational.Capacity.MaxSegments = 1 // second commit merges disk and pending rows
+	idx, err := index.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, _ := vector.NewSpec(cfg.Dimensions)
+	input := [][]float32{{1, 0.317}, {-4, 1.137}}
+	var gen Generation
+	for i, id := range []document.ID{"first", "second"} {
+		if err := stageTestDocument(ctx, idx, id, input[i]); err != nil {
+			t.Fatal(err)
+		}
+		gen, err = CommitAndSave(ctx, root, idx, SaveOptions{ExpectedCurrentGeneration: &gen})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ram := testSnapshot(t, ctx, idx)
+		if len(ram.Segments) != 1 {
+			t.Fatal("expected one segment after commit")
+		}
+		if _, ok := ram.Segments[0].Index.Vectors().(*vector.Int8Matrix); !ok {
+			t.Fatal("expected Int8 search matrix")
+		}
+		stored, err := Load(ctx, root, LoadOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := testSnapshot(t, ctx, stored.Index).Segments[0].Index.Vectors().(*vector.Float32Matrix)
+		got, err := encodeVectors(ctx, DefaultLimits(), io.Discard, rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exact, err := vector.NewFloat32Matrix(spec, input[:i+1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := encodeVectors(ctx, DefaultLimits(), io.Discard, exact)
+		if err != nil || got != want {
+			t.Fatalf("generation %d: SVEC differs from exact Float32 rows: %v", gen.ID, err)
+		}
+		resumed, err := Load(ctx, root, LoadOptions{Representation: vector.Int8})
+		if err != nil {
+			t.Fatal(err)
+		}
+		idx = resumed.Index
+	}
+}
+
 func TestInt8SemanticCommitRetryAndCompaction(t *testing.T) {
 	ctx := t.Context()
 	cfg := newTestIndex(t).Config()

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"os"
 	"path/filepath"
 
@@ -26,7 +27,7 @@ func (d *lockedDirectory) verifyReusedSegment(ctx context.Context, candidate man
 	return d.checkpoints.after(checkpointVerifyReusedSegment)
 }
 
-func (d *lockedDirectory) writeSegment(ctx context.Context, index *hnsw.Index) (manifestcodec.SegmentRef, error) {
+func (d *lockedDirectory) writeSegment(ctx context.Context, index *hnsw.Index, canonical iter.Seq2[vector.Vector, error]) (manifestcodec.SegmentRef, error) {
 
 	segmentTemp, err := os.MkdirTemp(d.layout.segments, ".tmp-seg-")
 	if err != nil {
@@ -42,13 +43,22 @@ func (d *lockedDirectory) writeSegment(ctx context.Context, index *hnsw.Index) (
 	if err := d.checkpoints.before(ctx, checkpointWriteVectors); err != nil {
 		return manifestcodec.SegmentRef{}, err
 	}
-	rows, ok := index.Vectors().(*vector.Float32Matrix)
-	if !ok || rows == nil {
-		return manifestcodec.SegmentRef{}, ErrCorrupt
-	}
-	vectorsRef, err := writeVectors(ctx, d.limits, filepath.Join(segmentTemp, storedVectorsFileName), rows)
+	vectorsRef, err := writeFile(filepath.Join(segmentTemp, storedVectorsFileName), func(w io.Writer) (vector.FileRef, error) {
+		if canonical != nil {
+			meta, err := vector.WriteVectors(ctx, w, index.Vectors().Spec(), index.Len(), canonical, d.limits.vectorFileLimits())
+			return meta.FileRef, err
+		}
+		rows, ok := index.Vectors().(*vector.Float32Matrix)
+		if !ok || rows == nil {
+			return vector.FileRef{}, ErrCorrupt
+		}
+		return encodeVectors(ctx, d.limits, w, rows)
+	})
 	if err != nil {
 		return manifestcodec.SegmentRef{}, err
+	}
+	if vectorsRef.Size > d.limits.maxVectorFileBytes() {
+		return manifestcodec.SegmentRef{}, ErrLimitExceeded
 	}
 	if err := d.checkpoints.after(checkpointWriteVectors); err != nil {
 		return manifestcodec.SegmentRef{}, err
@@ -143,20 +153,6 @@ func encodeVectors(ctx context.Context, limits Limits, writer io.Writer, source 
 func encodeGraph(ctx context.Context, writer io.Writer, index *hnsw.Index, vectors manifestcodec.FileRef) (manifestcodec.FileRef, error) {
 	metadata, err := index.WriteGraph(ctx, writer, vectors)
 	return metadata.FileRef, err
-}
-
-func writeVectors(ctx context.Context, limits Limits, path string, source *vector.Float32Matrix) (manifestcodec.FileRef, error) {
-
-	ref, err := writeFile(path, func(writer io.Writer) (manifestcodec.FileRef, error) {
-		return encodeVectors(ctx, limits, writer, source)
-	})
-	if err != nil {
-		return manifestcodec.FileRef{}, err
-	}
-	if ref.Size > limits.maxVectorFileBytes() {
-		return manifestcodec.FileRef{}, ErrLimitExceeded
-	}
-	return ref, nil
 }
 
 func writeGraph(ctx context.Context, limits Limits, path string, index *hnsw.Index, vectors manifestcodec.FileRef) (manifestcodec.FileRef, error) {

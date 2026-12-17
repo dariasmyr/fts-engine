@@ -30,7 +30,7 @@ func testSnapshot(t *testing.T, ctx context.Context, idx *index.Index) index.Sna
 
 func commitWithCheckpoints(ctx context.Context, root string, idx *index.Index, expected Generation, cfg settings) (Generation, error) {
 	var saved saveResult
-	err := idx.Commit(ctx, saved.beforePublish(ctx, root, nil, expected, &cfg))
+	err := idx.Commit(ctx, saved.beforePublish(ctx, root, nil, expected, &cfg, readSaveBase))
 	return saved.result(err)
 }
 

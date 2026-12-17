@@ -39,6 +39,8 @@ func TestLoadReadsSemanticSearchConfig(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	data := []byte(`semantic:
+  persistence:
+    quantize: true
   build:
     max_neighbors: 24
     ef_construction: 160
@@ -55,6 +57,9 @@ func TestLoadReadsSemanticSearchConfig(t *testing.T) {
 		t.Fatalf("Load() error = %v", err)
 	}
 	want := SemanticSearchConfig{EfSearch: 12, CandidateChunks: 18}
+	if !cfg.Semantic.Persistence.Quantize {
+		t.Fatal("expected quantization to be enabled from YAML")
+	}
 	if cfg.Semantic.Build != (SemanticBuildConfig{MaxNeighbors: 24, EfConstruction: 160}) {
 		t.Fatalf("unexpected semantic build settings: %+v", cfg.Semantic.Build)
 	}
