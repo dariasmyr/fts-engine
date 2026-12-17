@@ -5,8 +5,29 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
 	"github.com/dariasmyr/fts-engine/demo/internal/domain/models"
 )
+
+func TestSearchInputFitsAfterResize(t *testing.T) {
+	m := model{searchInput: textinput.New(), limitInput: textinput.New()}
+	m.searchInput.Prompt = "fts> "
+	m.searchInput.SetValue("my query")
+	for _, size := range []tea.WindowSizeMsg{
+		{Width: 80, Height: 24}, {Width: 140, Height: 32}, {Width: 180, Height: 40},
+		{Width: minWidth, Height: minHeight},
+	} {
+		next, _ := m.Update(size)
+		m = next.(model)
+		view := m.View()
+		if !strings.Contains(view, "fts> my query") || lipgloss.Height(view) > size.Height || lipgloss.Width(view) > size.Width {
+			t.Errorf("search layout at %dx%d: got %dx%d", size.Width, size.Height, lipgloss.Width(view), lipgloss.Height(view))
+		}
+	}
+}
 
 func TestModelSectionSystemUsesModeSpecificIndexDetails(t *testing.T) {
 	t.Parallel()

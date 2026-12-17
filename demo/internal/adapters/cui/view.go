@@ -26,7 +26,7 @@ func (m *model) layout() {
 
 	limitWidth := 12
 	searchWidth := max(availableWidth-limitWidth-3, 16)
-	m.searchInput.Width = max(searchWidth-4, 12)
+	m.searchInput.Width = max(searchWidth-2-lipgloss.Width(m.searchInput.Prompt)-1, 1)
 	m.limitInput.Width = 6
 
 	resultWidth := availableWidth
@@ -34,9 +34,9 @@ func (m *model) layout() {
 	helpWidth := m.helpPanelWidth()
 	switch {
 	case m.width >= tripleLayoutW:
-		resultWidth = max(availableWidth-sidebarWidth-helpWidth-2, 28)
+		resultWidth = max(availableWidth-sidebarWidth-helpWidth-6, 28)
 	case m.width >= dualHelpLayoutW:
-		resultWidth = max(availableWidth-helpWidth-1, 28)
+		resultWidth = max(availableWidth-helpWidth-3, 28)
 	}
 	m.resultsView.Width = max(resultWidth-4, 20)
 
@@ -61,7 +61,7 @@ func (m model) View() string {
 	}
 
 	searchPanel := panelStyle(m.focus == focusSearch).
-		Width(m.searchInput.Width + 4).
+		Width(m.searchInput.Width + lipgloss.Width(m.searchInput.Prompt) + 3).
 		Render(panelTitle(m.mode.inputTitle(), m.focus == focusSearch) + "\n" + m.searchInput.View())
 
 	limitPanel := panelStyle(m.focus == focusLimit).
@@ -70,7 +70,11 @@ func (m model) View() string {
 
 	top := m.renderTop(searchPanel, limitPanel)
 	body := m.renderBody()
-	footer := m.renderStatusBar()
+	innerWidth := m.width - appStyle.GetHorizontalFrameSize()
+	footer := lipgloss.NewStyle().Width(innerWidth).Render(m.renderStatusBar())
+	// Reserve the input and status rows before fitting the optional panels.
+	bodyHeight := m.height - lipgloss.Height(top) - lipgloss.Height(footer) - 2
+	body = lipgloss.NewStyle().MaxWidth(innerWidth).MaxHeight(bodyHeight).Render(body)
 
 	return appStyle.Render(lipgloss.JoinVertical(lipgloss.Left, top, "", body, "", footer))
 }
