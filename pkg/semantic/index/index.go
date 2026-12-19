@@ -13,16 +13,17 @@ import (
 // Index owns in-memory staged document mutations and one immutable committed view.
 // AddDocument, ReplaceDocument, and DeleteDocument only stage changes. Commit
 // builds an HNSW segment and makes all staged changes searchable atomically.
-// Both representations live in RAM; persistence is managed outside the index.
+// Search always uses RAM, including when a Persistence is bound.
 type Index struct {
 	// writerGate serializes staging, commit, and compaction. It is a channel
 	// rather than sync.Mutex so callers can stop waiting through context.
 	writerGate    chan struct{}
 	indexFieldsMu sync.RWMutex
 
-	id     IndexID
-	config Config
-	spec   vector.Spec
+	id          IndexID
+	config      Config
+	spec        vector.Spec
+	persistence Persistence
 
 	// Mutable fields below are guarded by indexFieldsMu.
 	version IndexVersion
@@ -32,14 +33,20 @@ type Index struct {
 	documents map[document.ID]documentVectors
 	locations locationTable
 
+	committedDocuments   int
 	liveVectorCount      int
 	maxAllocatedVectorID VectorID
+	committedMaxVectorID VectorID
 	nextSegmentID        SegmentID
 }
 
-// New constructs an empty in-memory semantic index.
-func New(config Config) (*Index, error) {
-	config, err := config.NormalizeForNew()
+// New constructs an empty semantic index, in memory by default.
+func New(config Config, opts ...Option) (*Index, error) {
+	persistence, err := resolvePersistence(opts)
+	if err != nil {
+		return nil, err
+	}
+	config, err = config.NormalizeForNew()
 	if err != nil {
 		return nil, err
 	}
@@ -65,6 +72,7 @@ func New(config Config) (*Index, error) {
 		return nil, fmt.Errorf("semantic: generate index ID: %w", err)
 	}
 	return &Index{
+		persistence:   persistence,
 		writerGate:    make(chan struct{}, 1),
 		id:            id,
 		config:        config,
@@ -102,8 +110,8 @@ type Statistics struct {
 	MaxAllocatedVectorID VectorID
 }
 
-func (i *Index) physicalVectorCountLocked() int {
-	count := len(i.pending.additions)
+func (i *Index) committedPhysicalVectorCountLocked() int {
+	count := 0
 	if i.view != nil {
 		for _, view := range i.view.segments {
 			count += view.segment.len()
@@ -115,7 +123,7 @@ func (i *Index) physicalVectorCountLocked() int {
 func (i *Index) Statistics() Statistics {
 	i.indexFieldsMu.RLock()
 	defer i.indexFieldsMu.RUnlock()
-	physical := i.physicalVectorCountLocked()
+	physical := i.committedPhysicalVectorCountLocked() + len(i.pending.additions)
 	segmentCount := 0
 	if i.view != nil {
 		segmentCount = len(i.view.segments)
@@ -143,6 +151,12 @@ func (i *Index) acquireWriter(ctx context.Context) error {
 			i.releaseWriter()
 			return err
 		}
+		if i.persistence != nil {
+			if err := i.persistence.CheckWritable(); err != nil {
+				i.releaseWriter()
+				return err
+			}
+		}
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
@@ -150,3 +164,24 @@ func (i *Index) acquireWriter(ctx context.Context) error {
 }
 
 func (i *Index) releaseWriter() { <-i.writerGate }
+
+// CommittedStatistics returns searchable counts and whether a commit is
+// pending, including allocation-only changes. Both describe the same view.
+func (i *Index) CommittedStatistics() (Statistics, bool) {
+	i.indexFieldsMu.RLock()
+	defer i.indexFieldsMu.RUnlock()
+	physical := i.committedPhysicalVectorCountLocked()
+	return Statistics{
+		Documents:            i.committedDocuments,
+		Segments:             len(i.view.segments),
+		PhysicalVectors:      physical,
+		LiveVectors:          i.view.liveCount,
+		StaleVectors:         physical - i.view.liveCount,
+		MaxAllocatedVectorID: i.committedMaxVectorID,
+	}, i.hasPendingChanges()
+}
+
+// The caller holds indexFieldsMu or the writer gate.
+func (i *Index) hasPendingChanges() bool {
+	return i.version != i.view.version || !i.pending.empty() || i.maxAllocatedVectorID != i.committedMaxVectorID
+}

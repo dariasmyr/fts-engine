@@ -6,8 +6,6 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
@@ -25,7 +23,7 @@ func main() {
 	config.Index.Operational.Search.MaxResults = 10
 	config.Index.Operational.Search.MaxCandidateChunks = 100
 	config.Index.Operational.Search.MaxChunksPerResult = 3
-	semanticService, err := service.New(embedder, config)
+	semanticService, err := service.New(ctx, embedder, config)
 	must(err)
 
 	// Expected: no hits. The initial committed index is empty.
@@ -35,7 +33,7 @@ func main() {
 	// Expected: no hits. AddDocument only queues the mutation.
 	search(ctx, semanticService, "after AddDocument, before Commit")
 
-	must(semanticService.Commit(ctx, nil))
+	must(semanticService.Commit(ctx))
 	// Expected: doc-a. Commit makes the new index view searchable.
 	search(ctx, semanticService, "after Commit")
 
@@ -45,13 +43,13 @@ func main() {
 	// Expected: doc-a. The deletion is queued until Commit.
 	search(ctx, semanticService, "after DeleteDocument, before Commit")
 
-	must(semanticService.Commit(ctx, nil))
+	must(semanticService.Commit(ctx))
 	// Expected: no hits. The deletion is now committed.
 	search(ctx, semanticService, "after delete Commit")
 }
 
-func search(ctx context.Context, service *service.Service, label string) {
-	result, err := service.Search(ctx, "query", 1, index.QueryConfig{})
+func search(ctx context.Context, svc *service.Service, label string) {
+	result, err := svc.Search(ctx, "query", service.SearchOptions{MaxResults: 1})
 	must(err)
 	if len(result.Hits) == 0 {
 		fmt.Printf("%s: no hits\n", label)

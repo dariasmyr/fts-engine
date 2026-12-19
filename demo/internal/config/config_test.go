@@ -278,6 +278,13 @@ func TestValidateConfigRejectsUnsafeSemanticCompaction(t *testing.T) {
 			},
 			wantErrPart: "requires persistence",
 		},
+		{
+			name: "without durable writes",
+			configure: func(cfg *Config) {
+				cfg.Semantic.Persistence.SaveOnBuild = false
+			},
+			wantErrPart: "save_on_build",
+		},
 	}
 
 	for _, tt := range tests {

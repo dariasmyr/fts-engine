@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 
@@ -47,8 +46,8 @@ func (d *lockedDirectory) prune(ctx context.Context, retainGenerations int) (Pru
 	if err := index.ValidateMetadata(ctx, current.metadata.IndexMetadata); err != nil {
 		return result, mapDomainError(err)
 	}
-	// Objects are immutable while the root is locked. Only remember successful
-	// verification (including sync), and never carry it across operations.
+	// Objects are immutable while the root is locked. Never carry verification
+	// across operations.
 	var verified map[manifestcodec.SegmentRef]struct{}
 	if retainGenerations > 1 {
 		verified = make(map[manifestcodec.SegmentRef]struct{})
@@ -57,50 +56,43 @@ func (d *lockedDirectory) prune(ctx context.Context, retainGenerations int) (Pru
 		return result, corruptMissingReference(err)
 	}
 
-	ids, err := generationIDs(d.layout)
-	if err != nil {
-		return result, err
-	}
-	slices.SortFunc(ids, func(a, b uint64) int {
-		switch {
-		case a > b:
-			return -1
-		case a < b:
-			return 1
-		default:
-			return 0
-		}
-	})
-
 	retained := map[uint64]struct{}{current.manifest.GenerationID: {}}
 	reachable := make(map[string]struct{})
 	addReachable(reachable, current.manifest)
-	for _, id := range ids {
-		if len(retained) >= retainGenerations || id >= current.manifest.GenerationID {
-			continue
+	child := current.manifest
+	for len(retained) < retainGenerations && child.ParentGenerationID != 0 {
+		id := child.ParentGenerationID
+		// Earlier pruning can truncate history. A present directory with
+		// missing files, in contrast, is damaged, not a history boundary.
+		if _, err := os.Lstat(d.layout.generation(id)); errors.Is(err, os.ErrNotExist) {
+			break
+		} else if err != nil {
+			return result, err
 		}
-		persisted, openErr := readGeneration(ctx, d.layout, d.limits, id)
-		if openErr == nil {
-			openErr = mapDomainError(index.ValidateMetadata(ctx, persisted.metadata.IndexMetadata))
+		parent, err := readGeneration(ctx, d.layout, d.limits, id)
+		if err != nil {
+			return result, corruptMissingReference(err)
 		}
-		if openErr == nil {
-			openErr = d.verifyPruneSegments(ctx, persisted.manifest.Segments, verified)
+		if parent.manifestRef.SHA256 != child.ParentManifestHash {
+			return result, ErrCorrupt
 		}
-		if openErr == nil {
-			retained[id] = struct{}{}
-			addReachable(reachable, persisted.manifest)
-			continue
+		if err := checkSameIndex(current.metadata, parent.metadata.ID, parent.metadata.Config, parent.metadata.Pipeline); err != nil {
+			return result, errors.Join(ErrCorrupt, err)
 		}
-		if ctx.Err() != nil {
-			return result, ctx.Err()
+		if err := index.ValidateMetadata(ctx, parent.metadata.IndexMetadata); err != nil {
+			return result, mapDomainError(err)
 		}
-		if !errors.Is(openErr, ErrCorrupt) {
-			return result, openErr
+		if err := d.verifyPruneSegments(ctx, parent.manifest.Segments, verified); err != nil {
+			return result, corruptMissingReference(err)
 		}
+		retained[id] = struct{}{}
+		addReachable(reachable, parent.manifest)
+		child = parent.manifest
 	}
-
-	removed, err := d.removeUnretained(ctx, retained, reachable)
-	return removed, err
+	if err := d.confirmCurrent(ctx, current); err != nil {
+		return result, err
+	}
+	return d.removeUnretained(ctx, retained, reachable)
 }
 
 func addReachable(reachable map[string]struct{}, manifest manifestcodec.Manifest) {
@@ -202,7 +194,17 @@ func (d *lockedDirectory) removeUnretained(ctx context.Context, retained map[uin
 		if err != nil {
 			return result, err
 		}
-		if removed {
+		if !removed {
+			// A directory with foreign entries still owns its objects. If
+			// its references cannot be determined, stop before object GC.
+			if id, ok := parseGenerationName(filepath.Base(path)); ok {
+				left, err := readGeneration(ctx, l, d.limits, id)
+				if err != nil {
+					return result, corruptMissingReference(err)
+				}
+				addReachable(reachable, left.manifest)
+			}
+		} else {
 			dirtyDirectories[l.generations] = struct{}{}
 			if strings.HasPrefix(filepath.Base(path), ".tmp-gen-") {
 				result.RemovedTemporaryEntries++
@@ -211,7 +213,19 @@ func (d *lockedDirectory) removeUnretained(ctx context.Context, retained map[uin
 			}
 		}
 	}
+	// Sync even on retry: an earlier operation may have removed generations
+	// without completing this barrier.
+	if err := d.checkpoints.before(ctx, checkpointPruneGenerations); err != nil {
+		return result, err
+	}
+	if err := fsio.SyncDirectory(l.generations); err != nil {
+		return result, err
+	}
+	delete(dirtyDirectories, l.generations)
 	for _, path := range segmentTargets {
+		if _, keep := reachable[filepath.Base(path)]; keep {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}

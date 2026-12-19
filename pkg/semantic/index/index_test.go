@@ -34,7 +34,7 @@ func TestIndexNormalizesEmbeddings(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw[0] = 99
-	if err := index.Commit(t.Context(), nil); err != nil {
+	if err := index.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	stored := make([]float32, 2)
@@ -235,7 +235,7 @@ func TestCanceledCommitKeepsPreviousIndexViewVisible(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := index.Commit(ctx, nil); !errors.Is(err, context.Canceled) {
+	if err := index.Commit(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Commit() error = %v, want context.Canceled", err)
 	}
 	assertNearestDocument(t, index, []float32{10, 1}, "published")

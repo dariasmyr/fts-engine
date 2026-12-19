@@ -16,7 +16,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/currentcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/manifestcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/statecodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 )
 
 func metadataTestRow(vectorID index.VectorID, documentID document.ID, chunkID index.ChunkID) index.VectorRow {
@@ -40,17 +39,17 @@ func TestMetadataOnlyOperationsRejectSemanticallyCorruptCurrent(t *testing.T) {
 		metadata.Segments[0].Rows[0].VectorID = 0
 	})
 
-	if _, err := ReadCurrentMetadata(ctx, root, Limits{}); !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("ReadCurrentMetadata() error = %v, want ErrCorrupt", err)
+	if _, err := Inspect(ctx, root, Limits{}); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("Inspect() error = %v, want ErrCorrupt", err)
 	}
-	if _, err := Load(ctx, root, LoadOptions{}); !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("Load() error = %v, want ErrCorrupt", err)
+	if _, err := readFixture(ctx, root, fixtureReadOptions{}); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("readFixture() error = %v, want ErrCorrupt", err)
 	}
 	if _, err := pruneForTest(ctx, root, 1, Limits{}); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("Prune() error = %v, want ErrCorrupt", err)
 	}
-	if _, err := Save(ctx, root, idx, SaveOptions{ExpectedCurrentGeneration: &generations[1]}); !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("Save() error = %v, want ErrCorrupt", err)
+	if _, err := writeFixture(ctx, root, idx, fixtureOptions{ExpectedCurrentGeneration: &generations[1]}); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("writeFixture() error = %v, want ErrCorrupt", err)
 	}
 	if err := fsio.ValidateDirectory(newLayout(root).generation(generations[0].ID)); err != nil {
 		t.Fatalf("predecessor changed after rejected operations: %v", err)
@@ -74,11 +73,11 @@ func TestMetadataOnlyOperationsRejectVectorFileSizeMismatch(t *testing.T) {
 		metadata.MaxAllocatedVectorID++
 		segment.Rows = append(segment.Rows, metadataTestRow(metadata.MaxAllocatedVectorID, "other", "other"))
 	})
-	if _, err := Load(ctx, root, LoadOptions{}); !errors.Is(err, ErrCorrupt) {
-		t.Errorf("Load() = %v, want ErrCorrupt", err)
+	if _, err := readFixture(ctx, root, fixtureReadOptions{}); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("readFixture() = %v, want ErrCorrupt", err)
 	}
-	if _, err := ReadCurrentMetadata(ctx, root, Limits{}); !errors.Is(err, ErrCorrupt) {
-		t.Errorf("ReadCurrentMetadata() = %v, want ErrCorrupt", err)
+	if _, err := Inspect(ctx, root, Limits{}); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("Inspect() = %v, want ErrCorrupt", err)
 	}
 	if _, err := pruneForTest(ctx, root, 1, Limits{}); !errors.Is(err, ErrCorrupt) {
 		t.Errorf("Prune() = %v, want ErrCorrupt", err)
@@ -94,7 +93,7 @@ func TestPruneDistinguishesHistoricalCorruptionFromBudget(t *testing.T) {
 		limits Limits
 		want   error
 	}{
-		{name: "own capacity"},
+		{name: "own capacity", want: ErrCorrupt},
 		{name: "external budget", limits: Limits{MaxDocuments: 1}, want: ErrLimitExceeded},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -107,12 +106,12 @@ func TestPruneDistinguishesHistoricalCorruptionFromBudget(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if err := idx.Commit(ctx, nil); err != nil {
+			if err := idx.Commit(ctx); err != nil {
 				t.Fatal(err)
 			}
 			gens := saveTestGenerations(t, ctx, root, idx, 3)
 			rewriteGenerationState(t, root, gens[1], false, func(metadata *statecodec.State) {
-				if tc.want == nil {
+				if tc.want == ErrCorrupt {
 					metadata.Config.Operational.Ingestion.MaxChunksPerDocument = 1
 					metadata.Config.Operational.Search.MaxChunksPerResult = 1
 					if err := metadata.Config.ValidateCanonical(); err != nil {
@@ -131,34 +130,34 @@ func TestPruneDistinguishesHistoricalCorruptionFromBudget(t *testing.T) {
 				}
 			}
 			_, err := os.Lstat(newLayout(root).generation(gens[1].ID))
-			if tc.want == nil && !errors.Is(err, os.ErrNotExist) || tc.want != nil && err != nil {
+			if err != nil {
 				t.Fatalf("historical generation: %v", err)
 			}
 		})
 	}
 }
 
-func TestLoadChecksModelBeforeDomainRowValidation(t *testing.T) {
+func TestOpenChecksModelBeforeDomainRowValidation(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	root := t.TempDir()
 	client := newLineageTestClient(t)
-	config, err := service.DefaultConfig(client.Model())
+	config, err := fixtureConfig(client.Model())
 	if err != nil {
 		t.Fatal(err)
 	}
-	semanticService, err := service.New(client, config)
+	semanticService, err := index.New(config.Index)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := semanticService.AddDocument(ctx, persistenceDocument("corrupt")); err != nil {
+	if err := stageTestDocument(ctx, semanticService, "corrupt", []float32{1, 2}); err != nil {
 		t.Fatal(err)
 	}
-	if err := semanticService.Commit(ctx, nil); err != nil {
+	if err := semanticService.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	generation, err := SaveService(ctx, root, semanticService, SaveOptions{ExpectedCurrentGeneration: &Generation{}})
+	generation, err := writeFixture(ctx, root, semanticService, fixtureOptions{Pipeline: &config.Pipeline, ExpectedCurrentGeneration: &Generation{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,10 +171,11 @@ func TestLoadChecksModelBeforeDomainRowValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(ctx, root, LoadOptions{Client: client}); !errors.Is(err, ErrCorrupt) || !errors.Is(err, index.ErrInvalidSegment) {
+	rightModel, wrongModel := client.Model(), mismatch.Model()
+	if _, err := Open(ctx, root, OpenOptions{ExpectedModel: &rightModel}); !errors.Is(err, ErrCorrupt) || !errors.Is(err, index.ErrInvalidSegment) {
 		t.Fatalf("Load with matching model = %v, want domain row corruption", err)
 	}
-	if _, err := Load(ctx, root, LoadOptions{Client: mismatch}); !errors.Is(err, service.ErrModelServiceUnavailable) {
+	if _, err := Open(ctx, root, OpenOptions{ExpectedModel: &wrongModel}); !errors.Is(err, ErrImmutableConfigMismatch) {
 		t.Fatalf("Load with mismatched model = %v, want model error before row validation", err)
 	}
 
@@ -184,25 +184,25 @@ func TestLoadChecksModelBeforeDomainRowValidation(t *testing.T) {
 		row.VectorID = 1
 		row.Chunk.Field = "" // Encodable on the wire, invalid in the domain.
 	})
-	if _, err := Load(ctx, root, LoadOptions{Client: mismatch}); !errors.Is(err, service.ErrModelServiceUnavailable) {
+	if _, err := Open(ctx, root, OpenOptions{ExpectedModel: &wrongModel}); !errors.Is(err, ErrImmutableConfigMismatch) {
 		t.Fatalf("Load with invalid reference and mismatched model = %v, want model error", err)
 	}
-	if _, err := Load(ctx, root, LoadOptions{Client: client}); !errors.Is(err, ErrCorrupt) || !errors.Is(err, index.ErrInvalidSegment) {
+	if _, err := Open(ctx, root, OpenOptions{ExpectedModel: &rightModel}); !errors.Is(err, ErrCorrupt) || !errors.Is(err, index.ErrInvalidSegment) {
 		t.Fatalf("Load with invalid reference and matching model = %v, want domain corruption", err)
 	}
-	if _, err := ReadCurrentMetadata(ctx, root, Limits{}); !errors.Is(err, ErrCorrupt) || !errors.Is(err, index.ErrInvalidSegment) {
-		t.Fatalf("ReadCurrentMetadata with invalid reference = %v, want domain corruption", err)
+	if _, err := Inspect(ctx, root, Limits{}); !errors.Is(err, ErrCorrupt) || !errors.Is(err, index.ErrInvalidSegment) {
+		t.Fatalf("Inspect with invalid reference = %v, want domain corruption", err)
 	}
 
 	rewriteGenerationState(t, root, generation, true, func(metadata *statecodec.State) {
 		metadata.ID = index.IndexID{}
 	})
-	if _, err := Load(ctx, root, LoadOptions{Client: mismatch}); !errors.Is(err, ErrCorrupt) || !errors.Is(err, index.ErrInternalState) {
+	if _, err := Open(ctx, root, OpenOptions{ExpectedModel: &wrongModel}); !errors.Is(err, ErrCorrupt) || !errors.Is(err, index.ErrInternalState) {
 		t.Fatalf("Load with invalid header = %v, want header corruption before model check", err)
 	}
 }
 
-func TestPruneDoesNotRetainSemanticallyCorruptHistory(t *testing.T) {
+func TestPruneStopsOnSemanticallyCorruptHistory(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -215,16 +215,10 @@ func TestPruneDoesNotRetainSemanticallyCorruptHistory(t *testing.T) {
 	})
 
 	result, err := pruneForTest(ctx, root, 2, Limits{})
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, ErrCorrupt) || result != (PruneResult{}) {
+		t.Fatalf("Prune = %+v, %v", result, err)
 	}
-	if result.RemovedGenerations != 1 {
-		t.Fatalf("removed generations = %d, want 1", result.RemovedGenerations)
-	}
-	if _, err := os.Lstat(newLayout(root).generation(generations[1].ID)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("invalid historical generation error = %v, want os.ErrNotExist", err)
-	}
-	for _, generation := range []Generation{generations[0], generations[2]} {
+	for _, generation := range generations {
 		if err := fsio.ValidateDirectory(newLayout(root).generation(generation.ID)); err != nil {
 			t.Fatalf("retained generation %d: %v", generation.ID, err)
 		}
@@ -243,10 +237,11 @@ func TestRecoverRejectsSemanticallyCorruptCandidateWithoutChangingCurrent(t *tes
 		metadata.MaxAllocatedVectorID = 0
 	})
 
-	if err := SetCurrentGeneration(ctx, root, SetCurrentGenerationOptions{Generation: generations[0]}); !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("SetCurrentGeneration() error = %v, want ErrCorrupt", err)
+	generations[0].ManifestHash = testManifestHash(t, root, generations[0].ID)
+	if err := RestoreGeneration(ctx, root, RestoreGenerationOptions{Generation: generations[0]}); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("RestoreGeneration() error = %v, want ErrCorrupt", err)
 	}
-	info, err := ReadCurrentMetadata(ctx, root, Limits{})
+	info, err := Inspect(ctx, root, Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}

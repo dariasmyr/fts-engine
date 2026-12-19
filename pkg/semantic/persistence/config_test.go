@@ -10,7 +10,7 @@ import (
 func TestDefaultLimitsAcceptValidSemanticCapacity(t *testing.T) {
 	t.Parallel()
 
-	index, err := index.New(index.Config{
+	cfg := index.Config{
 		Dimensions: 768,
 
 		Operational: index.OperationalLimits{
@@ -18,20 +18,9 @@ func TestDefaultLimitsAcceptValidSemanticCapacity(t *testing.T) {
 			Ingestion: index.IngestionLimits{MaxChunksPerDocument: 64},
 			Search:    index.SearchLimits{MaxResults: 20, MaxCandidateChunks: 200, MaxChunksPerResult: 3},
 		},
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 
-	if _, err := semanticpersist.Save(
-		t.Context(),
-		t.TempDir(),
-		index,
-		semanticpersist.SaveOptions{
-			Limits:                    semanticpersist.DefaultLimits(),
-			ExpectedCurrentGeneration: &semanticpersist.Generation{},
-		},
-	); err != nil {
-		t.Fatalf("Save() with default persistence limits: %v", err)
+	if _, err := semanticpersist.Create(t.Context(), t.TempDir(), cfg, semanticpersist.CreateOptions{Limits: semanticpersist.DefaultLimits()}); err != nil {
+		t.Fatalf("Create() with default persistence limits: %v", err)
 	}
 }

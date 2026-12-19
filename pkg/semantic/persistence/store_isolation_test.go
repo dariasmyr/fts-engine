@@ -12,24 +12,29 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
-func TestRound4SaveDoesNotSilentlyReuseDifferentPhysicalSegment(t *testing.T) {
+func TestDetachedRestoreCannotReplaceStoreSegment(t *testing.T) {
 	ctx, root := t.Context(), t.TempDir()
-	client := persistentTestClient(t, "v1")
-	config := persistentTestConfig(t, client).Index
-	config.Build = hnsw.BuildConfig{MaxNeighbors: 4, EfConstruction: 16, Seed: 17}
-	idx, err := index.New(config)
+	config := index.Config{
+		Dimensions: 2,
+		Build:      hnsw.BuildConfig{MaxNeighbors: 4, EfConstruction: 16, Seed: 17},
+		Operational: index.OperationalLimits{
+			Capacity:  index.CapacityLimits{MaxLiveVectors: 16},
+			Ingestion: index.IngestionLimits{MaxChunksPerDocument: 2},
+			Search:    index.SearchLimits{MaxResults: 4, MaxCandidateChunks: 16, MaxChunksPerResult: 2},
+		},
+	}
+	store, err := semanticpersist.Create(ctx, root, config, semanticpersist.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := idx.AddDocument(ctx, "alpha", round4Embedding("alpha", []float32{1, 0})); err != nil {
+	idx := store.Index()
+	if err := idx.AddDocument(ctx, "alpha", isolationEmbedding("alpha", []float32{1, 0})); err != nil {
 		t.Fatal(err)
 	}
-	first, err := semanticpersist.CommitAndSave(ctx, root, idx, semanticpersist.SaveOptions{
-		ExpectedCurrentGeneration: &semanticpersist.Generation{},
-	})
-	if err != nil {
+	if err := idx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
+	first := store.Status().Generation
 	metadata, err := idx.Snapshot(ctx)
 	if err != nil || len(metadata.Segments) != 1 {
 		t.Fatalf("Snapshot: segments = %d, error = %v", len(metadata.Segments), err)
@@ -58,18 +63,14 @@ func TestRound4SaveDoesNotSilentlyReuseDifferentPhysicalSegment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := semanticpersist.Save(ctx, root, restored, semanticpersist.SaveOptions{ExpectedCurrentGeneration: &first})
-	if err != nil {
+	if restored.HasPersistence() {
+		t.Fatal("restore inherited storage")
+	}
+	loaded, err := semanticpersist.Open(ctx, root, semanticpersist.OpenOptions{})
+	if err != nil || loaded.Status().Generation != first {
 		t.Fatal(err)
 	}
-	loaded, err := semanticpersist.Load(ctx, root, semanticpersist.LoadOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if loaded.Generation.ID != next.ID || next.ID == first.ID {
-		t.Fatalf("save returned generation %d, loaded %d, original %d", next.ID, loaded.Generation.ID, first.ID)
-	}
-	reloaded, err := loaded.Index.Snapshot(ctx)
+	reloaded, err := loaded.Index().Snapshot(ctx)
 	if err != nil || len(reloaded.Segments) != 1 {
 		t.Fatalf("loaded Snapshot: segments = %d, error = %v", len(reloaded.Segments), err)
 	}
@@ -77,16 +78,16 @@ func TestRound4SaveDoesNotSilentlyReuseDifferentPhysicalSegment(t *testing.T) {
 	if err := reloaded.Segments[0].Index.Vectors().(*vector.Float32Matrix).ReadInto(ctx, 0, gotRow); err != nil {
 		t.Fatal(err)
 	}
-	gotSearch, err := loaded.Index.Search(ctx, query, 1, index.QueryConfig{})
+	gotSearch, err := loaded.Index().Search(ctx, query, 1, index.QueryConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(gotRow, wantRow) || !reflect.DeepEqual(gotSearch, wantSearch) {
-		t.Fatalf("generation %d silently reused old data: row %v, want %v; search %+v, want %+v", next.ID, gotRow, wantRow, gotSearch, wantSearch)
+	if !reflect.DeepEqual(gotRow, []float32{1, 0}) || reflect.DeepEqual(gotSearch, wantSearch) {
+		t.Fatalf("detached snapshot affected stored data: %v, %v", gotRow, gotSearch)
 	}
 }
 
-func round4Embedding(id document.ID, values []float32) []index.ChunkEmbedding {
+func isolationEmbedding(id document.ID, values []float32) []index.ChunkEmbedding {
 	return []index.ChunkEmbedding{{Ref: index.Ref{
 		ID: index.ChunkID(id + "-chunk"), DocID: id, Field: document.DefaultField, EndByte: 1,
 	}, Embedding: values}}

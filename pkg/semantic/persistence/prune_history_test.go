@@ -14,18 +14,20 @@ func TestPruneAfterRepeatedPartialCompaction(t *testing.T) {
 	ctx, root := t.Context(), t.TempDir()
 	idx, first := setupCompactionSave(t, root)
 	addTestDocumentSegment(t, ctx, idx, "fourth", []float32{8, 8})
-	g, err := Save(ctx, root, idx, SaveOptions{ExpectedCurrentGeneration: &first})
+	g, err := writeFixture(ctx, root, idx, fixtureOptions{ExpectedCurrentGeneration: &first})
 	if err != nil {
 		t.Fatal(err)
 	}
+	store := openTestRoot(t, root)
+	if store.Status().Generation != g {
+		t.Fatal("wrong base")
+	}
 	compact := func(ids ...index.SegmentID) Generation {
 		t.Helper()
-		next, err := CompactAndSave(ctx, root, idx, CompactAndSaveOptions{SaveOptions: SaveOptions{ExpectedCurrentGeneration: &g}, SegmentIDs: ids})
-		if err != nil {
+		if _, err := store.Index().Compact(ctx, index.CompactOptions{SegmentIDs: ids}); err != nil {
 			t.Fatal(err)
 		}
-		g = next
-		return g
+		return store.Status().Generation
 	}
 	middle := compact(1, 2)
 	last := compact(3, 4)
@@ -39,10 +41,10 @@ func TestPruneAfterRepeatedPartialCompaction(t *testing.T) {
 	// [A,B,C] -> [A,B,C,D] -> [E,C,D] -> [E,F]. E is shared.
 	prune(2, PruneResult{RemovedGenerations: 2, RemovedSegmentObjects: 2})
 	for _, gen := range []Generation{middle, last} {
-		if err := SetCurrentGeneration(ctx, root, SetCurrentGenerationOptions{Generation: gen}); err != nil {
+		if err := RestoreGeneration(ctx, root, RestoreGenerationOptions{Generation: gen}); err != nil {
 			t.Fatal(err)
 		}
-		loaded, err := Load(ctx, root, LoadOptions{})
+		loaded, err := readFixture(ctx, root, fixtureReadOptions{})
 		if err != nil || loaded.Index.Statistics().LiveVectors != 4 {
 			t.Fatalf("restore %v: %v", gen, err)
 		}

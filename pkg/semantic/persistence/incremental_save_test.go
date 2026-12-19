@@ -20,11 +20,14 @@ func TestIncrementalSaveWritesOnlyNewSegmentFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	current, err := CommitAndSave(ctx, root, idx, SaveOptions{ExpectedCurrentGeneration: &Generation{}})
+	if err := idx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	current, err := writeFixture(ctx, root, idx, fixtureOptions{ExpectedCurrentGeneration: &Generation{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	loaded, err := Load(ctx, root, LoadOptions{})
+	loaded, err := readFixture(ctx, root, fixtureReadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,10 +82,14 @@ func TestIncrementalSaveWritesOnlyNewSegmentFiles(t *testing.T) {
 		t.Fatal("unchanged save changed content refs")
 	}
 
+	store := openTestRoot(t, root)
+	idx = store.Index()
+	store.cfg.checkpoints = cfg.checkpoints
 	if err := idx.DeleteDocument(ctx, "deleted"); err != nil {
 		t.Fatal(err)
 	}
-	current, err = commitWithCheckpoints(ctx, root, idx, current, cfg)
+	err = idx.Commit(ctx)
+	current = store.Status().Generation
 	if err != nil || writes != 0 || graphWrites != 0 || reuses != 2 {
 		t.Fatalf("liveness-only save: %v, vector writes=%d, graph writes=%d, reuses=%d", err, writes, graphWrites, reuses)
 	}
@@ -95,7 +102,8 @@ func TestIncrementalSaveWritesOnlyNewSegmentFiles(t *testing.T) {
 	if err := stageTestDocument(ctx, idx, "new", []float32{7, 8}); err != nil {
 		t.Fatal(err)
 	}
-	current, err = commitWithCheckpoints(ctx, root, idx, current, cfg)
+	err = idx.Commit(ctx)
+	current = store.Status().Generation
 	if err != nil || writes != 1 || graphWrites != 1 || reuses != 3 {
 		t.Fatalf("save with one new segment: %v, vector writes=%d, graph writes=%d, reuses=%d", err, writes, graphWrites, reuses)
 	}
@@ -103,7 +111,7 @@ func TestIncrementalSaveWritesOnlyNewSegmentFiles(t *testing.T) {
 	if len(result.manifest.Segments) != 2 || result.manifest.Segments[0] != first.manifest.Segments[0] {
 		t.Fatalf("unexpected segment refs: %+v", result.manifest.Segments)
 	}
-	loaded, err = Load(ctx, root, LoadOptions{})
+	loaded, err = readFixture(ctx, root, fixtureReadOptions{})
 	if err != nil || loaded.Generation != current {
 		t.Fatalf("load saved generation: %+v, %v", loaded.Generation, err)
 	}

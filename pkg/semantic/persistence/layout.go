@@ -1,6 +1,7 @@
 package persistence
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -109,17 +110,16 @@ func parseGenerationName(name string) (uint64, bool) {
 	return id, err == nil && id != 0 && name == generationName(id)
 }
 
-func (d *lockedDirectory) syncLayout() error {
+func (d *lockedDirectory) syncLayout(ctx context.Context) error {
 	l := d.layout
 	for _, path := range []string{l.segments, l.objects, l.generations, l.root} {
 		if err := fsio.SyncDirectory(path); err != nil {
 			return err
 		}
 	}
-	if d.rootCreated {
-		if err := fsio.SyncDirectory(filepath.Dir(l.root)); err != nil {
-			return err
-		}
+	// A previous attempt may have created root but failed to sync its parent.
+	if err := d.checkpoints.before(ctx, checkpointSyncParent); err != nil {
+		return err
 	}
-	return nil
+	return fsio.SyncDirectory(filepath.Dir(filepath.Clean(l.root)))
 }

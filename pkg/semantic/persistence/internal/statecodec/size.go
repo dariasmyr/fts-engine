@@ -6,8 +6,8 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/internal/binio/record"
 	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 )
 
 func indexStateSize(value State, limits Config) (uint64, error) {
@@ -105,7 +105,7 @@ func indexStateSize(value State, limits Config) (uint64, error) {
 
 func validateConfigWireAndSize(
 	c index.Config,
-	pipeline *service.PipelineConfig,
+	pipeline *encoding.PipelineContract,
 	limits Config,
 	encodedSize *uint64,
 ) error {

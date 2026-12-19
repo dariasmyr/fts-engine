@@ -31,11 +31,11 @@ func TestSegmentReuseAcrossDivergedStorageCopies(t *testing.T) {
 		t.Fatal(err)
 	}
 	addTestDocumentSegment(t, ctx, base, "branch-a", []float32{3, 4})
-	second, err := Save(ctx, root, base, SaveOptions{ExpectedCurrentGeneration: &first})
+	second, err := writeFixture(ctx, root, base, fixtureOptions{ExpectedCurrentGeneration: &first})
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := Load(ctx, copyRoot, LoadOptions{})
+	other, err := readFixture(ctx, copyRoot, fixtureReadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestSegmentReuseAcrossDivergedStorageCopies(t *testing.T) {
 		t.Fatal(err)
 	}
 	addTestDocumentSegment(t, ctx, other.Index, "branch-b", []float32{5, 6})
-	otherNext, err := Save(ctx, copyRoot, other.Index, SaveOptions{ExpectedCurrentGeneration: &Generation{ID: other.Generation.ID}})
+	otherNext, err := writeFixture(ctx, copyRoot, other.Index, fixtureOptions{ExpectedCurrentGeneration: &other.Generation})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,16 +53,24 @@ func TestSegmentReuseAcrossDivergedStorageCopies(t *testing.T) {
 
 	// The number matches, but the vector and graph file hashes do not. Branch A's
 	// new segment is not yet present in the copy.
-	if _, err := Save(ctx, copyRoot, base, SaveOptions{ExpectedCurrentGeneration: &second}); err != nil {
+	if _, err := writeFixture(ctx, copyRoot, base, fixtureOptions{ExpectedCurrentGeneration: &second}); !errors.Is(err, ErrStaleGeneration) {
+		t.Fatalf("diverged locator: %v", err)
+	}
+	if _, err := writeFixture(ctx, copyRoot, base, fixtureOptions{ExpectedCurrentGeneration: &otherNext}); !errors.Is(err, ErrStaleGeneration) {
 		t.Fatal(err)
 	}
-	loaded, err := Load(ctx, copyRoot, LoadOptions{})
+	loaded, err := readFixture(ctx, copyRoot, fixtureReadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	hits, err := loaded.Index.Search(ctx, [][]float32{{3, 4}}, 1, index.QueryConfig{})
-	if err != nil || len(hits.Hits) != 1 || hits.Hits[0].DocID != "branch-a" || hits.Hits[0].Distance != 0 {
-		t.Fatalf("copied root did not persist branch A: %+v, %v", hits, err)
+	query := [][]float32{{5, 6}}
+	want, err := other.Index.Search(ctx, query, 1, index.QueryConfig{})
+	if err != nil || len(want.Hits) != 1 {
+		t.Fatalf("branch B: %+v, %v", want, err)
+	}
+	hits, err := loaded.Index.Search(ctx, query, 1, index.QueryConfig{})
+	if err != nil || loaded.Generation != otherNext || len(hits.Hits) != 1 || hits.Hits[0].DocID != "branch-b" || hits.Hits[0].Distance != want.Hits[0].Distance {
+		t.Fatalf("copied root did not preserve branch B: %+v, %v", hits, err)
 	}
 }
 
@@ -91,8 +99,8 @@ func TestSaveRejectsCorruptExistingSegmentObject(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if _, err := Save(ctx, root, idx, SaveOptions{ExpectedCurrentGeneration: &first}); !errors.Is(err, ErrCorrupt) {
-				t.Fatalf("Save() error = %v, want ErrCorrupt", err)
+			if _, err := writeFixture(ctx, root, idx, fixtureOptions{ExpectedCurrentGeneration: &first}); !errors.Is(err, ErrCorrupt) {
+				t.Fatalf("writeFixture() error = %v, want ErrCorrupt", err)
 			}
 			after, err := os.ReadFile(layout.current)
 			if err != nil {
@@ -118,7 +126,7 @@ func TestSaveDoesNotReuseDifferentGraphForSameVectors(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := idx.Commit(ctx, nil); err != nil {
+	if err := idx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	first := saveTestGenerations(t, ctx, root, idx, 1)[0]
@@ -169,10 +177,10 @@ func TestSaveDoesNotReuseDifferentGraphForSameVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Save(ctx, root, restored, SaveOptions{ExpectedCurrentGeneration: &first}); err != nil {
+	if _, err := writeFixture(ctx, root, restored, fixtureOptions{ExpectedCurrentGeneration: &first}); !errors.Is(err, ErrStaleGeneration) {
 		t.Fatal(err)
 	}
-	loaded, err := Load(ctx, root, LoadOptions{})
+	loaded, err := readFixture(ctx, root, fixtureReadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +192,7 @@ func TestSaveDoesNotReuseDifferentGraphForSameVectors(t *testing.T) {
 	if _, err := reloaded.Segments[0].Index.WriteGraph(ctx, &buf, binding); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(buf.Bytes(), graphFile) {
-		t.Fatal("save reused the old graph despite matching only the vectors")
+	if loaded.Generation != first || bytes.Equal(buf.Bytes(), graphFile) {
+		t.Fatal("a different graph replaced an immutable segment")
 	}
 }

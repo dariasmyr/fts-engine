@@ -14,15 +14,15 @@ import (
 	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
 )
 
-func TestLoadRejectsVectorAccessBeforeOpeningRoot(t *testing.T) {
+func TestOpenRejectsRepresentationBeforeOpeningRoot(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "missing")
-	loaded, err := semanticpersist.Load(t.Context(), root, semanticpersist.LoadOptions{VectorAccess: 1})
-	if !errors.Is(err, os.ErrInvalid) || loaded != (semanticpersist.Loaded{}) {
-		t.Errorf("Load with unknown mode = (%v, %v), want empty result and %v", loaded, err, os.ErrInvalid)
+	loaded, err := semanticpersist.Open(t.Context(), root, semanticpersist.OpenOptions{Representation: 255})
+	if !errors.Is(err, os.ErrInvalid) || loaded != nil {
+		t.Errorf("Open with unknown representation = (%v, %v), want empty result and %v", loaded, err, os.ErrInvalid)
 	}
 }
 
-func TestSaveLoadRestoresHNSWSearch(t *testing.T) {
+func TestStoreOpenRestoresHNSWSearch(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -35,10 +35,12 @@ func TestSaveLoadRestoresHNSWSearch(t *testing.T) {
 			Search:    index.SearchLimits{MaxResults: 4, MaxCandidateChunks: 16, MaxChunksPerResult: 2},
 		},
 	}
-	idx, err := index.New(config)
+	root := t.TempDir()
+	store, err := semanticpersist.Create(ctx, root, config, semanticpersist.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	idx := store.Index()
 	for _, item := range []struct {
 		docID  document.ID
 		vector []float32
@@ -59,7 +61,7 @@ func TestSaveLoadRestoresHNSWSearch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := idx.Commit(ctx, nil); err != nil {
+	if err := idx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 
@@ -68,21 +70,18 @@ func TestSaveLoadRestoresHNSWSearch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := t.TempDir()
-	generation, err := semanticpersist.Save(ctx, root, idx, semanticpersist.SaveOptions{
-		ExpectedCurrentGeneration: &semanticpersist.Generation{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if generation.ID != 1 {
-		t.Fatalf("generation ID = %d, want 1", generation.ID)
+	generation := store.Status().Generation
+	if generation.ID != 2 {
+		t.Fatalf("generation ID = %d, want 2", generation.ID)
 	}
 
-	loadedResult, err := semanticpersist.Load(ctx, root, semanticpersist.LoadOptions{Limits: semanticpersist.DefaultLimits()})
-	loaded, loadedGeneration := loadedResult.Index, loadedResult.Generation
+	loadedResult, err := semanticpersist.Open(ctx, root, semanticpersist.OpenOptions{Limits: semanticpersist.DefaultLimits()})
 	if err != nil {
 		t.Fatal(err)
+	}
+	loaded, loadedGeneration := loadedResult.Index(), loadedResult.Status().Generation
+	if loadedGeneration != generation {
+		t.Fatalf("Open() generation = %v, want %v", loadedGeneration, generation)
 	}
 	got, err := loaded.Search(ctx, query, 2, index.QueryConfig{})
 	if err != nil {
@@ -91,18 +90,12 @@ func TestSaveLoadRestoresHNSWSearch(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("restored search result = %+v, want %+v", got, want)
 	}
-	next, err := semanticpersist.Save(ctx, root, loaded, semanticpersist.SaveOptions{
-		ExpectedCurrentGeneration: &loadedGeneration,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if next.ID != 2 {
-		t.Fatalf("Save() generation = %d, want 2", next.ID)
+	if err := loaded.Commit(ctx); err != nil || loadedResult.Status().Generation != loadedGeneration {
+		t.Fatalf("no-op changed generation: %v", err)
 	}
 }
 
-func TestCompactSaveLoadContinuesWriting(t *testing.T) {
+func TestStoreReopenAfterCompactionContinuesWriting(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -119,10 +112,12 @@ func TestCompactSaveLoadContinuesWriting(t *testing.T) {
 			},
 		},
 	}
-	idx, err := index.New(config)
+	root := t.TempDir()
+	store, err := semanticpersist.Create(ctx, root, config, semanticpersist.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	idx := store.Index()
 	add := func(docID document.ID, values []float32) {
 		t.Helper()
 		err := idx.AddDocument(ctx, docID, []index.ChunkEmbedding{{
@@ -141,7 +136,7 @@ func TestCompactSaveLoadContinuesWriting(t *testing.T) {
 
 	add("replace", []float32{0, 1})
 	add("delete", []float32{10, 1})
-	if err := idx.Commit(ctx, nil); err != nil {
+	if err := idx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := idx.ReplaceDocument(ctx, "replace", []index.ChunkEmbedding{{
@@ -155,27 +150,21 @@ func TestCompactSaveLoadContinuesWriting(t *testing.T) {
 	if err := idx.DeleteDocument(ctx, "delete"); err != nil {
 		t.Fatal(err)
 	}
-	if err := idx.Commit(ctx, nil); err != nil {
+	if err := idx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := idx.Compact(ctx, index.CompactOptions{}); err != nil {
 		t.Fatal(err)
 	}
 
-	root := t.TempDir()
-	generation, err := semanticpersist.Save(ctx, root, idx, semanticpersist.SaveOptions{
-		ExpectedCurrentGeneration: &semanticpersist.Generation{},
-	})
+	generation := store.Status().Generation
+	loadedResult, err := semanticpersist.Open(ctx, root, semanticpersist.OpenOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	loadedResult, err := semanticpersist.Load(ctx, root, semanticpersist.LoadOptions{})
-	loaded, loadedGeneration := loadedResult.Index, loadedResult.Generation
-	if err != nil {
-		t.Fatal(err)
-	}
-	if loadedGeneration.ID != generation.ID {
-		t.Fatalf("Load() generation = %v, want %v", loadedGeneration, generation)
+	loaded, loadedGeneration := loadedResult.Index(), loadedResult.Status().Generation
+	if loadedGeneration != generation {
+		t.Fatalf("Open() generation = %v, want %v", loadedGeneration, generation)
 	}
 	if got := loaded.Statistics(); got.Documents != 1 || got.PhysicalVectors != 1 ||
 		got.LiveVectors != 1 || got.StaleVectors != 0 || got.MaxAllocatedVectorID != 3 {
@@ -191,18 +180,14 @@ func TestCompactSaveLoadContinuesWriting(t *testing.T) {
 
 	idx = loaded
 	add("continued", []float32{30, 1})
-	nextGeneration, err := semanticpersist.CommitAndSave(ctx, root, loaded, semanticpersist.SaveOptions{
-		ExpectedCurrentGeneration: &loadedGeneration,
-	})
+	err = loaded.Commit(ctx)
+	nextGeneration := loadedResult.Status().Generation
+	reopenedResult, err := semanticpersist.Open(ctx, root, semanticpersist.OpenOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	reopenedResult, err := semanticpersist.Load(ctx, root, semanticpersist.LoadOptions{})
-	reopened, reopenedGeneration := reopenedResult.Index, reopenedResult.Generation
-	if err != nil {
-		t.Fatal(err)
-	}
-	if reopenedGeneration.ID != nextGeneration.ID {
+	reopened, reopenedGeneration := reopenedResult.Index(), reopenedResult.Status().Generation
+	if reopenedGeneration != nextGeneration {
 		t.Fatalf("reopened generation = %v, want %v", reopenedGeneration, nextGeneration)
 	}
 	if got := reopened.Statistics(); got.Documents != 2 || got.LiveVectors != 2 || got.MaxAllocatedVectorID != 4 {

@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func BenchmarkSave(b *testing.B) {
+func BenchmarkSnapshot(b *testing.B) {
 	const (
 		documents    = 4096
 		segmentCount = 8
@@ -20,7 +20,7 @@ func BenchmarkSave(b *testing.B) {
 			segment*documentsPerSegment,
 			documentsPerSegment,
 		)
-		if err := index.Commit(ctx, nil); err != nil {
+		if err := index.Commit(ctx); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -46,7 +46,7 @@ func BenchmarkRestore(b *testing.B) {
 			segment*documentsPerSegment,
 			documentsPerSegment,
 		)
-		if err := index.Commit(context.Background(), nil); err != nil {
+		if err := index.Commit(context.Background()); err != nil {
 			b.Fatal(err)
 		}
 	}

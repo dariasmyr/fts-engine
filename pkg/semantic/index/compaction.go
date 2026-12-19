@@ -11,7 +11,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
-// CompactOptions selects segments and optionally supplies a publication callback.
+// CompactOptions selects segments for compaction.
 type CompactOptions struct {
 	// SegmentIDs selects adjacent segments in VectorID order. IDs must be unique
 	// but may be supplied in any order. Nil selects all segments; a non-nil
@@ -20,9 +20,13 @@ type CompactOptions struct {
 	// Policy selects a range instead of SegmentIDs. A non-nil policy and a
 	// non-nil SegmentIDs slice are mutually exclusive.
 	Policy *CompactionPolicy
-	// BeforePublish runs for manual selections (including no-ops) and for
-	// policy selections that change the view.
-	BeforePublish BeforePublish
+}
+
+// CompactionResult distinguishes selection from an applied physical change.
+// Changed can be true alongside ErrIndeterminate.
+type CompactionResult struct {
+	Selection CompactionSelection
+	Changed   bool
 }
 
 // A replacement occupies one contiguous range in view order (VectorID order,
@@ -49,31 +53,31 @@ func (p compactionPlan) noChange() bool {
 }
 
 // Compact combines the live vectors from the selected segments into one segment.
-// if none of their vectors are live, it removes those segments instead.
-func (i *Index) Compact(ctx context.Context, opts CompactOptions) (CompactionSelection, error) {
+// If none of their vectors are live, it removes those segments instead.
+// An unchanged selection skips Save. Pending mutations must be committed first.
+func (i *Index) Compact(ctx context.Context, opts CompactOptions) (CompactionResult, error) {
 	if err := i.acquireWriter(ctx); err != nil {
-		return CompactionSelection{}, err
+		return CompactionResult{}, err
 	}
 	defer i.releaseWriter()
 	plan, err := i.planCommittedCompaction(ctx, opts)
 	if err != nil {
-		return CompactionSelection{}, err
+		return CompactionResult{}, err
 	}
 	if opts.Policy != nil && plan.firstSegmentIndex == plan.pastLastSegmentIndex {
-		return CompactionSelection{SegmentIDs: []SegmentID{}}, nil
+		return CompactionResult{Selection: CompactionSelection{SegmentIDs: []SegmentID{}}}, nil
 	}
-	selection := plan.selection()
-	if plan.noChange() && opts.BeforePublish == nil {
-		return selection, nil
+	result := CompactionResult{Selection: plan.selection()}
+	if plan.noChange() {
+		return result, nil
 	}
 	candidate, err := i.prepareCompactCandidate(ctx, plan)
 	if err != nil {
-		return CompactionSelection{}, err
+		return result, err
 	}
-	if err := i.publishCandidate(ctx, candidate, opts.BeforePublish); err != nil {
-		return CompactionSelection{}, err
-	}
-	return selection, nil
+	err = i.applyCandidate(ctx, candidate)
+	result.Changed = i.view != plan.base
+	return result, err
 }
 
 // The caller holds the mutation gate from planning through publication.
@@ -81,10 +85,10 @@ func (i *Index) planCommittedCompaction(ctx context.Context, opts CompactOptions
 	if opts.Policy != nil && opts.SegmentIDs != nil {
 		return compactionPlan{}, ErrInvalidConfig
 	}
-	view := i.View()
-	if i.version != view.version {
+	if i.hasPendingChanges() {
 		return compactionPlan{}, ErrPendingMutations
 	}
+	view := i.View()
 	if opts.Policy != nil {
 		return selectCompaction(ctx, view, *opts.Policy)
 	}

@@ -56,30 +56,27 @@ func TestServiceUsesSeparateDocumentAndQueryEncoders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := NewService(idx, documents, queries)
+	service, err := NewWithEncoders(idx, documents, queries)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if config, ok := service.Config(); ok || config != (Config{}) {
-		t.Fatalf("Config() = %+v, %v; want unavailable", config, ok)
 	}
 	if err := service.AddDocument(t.Context(), document.Document{ID: "doc", Fields: map[string]document.FieldData{"body": {Text: "doc"}}}); err != nil {
 		t.Fatal(err)
 	}
-	pending, err := service.Search(t.Context(), "query", 1, index.QueryConfig{})
+	pending, err := service.Search(t.Context(), "query", SearchOptions{MaxResults: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(pending.Hits) != 0 {
 		t.Fatalf("Search() before Commit hits = %+v, want none", pending.Hits)
 	}
-	if err := service.Commit(t.Context(), nil); err != nil {
+	if err := service.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.SearchDocument(t.Context(), document.Document{ID: "query", Fields: map[string]document.FieldData{"body": {Text: "query"}}}, 1, index.QueryConfig{}); err != nil {
+	if _, err := service.SearchDocument(t.Context(), document.Document{ID: "query", Fields: map[string]document.FieldData{"body": {Text: "query"}}}, SearchOptions{MaxResults: 1}); err != nil {
 		t.Fatal(err)
 	}
-	committed, err := service.Search(t.Context(), "query", 1, index.QueryConfig{})
+	committed, err := service.Search(t.Context(), "query", SearchOptions{MaxResults: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +99,7 @@ func TestSearchSeesCommitDuringEncoding(t *testing.T) {
 		t.Fatal(err)
 	}
 	encoder := &serviceTestEncoder{value: []float32{1, 0}}
-	svc, err := NewService(idx, encoder, encoder)
+	svc, err := NewWithEncoders(idx, encoder, encoder)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,11 +107,11 @@ func TestSearchSeesCommitDuringEncoding(t *testing.T) {
 		t.Fatal(err)
 	}
 	encoder.onQuery = func() {
-		if err := idx.Commit(t.Context(), nil); err != nil {
+		if err := idx.Commit(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	got, err := svc.Search(t.Context(), "query", 1, index.QueryConfig{})
+	got, err := svc.Search(t.Context(), "query", SearchOptions{MaxResults: 1})
 	if err != nil || len(got.Hits) != 1 || got.Hits[0].DocID != "new" {
 		t.Fatalf("got %+v, %v", got, err)
 	}
@@ -128,15 +125,15 @@ func TestServiceValidatesSearchBeforeEncoding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := NewService(idx, encoder, encoder)
+	service, err := NewWithEncoders(idx, encoder, encoder)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := service.Search(t.Context(), "query", 3, index.QueryConfig{}); err == nil {
+	if _, err := service.Search(t.Context(), "query", SearchOptions{MaxResults: 3}); err == nil {
 		t.Fatal("Search() with excessive result count returned nil error")
 	}
-	if _, err := service.Search(t.Context(), "query", 1, index.QueryConfig{CandidateChunks: 9}); err == nil {
+	if _, err := service.Search(t.Context(), "query", SearchOptions{MaxResults: 1, CandidateChunks: 9}); err == nil {
 		t.Fatal("Search() with excessive candidate budget returned nil error")
 	}
 	if encoder.queryCalls != 0 {
@@ -144,29 +141,26 @@ func TestServiceValidatesSearchBeforeEncoding(t *testing.T) {
 	}
 }
 
-func TestServiceSavesDetachedCommittedState(t *testing.T) {
+func TestCustomEncoderIndexSnapshotIsDetached(t *testing.T) {
 	encoder := &serviceTestEncoder{value: []float32{1, 0}}
 	idx, err := index.New(serviceTestConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := NewService(idx, encoder, encoder)
+	service, err := NewWithEncoders(idx, encoder, encoder)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if service.Index() != idx {
-		t.Fatal("Index() did not return the index supplied to NewService")
 	}
 	if err := service.AddDocument(t.Context(), document.Document{
 		ID: "doc", Fields: map[string]document.FieldData{document.DefaultField: {Text: "x"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.Commit(t.Context(), nil); err != nil {
+	if err := service.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
-	saved, err := service.Snapshot(t.Context())
+	saved, err := idx.Snapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +168,7 @@ func TestServiceSavesDetachedCommittedState(t *testing.T) {
 	saved.Segments[0].LivenessWords[0] = 0
 	saved.Segments = nil
 
-	again, err := service.Snapshot(t.Context())
+	again, err := idx.Snapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +186,7 @@ func TestServiceDocumentIDsUsesCommittedView(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := NewService(idx, encoder, encoder)
+	service, err := NewWithEncoders(idx, encoder, encoder)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +201,7 @@ func TestServiceDocumentIDsUsesCommittedView(t *testing.T) {
 	if len(ids) != 0 {
 		t.Fatalf("DocumentIDs() before Commit = %v, want empty", ids)
 	}
-	if err := service.Commit(t.Context(), nil); err != nil {
+	if err := service.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	ids, err = service.DocumentIDs(t.Context())
@@ -219,35 +213,45 @@ func TestServiceDocumentIDsUsesCommittedView(t *testing.T) {
 	}
 }
 
-func TestServiceCommitPreservesPendingOnCallbackFailure(t *testing.T) {
+type testPersistence struct {
+	save func(index.Snapshot) error
+}
+
+func (*testPersistence) CheckWritable() error { return nil }
+func (p *testPersistence) Save(_ context.Context, _ index.Revision, s index.Snapshot) error {
+	return p.save(s)
+}
+
+func TestServiceCommitPreservesPendingOnSaveFailure(t *testing.T) {
 	encoder := &serviceTestEncoder{value: []float32{1, 0}}
-	idx, err := index.New(serviceTestConfig())
+	store := &testPersistence{}
+	idx, err := index.New(serviceTestConfig(), index.WithPersistence(store))
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := NewService(idx, encoder, encoder)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := NewWithEncoders(idx, encoder, encoder); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("bound encoder index: %v", err)
 	}
+	service := &Service{index: idx, documentEncoder: encoder, queryEncoder: encoder}
 	if err := service.AddDocument(t.Context(), document.Document{
 		ID: "doc", Fields: map[string]document.FieldData{document.DefaultField: {Text: "x"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	want := errors.New("reject candidate")
-	err = service.Commit(t.Context(), func(snapshot index.Snapshot) error {
-		if snapshot.Revision.Config != service.Index().Config() || snapshot.Revision.IndexVersion != 1 {
+	store.save = func(snapshot index.Snapshot) error {
+		if snapshot.Revision.Config != idx.Config() || snapshot.Revision.IndexVersion != 1 {
 			t.Fatalf("candidate = config %+v, revision %d", snapshot.Revision.Config, snapshot.Revision.IndexVersion)
 		}
 		return want
-	})
-	if !errors.Is(err, want) {
+	}
+	if err := service.Commit(t.Context()); !errors.Is(err, want) {
 		t.Fatalf("Commit() error = %v, want callback error", err)
 	}
-	if _, err := service.Snapshot(t.Context()); !errors.Is(err, index.ErrPendingMutations) {
+	if _, err := idx.Snapshot(t.Context()); !errors.Is(err, index.ErrPendingMutations) {
 		t.Fatalf("Snapshot() error = %v, want ErrPendingMutations", err)
 	}
-	result, err := service.Search(t.Context(), "query", 1, index.QueryConfig{})
+	result, err := service.Search(t.Context(), "query", SearchOptions{MaxResults: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,13 +259,14 @@ func TestServiceCommitPreservesPendingOnCallbackFailure(t *testing.T) {
 		t.Fatalf("failed candidate became searchable: %+v", result.Hits)
 	}
 
-	if err := service.Commit(t.Context(), func(snapshot index.Snapshot) error {
+	store.save = func(snapshot index.Snapshot) error {
 		snapshot.Segments[0].Rows[0].Chunk.DocID = "changed"
 		return nil
-	}); err != nil {
+	}
+	if err := service.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	result, err = service.Search(t.Context(), "query", 1, index.QueryConfig{})
+	result, err = service.Search(t.Context(), "query", SearchOptions{MaxResults: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +289,7 @@ func serviceTestConfig() index.Config {
 
 func TestNewIndexesCommitsAndSearchesText(t *testing.T) {
 	client, received := modelServiceTestClient(t, 512)
-	service, err := New(client, defaultModelConfig(t, client))
+	service, err := New(t.Context(), client, defaultModelConfig(t, client))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,17 +298,17 @@ func TestNewIndexesCommitsAndSearchesText(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	pending, err := service.Search(t.Context(), "query text", 1, index.QueryConfig{})
+	pending, err := service.Search(t.Context(), "query text", SearchOptions{MaxResults: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(pending.Hits) != 0 {
 		t.Fatalf("Search() before Commit hits = %+v, want none", pending.Hits)
 	}
-	if err := service.Commit(t.Context(), nil); err != nil {
+	if err := service.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	result, err := service.Search(t.Context(), "query text", 1, index.QueryConfig{})
+	result, err := service.Search(t.Context(), "query text", SearchOptions{MaxResults: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,12 +340,13 @@ func TestNewAcceptsCompleteConfig(t *testing.T) {
 		MaxQueryChunks: 128, MaxEfSearch: 128, MaxVisitLimit: config.Index.Operational.SearchDefaults.VisitLimit,
 	}
 
-	service, err := New(client, config)
+	config.Persistence = &PersistenceConfig{Path: t.TempDir()}
+	service, err := New(t.Context(), client, config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, ok := service.Config()
-	if !ok || got != config || service.index.Config() != config.Index {
+	got := service.store.Contract()
+	if got.Pipeline != config.Pipeline || service.index.Config() != config.Index {
 		t.Fatalf("config = %+v/%+v, want %+v", got, service.index.Config(), config)
 	}
 }
@@ -350,15 +356,16 @@ func TestNewNormalizesPipelineLimits(t *testing.T) {
 
 	client, _ := modelServiceTestClient(t, 512)
 	config := defaultModelConfig(t, client)
-	config.Pipeline.Limits = EncodingLimits{}
+	config.Pipeline.Limits = encoding.EncodingLimits{}
 
-	semanticService, err := New(client, config)
+	config.Persistence = &PersistenceConfig{Path: t.TempDir()}
+	semanticService, err := New(t.Context(), client, config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, ok := semanticService.Config()
-	if !ok || got.Pipeline.Limits.MaxFields != defaultMaxFields ||
-		got.Pipeline.Limits.MaxSourceBytes != defaultMaxSourceBytes ||
+	got := semanticService.store.Contract()
+	if got.Pipeline.Limits.MaxFields != 16 ||
+		got.Pipeline.Limits.MaxSourceBytes != 1<<20 ||
 		got.Pipeline.Limits.MaxEmbeddingBytes == 0 {
 		t.Fatalf("normalized pipeline limits = %+v", got.Pipeline.Limits)
 	}
@@ -380,7 +387,7 @@ func TestNewRejectsUnavailableModel(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := New(tt.client, config); !errors.Is(err, ErrInvalidConfig) {
+			if _, err := New(t.Context(), tt.client, config); !errors.Is(err, ErrInvalidConfig) {
 				t.Fatalf("New() error = %v, want ErrInvalidConfig", err)
 			}
 		})
@@ -391,12 +398,12 @@ func TestNewSplitsQueriesWithDocumentSplitter(t *testing.T) {
 	client, received := modelServiceTestClient(t, 512)
 	config := defaultModelConfig(t, client)
 	config.Pipeline.Chunking = chunk.Config{TargetBytes: 4, MaxBytes: 6, OverlapBytes: 1}
-	service, err := New(client, config)
+	service, err := New(t.Context(), client, config)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := service.Search(t.Context(), "abcdefghij", 1, index.QueryConfig{}); err != nil {
+	if _, err := service.Search(t.Context(), "abcdefghij", SearchOptions{MaxResults: 1}); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"query: abcd", "query: defg", "query: ghij"}
@@ -407,17 +414,14 @@ func TestNewSplitsQueriesWithDocumentSplitter(t *testing.T) {
 
 func TestQueryConfigIsRequestLocal(t *testing.T) {
 	client, _ := modelServiceTestClient(t, 512)
-	service, err := New(client, defaultModelConfig(t, client))
+	service, err := New(t.Context(), client, defaultModelConfig(t, client))
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, ok := service.Config()
-	if !ok {
-		t.Fatal("Config() unavailable")
-	}
-	_, _ = service.Search(t.Context(), "query", 1, index.QueryConfig{CandidateChunks: 10})
-	after, ok := service.Config()
-	if !ok || after != before {
+	before := service.index.Config()
+	_, _ = service.Search(t.Context(), "query", SearchOptions{MaxResults: 1, CandidateChunks: 10})
+	after := service.index.Config()
+	if after != before {
 		t.Fatal("request-local query config changed static semantic config")
 	}
 }
@@ -429,17 +433,17 @@ func TestNewBoundsAutomaticallySplitQueries(t *testing.T) {
 	config.Index.Operational.Ingestion.MaxChunksPerDocument = 2
 	config.Index.Operational.Search.MaxQueryChunks = 2
 	config.Index.Operational.Search.MaxChunksPerResult = 2
-	service, err := New(client, config)
+	service, err := New(t.Context(), client, config)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = service.Search(t.Context(), "abcdefghij", 1, index.QueryConfig{})
+	_, err = service.Search(t.Context(), "abcdefghij", SearchOptions{MaxResults: 1})
 	if !errors.Is(err, encoding.ErrInputLimitExceeded) {
 		t.Fatalf("Search() chunk-limit error = %v, want ErrInputLimitExceeded", err)
 	}
 
-	_, err = service.Search(t.Context(), strings.Repeat("a", int(defaultMaxSourceBytes)+1), 1, index.QueryConfig{})
+	_, err = service.Search(t.Context(), strings.Repeat("a", int(config.Pipeline.Limits.MaxSourceBytes)+1), SearchOptions{MaxResults: 1})
 	if !errors.Is(err, encoding.ErrInputLimitExceeded) {
 		t.Fatalf("Search() source-limit error = %v, want ErrInputLimitExceeded", err)
 	}
@@ -455,7 +459,7 @@ func TestNewPreservesProviderAndContextErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := New(client, defaultModelConfig(t, client))
+	service, err := New(t.Context(), client, defaultModelConfig(t, client))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -468,7 +472,7 @@ func TestNewPreservesProviderAndContextErrors(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := service.Search(ctx, "query", 1, index.QueryConfig{}); !errors.Is(err, context.Canceled) {
+	if _, err := service.Search(ctx, "query", SearchOptions{MaxResults: 1}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Search() error = %v, want context canceled", err)
 	}
 }
@@ -504,7 +508,7 @@ func TestServiceRejectsMalformedMetadataBeforeEmbedding(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			semanticService, err := New(client, defaultModelConfig(t, client))
+			semanticService, err := New(t.Context(), client, defaultModelConfig(t, client))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -538,7 +542,7 @@ func TestNewRejectsInvalidConfig(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			config := defaultModelConfig(t, client)
 			test.mutate(&config)
-			if _, err := New(client, config); !errors.Is(err, ErrInvalidConfig) {
+			if _, err := New(t.Context(), client, config); !errors.Is(err, ErrInvalidConfig) {
 				t.Fatalf("New() error = %v, want ErrInvalidConfig", err)
 			}
 		})
@@ -556,7 +560,7 @@ func TestNewUsesIndependentDocumentAndQueryChunkLimits(t *testing.T) {
 		MaxChunksPerResult: 2,
 		MaxQueryChunks:     3,
 	}
-	service, err := New(client, config)
+	service, err := New(t.Context(), client, config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -582,10 +586,10 @@ func TestNewUsesIndependentDocumentAndQueryChunkLimits(t *testing.T) {
 func TestNewUsesConfiguredEncodingLimits(t *testing.T) {
 	client, _ := modelServiceTestClient(t, 512)
 	config := defaultModelConfig(t, client)
-	config.Pipeline.Limits = EncodingLimits{
+	config.Pipeline.Limits = encoding.EncodingLimits{
 		MaxFields: 2, MaxSourceBytes: 128, MaxEmbeddingBytes: 16,
 	}
-	service, err := New(client, config)
+	service, err := New(t.Context(), client, config)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,10 +2,10 @@ package statecodec
 
 import (
 	"github.com/dariasmyr/fts-engine/v2/internal/binio/record"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
 )
 
-func encodePipelineConfig(e *record.Output, c *service.PipelineConfig, maxString int) {
+func encodePipelineConfig(e *record.Output, c *encoding.PipelineContract, maxString int) {
 	if c == nil {
 		e.WriteUint32(0)
 		return
@@ -26,7 +26,7 @@ func encodePipelineConfig(e *record.Output, c *service.PipelineConfig, maxString
 	e.WriteString(c.Model.QueryPrefix, maxString)
 }
 
-func decodePipelineConfig(d *record.Input) *service.PipelineConfig {
+func decodePipelineConfig(d *record.Input) *encoding.PipelineContract {
 	present := d.ReadUint32()
 	if present == 0 {
 		return nil
@@ -35,7 +35,7 @@ func decodePipelineConfig(d *record.Input) *service.PipelineConfig {
 		d.RejectCorrupt()
 		return nil
 	}
-	c := &service.PipelineConfig{}
+	c := &encoding.PipelineContract{}
 	c.Model.Dimensions = int(d.ReadUint32())
 	c.Model.ContextTokens = int(d.ReadUint32())
 	c.Chunking.TargetBytes = int(d.ReadUint32())

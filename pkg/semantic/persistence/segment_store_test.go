@@ -28,26 +28,26 @@ const (
 func TestOperationsRejectCorruptSegmentObject(t *testing.T) {
 	tests := []struct {
 		name string
-		run  func(context.Context, string, uint64) error
+		run  func(context.Context, string, Generation) error
 	}{
 		{
 			name: "load",
-			run: func(ctx context.Context, root string, _ uint64) error {
-				_, err := Load(ctx, root, LoadOptions{})
+			run: func(ctx context.Context, root string, _ Generation) error {
+				_, err := Open(ctx, root, OpenOptions{})
 				return err
 			},
 		},
 		{
 			name: "prune",
-			run: func(ctx context.Context, root string, _ uint64) error {
+			run: func(ctx context.Context, root string, _ Generation) error {
 				_, err := Prune(ctx, root, PruneOptions{RetainGenerations: 1})
 				return err
 			},
 		},
 		{
 			name: "recover",
-			run: func(ctx context.Context, root string, generationID uint64) error {
-				return SetCurrentGeneration(ctx, root, SetCurrentGenerationOptions{Generation: Generation{ID: generationID}})
+			run: func(ctx context.Context, root string, generation Generation) error {
+				return RestoreGeneration(ctx, root, RestoreGenerationOptions{Generation: generation})
 			},
 		},
 	}
@@ -70,7 +70,7 @@ func TestOperationsRejectCorruptSegmentObject(t *testing.T) {
 				generation := saveTestGenerations(t, ctx, root, index, 1)[0]
 				corruptFirstSegmentFile(t, root, corruption.fileName)
 
-				if err := operation.run(ctx, root, generation.ID); !errors.Is(err, ErrCorrupt) {
+				if err := operation.run(ctx, root, generation); !errors.Is(err, ErrCorrupt) {
 					t.Fatalf("operation error = %v, want ErrCorrupt", err)
 				}
 			})
@@ -78,7 +78,7 @@ func TestOperationsRejectCorruptSegmentObject(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsV2VectorFile(t *testing.T) {
+func TestOpenRejectsV2VectorFile(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -151,10 +151,13 @@ func TestLoadRejectsV2VectorFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var cache ReuseCache
-	loadedResult, err := Load(ctx, root, LoadOptions{Reuse: &cache})
-	if !errors.Is(err, ErrUnsupportedVersion) || loadedResult.Index != nil || cache.generation.Load() != nil {
-		t.Fatalf("Load of SVEC v2 = %+v, %v; want no index or cached generation and ErrUnsupportedVersion", loadedResult, err)
+	store, err := newStore(ctx, root, Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := store.open(ctx, OpenOptions{})
+	if !errors.Is(err, ErrUnsupportedVersion) || opened != nil || store.idx != nil || store.cache != nil {
+		t.Fatalf("Open of SVEC v2 = %+v, %v; want no index or cached generation and ErrUnsupportedVersion", opened, err)
 	}
 }
 

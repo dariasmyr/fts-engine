@@ -73,8 +73,8 @@ semantic:
     enabled: true
     path: "./data/semantic/local"
     quantize: false # build and load the search index in int8; vectors on disk remain float32
-    load_on_start: true
-    save_on_build: true
+    load_on_start: true # open CURRENT if present; false never overwrites an existing index
+    save_on_build: true # false: read existing index or build in RAM; disable compaction too
     max_file_bytes: 1073741824 # 1 GiB; compacted 244k x 768 vectors.bin is about 715 MiB
     max_load_bytes: 8589934592 # 8 GiB safety budget for loading a generation
   compaction:

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"hash/crc32"
 	"io"
@@ -20,10 +21,47 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
+
+func TestStateWireCompatibility(t *testing.T) {
+	// Captured before moving the model contract out of service (22b065a).
+	const header = "53535441120000000102030405060708090a0b0c0d0e0f10020000000100000008000000070000000300000002000000" +
+		"020000000800000001000000030000000400000008000000040000000800000008000000080000006300000000000000"
+	const pipeline = "010000000200000010000000080000001000000002000000050000000100000000080000000000001800000000000000" +
+		"050000006d6f64656c0200000076310a000000646f63756d656e743a200700000071756572793a20"
+	const rows = "0b000000000000000200000000000000020000000000000001000000010000000000000002000000010000000300000000000000" +
+		"0100000000000000070000006368756e6b2d3105000000646f632d31050000007469746c650000000000000000000000000500000000000000" +
+		"0200000000000000070000006368756e6b2d3205000000646f632d3104000000626f64790100000006000000000000000c00000000000000"
+	for _, tc := range []struct {
+		name string
+		wire string
+	}{
+		{"raw", header + "00000000" + rows + "5a82f6e8"},
+		{"model", header + pipeline + rows + "3a203b19"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := testIndexState(t)
+			if tc.name == "raw" {
+				want.Pipeline = nil
+			}
+			wire, err := hex.DecodeString(tc.wire)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, _, err := EncodeState(want, testStateLimits())
+			if err != nil || !bytes.Equal(data, wire) {
+				t.Fatalf("unexpected SSTA bytes: %x, err: %v", data, err)
+			}
+			got, err := DecodeState(wire, testStateLimits())
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("decoded state: %+v, err: %v", got, err)
+			}
+		})
+	}
+}
 
 func TestWriteStateFailsAfterWritingFirstBlock(t *testing.T) {
 	t.Parallel()
@@ -365,13 +403,13 @@ func TestDecodeStateRejectsSegmentLimit(t *testing.T) {
 func testIndexState(tb testing.TB) State {
 	tb.Helper()
 	return State{
-		Pipeline: &service.PipelineConfig{
+		Pipeline: &encoding.PipelineContract{
 			Model: embedding.Model{
 				ID: "model", Revision: "v1", Dimensions: 2, ContextTokens: 16,
 				DocumentPrefix: "document: ", QueryPrefix: "query: ",
 			},
 			Chunking:                chunk.Config{TargetBytes: 8, MaxBytes: 16, OverlapBytes: 2},
-			Limits:                  service.EncodingLimits{MaxFields: 5, MaxSourceBytes: 2048, MaxEmbeddingBytes: 24},
+			Limits:                  encoding.EncodingLimits{MaxFields: 5, MaxSourceBytes: 2048, MaxEmbeddingBytes: 24},
 			EncodingBehaviorVersion: 1,
 		},
 		IndexMetadata: index.IndexMetadata{

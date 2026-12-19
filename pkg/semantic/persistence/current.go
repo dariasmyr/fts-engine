@@ -14,21 +14,20 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
-// SetCurrentGeneration validates an existing generation and makes it current.
-// Save and CommitAndSave publish new generations without calling this function.
-// Normal Load never scans for or promotes orphan generations. Recovery is
-// strict: an existing CURRENT must be readable and compatible with the selected
-// generation. A corrupt CURRENT returns ErrCorrupt and is left unchanged.
-func SetCurrentGeneration(
+// RestoreGeneration validates and installs an exact generation. Reopen writers afterwards.
+func RestoreGeneration(
 	ctx context.Context,
 	dst string,
-	options SetCurrentGenerationOptions,
+	options RestoreGenerationOptions,
 ) error {
 	if ctx == nil {
 		return vector.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if options.Generation.ManifestHash == [32]byte{} {
+		return ErrStaleGeneration
 	}
 	if dst == "" || options.Generation.ID == 0 {
 		return ErrCorrupt
@@ -38,7 +37,7 @@ func SetCurrentGeneration(
 		return err
 	}
 	_, err = withLockedDirectory(dst, requireExisting, cfg, func(op *lockedDirectory) (struct{}, error) {
-		return struct{}{}, op.setCurrentGeneration(ctx, options.Generation.ID)
+		return struct{}{}, op.setCurrentGeneration(ctx, options.Generation)
 	})
 	return err
 }
@@ -78,10 +77,20 @@ func readCurrent(ctx context.Context, layout layout, limits Limits) (currentcode
 	return current, nil
 }
 
-func (operation *lockedDirectory) setCurrentGeneration(ctx context.Context, id uint64) error {
+// RestoreGenerationOptions identifies the exact snapshot selected for recovery.
+type RestoreGenerationOptions struct {
+	Generation Generation
+	Limits     Limits
+}
+
+func (operation *lockedDirectory) setCurrentGeneration(ctx context.Context, generation Generation) error {
+	id := generation.ID
 	candidate, err := readGeneration(ctx, operation.layout, operation.limits, id)
 	if err != nil {
 		return err
+	}
+	if generation != candidate.locator() {
+		return ErrStaleGeneration
 	}
 
 	current, err := readCurrentGeneration(ctx, operation.layout, operation.limits)
@@ -103,13 +112,28 @@ func (operation *lockedDirectory) setCurrentGeneration(ctx context.Context, id u
 	if _, err := index.Restore(ctx, snapshot); err != nil {
 		return mapDomainError(err)
 	}
-	if err := operation.syncGeneration(candidate.manifest); err != nil {
+	if err := operation.syncSegments(ctx, candidate.manifest); err != nil {
+		return err
+	}
+	if err := operation.syncGeneration(ctx, id); err != nil {
 		return err
 	}
 	return operation.replaceCurrent(ctx, currentcodec.Current{
 		GenerationID: id,
 		ManifestHash: candidate.manifestRef.SHA256,
 	})
+}
+
+// The caller has verified and synced the segment objects. A visible
+// CURRENT may still be an unconfirmed rename from another process.
+func (d *lockedDirectory) confirmCurrent(ctx context.Context, current storedGeneration) error {
+	if err := d.checkpoints.before(ctx, checkpointBarrier); err != nil {
+		return err
+	}
+	if err := fsio.SyncRegularFile(d.layout.current); err != nil {
+		return mapPersistFSError(err)
+	}
+	return d.syncGeneration(ctx, current.manifest.GenerationID)
 }
 
 func (o *lockedDirectory) publishCurrent(ctx context.Context, current currentcodec.Current) error {

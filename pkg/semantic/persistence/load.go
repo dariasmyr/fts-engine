@@ -2,12 +2,10 @@ package persistence
 
 import (
 	"context"
-	"fmt"
 	"os"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
@@ -32,20 +30,20 @@ func loadSnapshot(ctx context.Context, layout layout, limits Limits, persisted s
 }
 
 // StoredInfo is a detached copy of the immutable contract stored in CURRENT.
-// ReadCurrentMetadata validates metadata but does not open vector or HNSW segment objects.
+// Inspect validates metadata but does not open vector or HNSW segment objects.
 type StoredInfo struct {
 	Generation  Generation
 	IndexID     index.IndexID
 	IndexConfig index.Config
-	Pipeline    service.PipelineConfig
+	Pipeline    encoding.PipelineContract
 	HasPipeline bool
 }
 
-// ReadCurrentMetadata reads and validates the current generation metadata without restoring
+// Inspect reads and validates the current generation metadata without restoring
 // the index or requiring an embedding client. It decodes the complete semantic
 // state, so its cost grows with the stored rows even though it does not open
 // vector or HNSW segment objects. Zero limit fields use DefaultLimits.
-func ReadCurrentMetadata(ctx context.Context, dst string, limits Limits) (StoredInfo, error) {
+func Inspect(ctx context.Context, dst string, limits Limits) (StoredInfo, error) {
 	cfg, err := loadSettings(ctx, dst, limits)
 	if err != nil {
 		return StoredInfo{}, err
@@ -58,90 +56,41 @@ func ReadCurrentMetadata(ctx context.Context, dst string, limits Limits) (Stored
 		if err := index.ValidateMetadata(ctx, persisted.metadata.IndexMetadata); err != nil {
 			return StoredInfo{}, mapDomainError(err)
 		}
-		info := StoredInfo{
-			Generation:  Generation{ID: persisted.manifest.GenerationID},
-			IndexID:     persisted.metadata.ID,
-			IndexConfig: persisted.metadata.Config,
-		}
-		if persisted.metadata.Pipeline != nil {
-			info.Pipeline = *persisted.metadata.Pipeline
-			info.HasPipeline = true
-		}
-		return info, nil
+		return persisted.info(), nil
 	})
 }
 
-// Loaded is the current index or model-backed service and its generation token.
-// Exactly one of Index and Service is set on success. Model-backed loads do not
-// expose the mutable raw index.
-type Loaded struct {
-	Index      *index.Index
-	Service    *service.Service
-	Generation Generation
+func (persisted storedGeneration) info() StoredInfo {
+	info := StoredInfo{
+		Generation:  persisted.locator(),
+		IndexID:     persisted.metadata.ID,
+		IndexConfig: persisted.metadata.Config,
+	}
+	if persisted.metadata.Pipeline != nil {
+		info.Pipeline = *persisted.metadata.Pipeline
+		info.HasPipeline = true
+	}
+	return info
 }
 
-// Load restores CURRENT under one operation lock. If a client is supplied,
-// Load checks its model before reading the segment objects and binds it to
-// the restored index. Wire and header validation runs before the model check;
-// semantic row checks (including references on stale rows) run once during
-// index reconstruction, after reading the segment objects.
-func Load(ctx context.Context, dst string, options LoadOptions) (Loaded, error) {
-	cfg, err := loadSettings(ctx, dst, options.Limits)
+// restoreIndex reads the already selected generation under the operation lock.
+func (d *lockedDirectory) restoreIndex(
+	ctx context.Context,
+	persisted storedGeneration,
+	representation vector.Representation,
+	options ...index.Option,
+) (*index.Index, *segmentCache, error) {
+	snapshot, err := loadSnapshot(ctx, d.layout, d.limits, persisted, representation)
 	if err != nil {
-		return Loaded{}, err
+		return nil, nil, corruptMissingReference(err)
 	}
-	if options.VectorAccess != VectorAccessHeap {
-		return Loaded{}, fmt.Errorf("semantic/persistence: unknown vector access mode %d: %w", options.VectorAccess, os.ErrInvalid)
-	}
-	if options.Representation != vector.Float32 && options.Representation != vector.Int8 {
-		return Loaded{}, fmt.Errorf("semantic/persistence: unknown representation %d: %w", options.Representation, os.ErrInvalid)
-	}
-	client := options.Client
-	var model embedding.Model
-	if client != nil {
-		model = client.Model()
-		if model.Validate() != nil {
-			return Loaded{}, service.ErrModelServiceUnavailable
-		}
-	}
-
-	var nextGeneration *cachedGeneration
-	loaded, err := withLockedDirectory(dst, requireExisting, cfg, func(operation *lockedDirectory) (Loaded, error) {
-		persisted, err := readCurrentGeneration(ctx, operation.layout, operation.limits)
-		if err != nil {
-			return Loaded{}, err
-		}
-		pipeline := persisted.metadata.Pipeline
-		if client != nil && (pipeline == nil || pipeline.Model != model) {
-			return Loaded{}, service.ErrModelServiceUnavailable
-		}
-		snapshot, err := loadSnapshot(ctx, operation.layout, operation.limits, persisted, options.Representation)
-		if err != nil {
-			return Loaded{}, corruptMissingReference(err)
-		}
-		restored, err := index.Restore(ctx, snapshot)
-		if err != nil {
-			return Loaded{}, mapDomainError(err)
-		}
-		generation := Generation{ID: persisted.manifest.GenerationID}
-		nextGeneration = options.Reuse.newGeneration(dst, persisted.metadata.ID)
-		nextGeneration.recordSegments(persisted.manifestRef, snapshot.Segments, persisted.manifest.Segments)
-		if client == nil {
-			return Loaded{Index: restored, Generation: generation}, nil
-		}
-		svc, err := service.Restore(restored, client, *pipeline)
-		if err != nil {
-			return Loaded{}, err
-		}
-		return Loaded{Service: svc, Generation: generation}, nil
-	})
-	// Closing the operation can fail even if reconstruction succeeded.
-	options.Reuse.update(nextGeneration, err)
-	// Do not return a loaded index together with that error.
+	restored, err := index.Restore(ctx, snapshot, options...)
 	if err != nil {
-		return Loaded{}, err
+		return nil, nil, mapDomainError(err)
 	}
-	return loaded, nil
+	root, _ := os.Stat(d.layout.root) // No filesystem identity means a cold cache.
+	cache := newSegmentCache(root, persisted.manifestRef, snapshot.Segments, persisted.manifest.Segments)
+	return restored, cache, nil
 }
 
 func loadSettings(ctx context.Context, dst string, limits Limits) (settings, error) {

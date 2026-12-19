@@ -8,8 +8,8 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/binio"
 	"github.com/dariasmyr/fts-engine/v2/internal/binio/record"
 	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 )
 
 // SSTA wire-format version. Semantic persistence predates production use, so
@@ -37,7 +37,7 @@ const (
 // and the optional model pipeline needed to restore a service.
 type State struct {
 	index.IndexMetadata
-	Pipeline *service.PipelineConfig
+	Pipeline *encoding.PipelineContract
 }
 
 // PreparedState holds the wire-validated metadata and its exact encoded size.

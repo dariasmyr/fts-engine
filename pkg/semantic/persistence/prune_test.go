@@ -38,12 +38,12 @@ func TestPruneRetainsCurrentAndLatestValidGenerations(t *testing.T) {
 			t.Fatalf("retained generation %d: %v", generation.ID, err)
 		}
 	}
-	if _, err := Load(ctx, root, LoadOptions{}); err != nil {
+	if _, err := readFixture(ctx, root, fixtureReadOptions{}); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestPruneSkipsCorruptGenerationWhenSelectingRetention(t *testing.T) {
+func TestPruneRejectsCorruptRequiredAncestorBeforeDeletion(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -54,16 +54,10 @@ func TestPruneSkipsCorruptGenerationWhenSelectingRetention(t *testing.T) {
 	}
 
 	result, err := pruneForTest(ctx, root, 2, Limits{})
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, ErrCorrupt) || result != (PruneResult{}) {
+		t.Fatalf("Prune = %+v, %v", result, err)
 	}
-	if result.RemovedGenerations != 1 {
-		t.Fatalf("removed generations = %d, want 1", result.RemovedGenerations)
-	}
-	if _, err := os.Lstat(newLayout(root).generation(generations[1].ID)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("corrupt generation error = %v, want os.ErrNotExist", err)
-	}
-	for _, generation := range []Generation{generations[0], generations[2]} {
+	for _, generation := range generations {
 		if err := fsio.ValidateDirectory(newLayout(root).generation(generation.ID)); err != nil {
 			t.Fatalf("retained generation %d: %v", generation.ID, err)
 		}
@@ -123,10 +117,12 @@ func TestPruneRemovesRecognizedOrphansAndTempsOnly(t *testing.T) {
 
 	ctx := context.Background()
 	root := t.TempDir()
-	saveTestGenerations(t, ctx, root, newTestIndex(t), 1)
+	gens := saveTestGenerations(t, ctx, root, newTestIndex(t), 3)
+	if err := RestoreGeneration(ctx, root, RestoreGenerationOptions{Generation: gens[0]}); err != nil {
+		t.Fatal(err)
+	}
 	l := newLayout(root)
 
-	makeKnownContainer(t, l.generation(2), manifestFileName, metadataFileName)
 	makeKnownContainer(t, filepath.Join(l.generations, ".tmp-gen-test"), manifestFileName, metadataFileName)
 	makeKnownContainer(t, filepath.Join(l.segments, ".tmp-seg-test"), vectorsFileName, graphFileName)
 	orphanObject := "seg-" + strings.Repeat("a", 64)
@@ -145,7 +141,9 @@ func TestPruneRemovesRecognizedOrphansAndTempsOnly(t *testing.T) {
 		}
 	}
 	blockedGeneration := l.generation(3)
-	makeKnownContainer(t, blockedGeneration, manifestFileName, metadataFileName, "unknown")
+	if err := os.WriteFile(filepath.Join(blockedGeneration, "unknown"), []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	symlink := filepath.Join(l.segments, ".tmp-seg-link")
 	if err := os.Symlink(unknownRoot, symlink); err != nil {
 		t.Fatal(err)
@@ -210,7 +208,7 @@ func TestPruneRequiresExclusiveOperationLock(t *testing.T) {
 	}
 }
 
-func TestLoadRequiresExclusiveOperationLock(t *testing.T) {
+func TestOpenRequiresExclusiveOperationLock(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -222,27 +220,28 @@ func TestLoadRequiresExclusiveOperationLock(t *testing.T) {
 	}
 	defer lock.Close()
 
-	if _, err := Load(ctx, root, LoadOptions{}); !errors.Is(err, ErrLocked) {
-		t.Fatalf("Load() error = %v, want ErrLocked", err)
+	if _, err := Open(ctx, root, OpenOptions{}); !errors.Is(err, ErrLocked) {
+		t.Fatalf("Open() error = %v, want ErrLocked", err)
 	}
 }
 
-func TestSaveRequiresExclusiveOperationLock(t *testing.T) {
+func TestStoreCommitRequiresExclusiveOperationLock(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	root := t.TempDir()
-	idx := newTestIndex(t)
-	generation := saveTestGenerations(t, ctx, root, idx, 1)[0]
+	store := testStore(t, root)
+	if err := stageTestDocument(ctx, store.Index(), "pending", []float32{1, 2}); err != nil {
+		t.Fatal(err)
+	}
 	lock, err := acquireOperationLock(newLayout(root).lock)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer lock.Close()
 
-	_, err = Save(ctx, root, idx, SaveOptions{ExpectedCurrentGeneration: &generation})
-	if !errors.Is(err, ErrLocked) {
-		t.Fatalf("Save() error = %v, want ErrLocked", err)
+	if err := store.Index().Commit(ctx); !errors.Is(err, ErrLocked) {
+		t.Fatalf("Commit() error = %v, want ErrLocked", err)
 	}
 }
 
@@ -275,7 +274,7 @@ func saveTestGenerations(t *testing.T, ctx context.Context, root string, idx *in
 	result := make([]Generation, 0, count)
 	expected := Generation{}
 	for range count {
-		generation, err := Save(ctx, root, idx, SaveOptions{ExpectedCurrentGeneration: &expected})
+		generation, err := writeFixture(ctx, root, idx, fixtureOptions{ExpectedCurrentGeneration: &expected})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -325,7 +324,7 @@ func addTestSegment(t *testing.T, ctx context.Context, idx *index.Index) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := idx.Commit(ctx, nil); err != nil {
+	if err := idx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -23,9 +23,9 @@ type Snapshot struct {
 	additions []pendingVector
 }
 
-// AddedVectors yields the prepared vectors of a pending Int8 commit, before
-// quantization. It is empty on standalone snapshots and compact-only candidates.
-// Consumers needing exact vectors after publication must capture them here.
+// AddedVectors yields canonical prepared vectors in increasing VectorID order, before any
+// quantization. Borrow them only during Save. Standalone snapshots and
+// compaction-only candidates have no additions.
 func (s Snapshot) AddedVectors() iter.Seq2[VectorID, vector.Vector] {
 	return func(yield func(VectorID, vector.Vector) bool) {
 		for _, p := range s.additions {
@@ -54,8 +54,8 @@ func (i *Index) snapshotCandidate(
 	revision := Revision{ID: i.id, Config: i.config, IndexVersion: preconditions.version,
 		MaxAllocatedVectorID: preconditions.maxAllocatedVectorID, NextSegmentID: candidate.nextSegmentID}
 	s, err := snapshotRevision(ctx, revision, candidate.view)
-	if err == nil && candidate.resetPending && i.config.Representation == vector.Int8 {
-		s.additions = slices.Clone(i.pending.additions)
+	if err == nil && candidate.resetPending {
+		s.additions = i.pending.additions
 	}
 	return s, err
 }
@@ -70,9 +70,7 @@ func (i *Index) Snapshot(ctx context.Context) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	i.indexFieldsMu.RLock()
-	// Validation boundary: a standalone save never changes search visibility.
-	// It therefore rejects state that still requires Commit.
-	if !i.pending.empty() || i.version != i.view.version {
+	if i.hasPendingChanges() {
 		i.indexFieldsMu.RUnlock()
 		return Snapshot{}, ErrPendingMutations
 	}
@@ -107,11 +105,15 @@ func snapshotRevision(
 
 // Restore reconstructs a writable index from a snapshot. It validates the
 // untrusted state, copies rows and liveness, and shares the immutable indexes.
-func Restore(ctx context.Context, snapshot Snapshot) (*Index, error) {
+func Restore(ctx context.Context, snapshot Snapshot, opts ...Option) (*Index, error) {
 	if ctx == nil {
 		return nil, vector.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	persistence, err := resolvePersistence(opts)
+	if err != nil {
 		return nil, err
 	}
 	metadata := snapshot.Revision
@@ -164,6 +166,8 @@ func Restore(ctx context.Context, snapshot Snapshot) (*Index, error) {
 	}
 
 	return &Index{
+		persistence:          persistence,
+		committedMaxVectorID: metadata.MaxAllocatedVectorID,
 		writerGate:           make(chan struct{}, 1),
 		id:                   metadata.ID,
 		config:               config,
@@ -171,6 +175,7 @@ func Restore(ctx context.Context, snapshot Snapshot) (*Index, error) {
 		view:                 view,
 		version:              metadata.IndexVersion,
 		documents:            documents,
+		committedDocuments:   len(documents),
 		locations:            locations,
 		liveVectorCount:      view.liveCount,
 		maxAllocatedVectorID: metadata.MaxAllocatedVectorID,

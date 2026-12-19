@@ -58,7 +58,7 @@ func TestCleanupSelection(t *testing.T) {
 	}
 	p.MergeSegmentThreshold, p.MaxRebuildRows = 2, 10
 	pair, err := i.Compact(ctx, CompactOptions{Policy: &p})
-	if err != nil || !slices.Equal(pair.SegmentIDs, []SegmentID{1, 2}) || pair.LiveRows != 10 || pair.StaleRows != 9 {
+	if err != nil || !pair.Changed || !slices.Equal(pair.Selection.SegmentIDs, []SegmentID{1, 2}) || pair.Selection.LiveRows != 10 || pair.Selection.StaleRows != 9 {
 		t.Fatalf("merge: %+v, %v", pair, err)
 	}
 }
@@ -83,39 +83,41 @@ func TestPolicyRemovesLastFullyStaleSegment(t *testing.T) {
 	nextID := i.nextSegmentID
 	p := CompactionPolicy{MergeSegmentThreshold: 2, StaleRowThreshold: 1, MaxRebuildRows: 1}
 	s, err := i.Compact(ctx, CompactOptions{Policy: &p})
-	if err != nil || !slices.Equal(s.SegmentIDs, []SegmentID{1}) || s.LiveRows != 0 || s.StaleRows != 1 || i.Statistics().Segments != 0 || i.nextSegmentID != nextID {
+	if err != nil || !s.Changed || !slices.Equal(s.Selection.SegmentIDs, []SegmentID{1}) || s.Selection.LiveRows != 0 || s.Selection.StaleRows != 1 || i.Statistics().Segments != 0 || i.nextSegmentID != nextID {
 		t.Fatalf("selection %+v, stats %+v, next ID %d: %v", s, i.Statistics(), i.nextSegmentID, err)
 	}
 }
 
 func TestPolicyPublication(t *testing.T) {
-	i := compactionTestIndex(t, 3)
+	store := &testPersistence{}
+	i := compactionTestIndex(t, 3, WithPersistence(store))
 	ctx := t.Context()
 	old := i.View()
 	injected := errors.New("reject")
-	cb := func(Snapshot) error { return injected }
+	store.save = func(Snapshot) error { return injected }
 	for _, p := range []CompactionPolicy{{MergeSegmentThreshold: 1}, {MergeSegmentThreshold: -1}, {StaleRowThreshold: -1}, {MaxRebuildRows: -1}} {
-		if _, err := i.Compact(ctx, CompactOptions{Policy: &p, BeforePublish: cb}); !errors.Is(err, ErrInvalidConfig) {
+		if _, err := i.Compact(ctx, CompactOptions{Policy: &p}); !errors.Is(err, ErrInvalidConfig) {
 			t.Fatal(err)
 		}
 	}
 	for _, p := range []CompactionPolicy{{}, {MergeSegmentThreshold: 4}} {
-		sel, err := i.Compact(ctx, CompactOptions{Policy: &p, BeforePublish: cb})
-		if err != nil || sel.SegmentIDs == nil || len(sel.SegmentIDs) != 0 {
+		sel, err := i.Compact(ctx, CompactOptions{Policy: &p})
+		if err != nil || sel.Changed || sel.Selection.SegmentIDs == nil || len(sel.Selection.SegmentIDs) != 0 {
 			t.Fatalf("unexpected callback or selection: %+v %v", sel, err)
 		}
 	}
-	if _, err := i.Compact(ctx, CompactOptions{SegmentIDs: []SegmentID{}, BeforePublish: cb}); !errors.Is(err, injected) {
+	if result, err := i.Compact(ctx, CompactOptions{SegmentIDs: []SegmentID{}}); err != nil || result.Changed || store.calls != 3 {
 		t.Fatalf("manual no-op: %v", err)
 	}
 	p := CompactionPolicy{MergeSegmentThreshold: 2}
-	if _, err := i.Compact(ctx, CompactOptions{Policy: &p, BeforePublish: cb}); !errors.Is(err, injected) || i.View() != old {
+	if _, err := i.Compact(ctx, CompactOptions{Policy: &p}); !errors.Is(err, injected) || i.View() != old {
 		t.Fatalf("rejected policy changed view: %v", err)
 	}
+	store.save = nil
 	// First two rows merge into ID 4. The next pair is [4,3] in VectorID order.
 	for _, want := range [][]SegmentID{{1, 2}, {4, 3}} {
 		r, err := i.Compact(ctx, CompactOptions{Policy: &p})
-		if err != nil || !slices.Equal(r.SegmentIDs, want) {
+		if err != nil || !r.Changed || !slices.Equal(r.Selection.SegmentIDs, want) {
 			t.Fatalf("got %+v, %v; want %v", r, err, want)
 		}
 		for n := range 3 {
@@ -130,7 +132,7 @@ func TestCompactionPolicyOnCommittedState(t *testing.T) {
 	base := idx.View()
 	for _, p := range []CompactionPolicy{{}, {MergeSegmentThreshold: 4}, {MergeSegmentThreshold: 3, MaxRebuildRows: 1}} {
 		r, err := idx.Compact(ctx, CompactOptions{Policy: &p})
-		if err != nil || r.SegmentIDs == nil || len(r.SegmentIDs) != 0 || idx.View() != base {
+		if err != nil || r.Changed || r.Selection.SegmentIDs == nil || len(r.Selection.SegmentIDs) != 0 || idx.View() != base {
 			t.Fatalf("unexpected maintenance: %+v %v", r, err)
 		}
 	}
@@ -146,8 +148,8 @@ func TestCompactionPolicyOnCommittedState(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustCommit(t, idx)
-	r, err = idx.Compact(ctx, CompactOptions{Policy: &p})
-	if err != nil || !slices.Equal(r.SegmentIDs, []SegmentID{3}) || r.LiveRows != 0 || r.StaleRows != 1 || idx.Statistics().Segments != 2 {
-		t.Fatalf("unexpected removal: %+v %v", r, err)
+	result, err := idx.Compact(ctx, CompactOptions{Policy: &p})
+	if err != nil || !result.Changed || !slices.Equal(result.Selection.SegmentIDs, []SegmentID{3}) || result.Selection.LiveRows != 0 || result.Selection.StaleRows != 1 || idx.Statistics().Segments != 2 {
+		t.Fatalf("unexpected removal: %+v %v", result, err)
 	}
 }

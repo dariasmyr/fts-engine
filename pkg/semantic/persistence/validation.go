@@ -6,10 +6,10 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/internal/binio"
 	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/manifestcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/statecodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -17,7 +17,7 @@ func checkSameIndex(
 	current statecodec.State,
 	candidateID index.IndexID,
 	candidateConfig index.Config,
-	candidatePipeline *service.PipelineConfig,
+	candidatePipeline *encoding.PipelineContract,
 ) error {
 	if current.ID != candidateID {
 		return ErrIndexIdentityMismatch
@@ -35,11 +35,11 @@ func checkSameIndex(
 }
 
 // validateStoredPipeline checks the encoder version and the saved contract.
-func validateStoredPipeline(config index.Config, pipeline *service.PipelineConfig) error {
+func validateStoredPipeline(config index.Config, pipeline *encoding.PipelineContract) error {
 	if pipeline == nil {
 		return nil
 	}
-	if pipeline.EncodingBehaviorVersion != service.CurrentEncodingBehaviorVersion {
+	if pipeline.EncodingBehaviorVersion != encoding.CurrentEncodingBehaviorVersion {
 		return ErrUnsupportedVersion
 	}
 	if err := pipeline.ValidateCanonical(config); err != nil {
@@ -124,7 +124,7 @@ func validateSegmentRefs(refs []manifestcodec.SegmentRef) error {
 }
 
 // This checks SVEC shape metadata
-// without opening a file; Load still checks spec, graph binding and topology.
+// without opening a file; Open still checks spec, graph binding and topology.
 func validateVectorFileSizes(ctx context.Context, metadata index.IndexMetadata, refs []manifestcodec.SegmentRef) error {
 	if len(metadata.Segments) != len(refs) {
 		return ErrCorrupt

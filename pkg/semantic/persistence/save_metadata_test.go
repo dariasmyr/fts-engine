@@ -15,15 +15,15 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/statecodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 )
 
 func TestPersistedConfigRoundTrip(t *testing.T) {
 	t.Parallel()
 
-	config, err := service.DefaultConfig(embedding.Model{
+	config, err := fixtureConfig(embedding.Model{
 		ID: "model", Revision: "v1", Dimensions: 4, ContextTokens: 512,
 		DocumentPrefix: "document: ", QueryPrefix: "query: ",
 	})
@@ -105,7 +105,7 @@ func TestPersistedSegmentMetadataRoundTrip(t *testing.T) {
 func TestValidatePersistedConfigRejectsRuntimeContractMismatch(t *testing.T) {
 	t.Parallel()
 
-	config, err := service.DefaultConfig(embedding.Model{ID: "model", Revision: "v1", Dimensions: 4, ContextTokens: 512})
+	config, err := fixtureConfig(embedding.Model{ID: "model", Revision: "v1", Dimensions: 4, ContextTokens: 512})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestValidatePersistedConfigRejectsRuntimeContractMismatch(t *testing.T) {
 	if _, err := prepareState(t.Context(), snapshot, &pipeline, DefaultLimits()); !errors.Is(err, ErrUnsupportedVersion) {
 		t.Fatalf("prepareState() error = %v, want ErrUnsupportedVersion", err)
 	}
-	pipeline.EncodingBehaviorVersion = service.CurrentEncodingBehaviorVersion
+	pipeline.EncodingBehaviorVersion = encoding.CurrentEncodingBehaviorVersion
 	snapshot.Revision.Config.Dimensions = 0
 	if _, err := prepareState(t.Context(), snapshot, &pipeline, DefaultLimits()); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("prepareState() error = %v, want ErrCorrupt", err)
@@ -128,12 +128,12 @@ func TestSaveChecksStateSizeBeforeStaleGeneration(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join(t.TempDir(), "store")
 	idx := newTestIndex(t)
-	_, err := Save(t.Context(), root, idx, SaveOptions{
+	_, err := writeFixture(t.Context(), root, idx, fixtureOptions{
 		ExpectedCurrentGeneration: &Generation{ID: 1},
 		Limits:                    Limits{MaxFileBytes: 64}, // Too small for even empty SSTA, but valid settings.
 	})
 	if !errors.Is(err, ErrLimitExceeded) {
-		t.Fatalf("Save() error = %v, want ErrLimitExceeded before ErrStaleGeneration", err)
+		t.Fatalf("writeFixture() error = %v, want ErrLimitExceeded before ErrStaleGeneration", err)
 	}
 	if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("storage root error = %v, want os.ErrNotExist", err)

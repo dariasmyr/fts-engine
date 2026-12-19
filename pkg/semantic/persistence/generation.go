@@ -21,7 +21,15 @@ import (
 // two files: index-metadata.bin holds the logical index state, and manifest.bin
 // references that metadata and the segment objects in objects/segments/.
 // Generations can share those objects, which hold the vectors and HNSW graphs.
-type Generation struct{ ID uint64 }
+type Generation struct {
+	ID uint64
+	// ManifestHash distinguishes snapshots when a numeric ID is reused.
+	ManifestHash [sha256.Size]byte
+}
+
+func (g storedGeneration) locator() Generation {
+	return Generation{ID: g.manifest.GenerationID, ManifestHash: g.manifestRef.SHA256}
+}
 
 // writeGeneration creates generations/<id> for segments already on disk.
 // It returns the manifest reference the caller uses to publish CURRENT.
@@ -29,6 +37,7 @@ type Generation struct{ ID uint64 }
 func (d *lockedDirectory) writeGeneration(
 	ctx context.Context,
 	id uint64,
+	parent Generation,
 	state statecodec.PreparedState,
 	segments []manifestcodec.SegmentRef,
 ) (manifestcodec.FileRef, error) {
@@ -58,7 +67,10 @@ func (d *lockedDirectory) writeGeneration(
 	if err != nil {
 		return manifestcodec.FileRef{}, err
 	}
-	manifest := manifestcodec.Manifest{GenerationID: id, MetadataRef: metadataRef, Segments: segments}
+	manifest := manifestcodec.Manifest{
+		GenerationID: id, MetadataRef: metadataRef, Segments: segments,
+		ParentGenerationID: parent.ID, ParentManifestHash: parent.ManifestHash,
+	}
 	manifestRef, err := d.writeManifest(ctx, filepath.Join(tempDir, storedManifestFileName), manifest, metadata.Config.Dimensions)
 	if err != nil {
 		return manifestcodec.FileRef{}, err
@@ -148,28 +160,37 @@ func (d *lockedDirectory) nextGenerationID() (uint64, error) {
 	return latest + 1, nil
 }
 
-// syncGeneration flushes the metadata, manifest, referenced segment files and
-// their directories before recovery switches CURRENT to this generation.
-func (d *lockedDirectory) syncGeneration(manifest manifestcodec.Manifest) error {
-	l := d.layout
-	paths := []string{l.metadata(manifest.GenerationID), l.manifest(manifest.GenerationID)}
-	directories := []string{l.generation(manifest.GenerationID)}
+// syncSegments follows successful snapshot validation. Prune instead syncs
+// each distinct segment while verifying its file references.
+func (d *lockedDirectory) syncSegments(ctx context.Context, manifest manifestcodec.Manifest) error {
 	for _, segment := range manifest.Segments {
-		path := l.segment(segment.SegmentDirName)
-		paths = append(paths, filepath.Join(path, storedVectorsFileName), filepath.Join(path, storedGraphFileName))
-		directories = append(directories, path)
-	}
-	for _, file := range paths {
-		if err := mapPersistFSError(fsio.SyncRegularFile(file)); err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-	}
-	for _, dir := range append(directories, l.segments, l.objects, l.generations, l.root) {
-		if err := fsio.SyncDirectory(dir); err != nil {
+		path := d.layout.segment(segment.SegmentDirName)
+		for _, name := range []string{storedVectorsFileName, storedGraphFileName} {
+			if err := mapPersistFSError(fsio.SyncRegularFile(filepath.Join(path, name))); err != nil {
+				return err
+			}
+		}
+		if err := fsio.SyncDirectory(path); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (d *lockedDirectory) syncGeneration(ctx context.Context, id uint64) error {
+	l := d.layout
+	for _, file := range []string{l.metadata(id), l.manifest(id)} {
+		if err := mapPersistFSError(fsio.SyncRegularFile(file)); err != nil {
+			return err
+		}
+	}
+	if err := fsio.SyncDirectory(l.generation(id)); err != nil {
+		return err
+	}
+	return d.syncLayout(ctx)
 }
 
 func generationIDs(layout layout) ([]uint64, error) {

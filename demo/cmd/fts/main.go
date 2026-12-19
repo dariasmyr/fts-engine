@@ -176,14 +176,14 @@ func main() {
 	}
 
 	if semanticEngine != nil && semanticEngine.loadedFromDisk {
-		log.Info("Checking semantic checkpoint against corpus", "path", semanticEngine.persistencePath)
+		log.Info("Checking semantic checkpoint against corpus", "path", semanticEngine.openOptions.Path)
 	}
 	if err := populateSemanticDocuments(ctx, log, semanticEngine, documents); err != nil {
 		log.Error("Failed to index semantic corpus", "error", sl.Err(err))
 		return
 	}
 	if _, err := runSemanticCompaction(ctx, log, semanticEngine); err != nil {
-		log.Error("Failed to compact semantic index", "error", sl.Err(err))
+		log.Error("Semantic maintenance stopped", "error", sl.Err(err))
 		return
 	}
 	if err := runCUI(ctx, log, cfg.FTS.Index, cfg.FTS.Scorer, rankProfileLabel(cfg.FTS.RankProfile), cfg.FTS.Filter, ftsEngine, documentsByID); err != nil {

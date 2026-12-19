@@ -2,26 +2,8 @@ package index
 
 import (
 	"context"
+	"errors"
 )
-
-// BeforePublish is an optional callback for [Index.Commit] and [Index.Compact].
-// The index passes it a [Snapshot] of the proposed new view while searches
-// still use the old view. Return nil to publish the new view, or an error to
-// keep the old one. A rejected commit leaves its pending changes available for retry.
-//
-// For example, an application can reject a commit that exceeds its segment budget:
-//
-//	err := idx.Commit(ctx, func(next index.Snapshot) error {
-//		if len(next.Segments) > maxSegments {
-//			return fmt.Errorf("segment budget exceeded: %d > %d", len(next.Segments), maxSegments)
-//		}
-//		return nil
-//	})
-//
-// Snapshot metadata is detached; the underlying HNSW indexes are immutable.
-// Mutations wait until the callback returns. It may search the same index,
-// but must not mutate it or call Commit or Compact on it.
-type BeforePublish func(Snapshot) error
 
 type candidatePreconditions struct {
 	version              IndexVersion
@@ -38,33 +20,38 @@ type stateCandidate struct {
 	resetPending  bool
 }
 
-// publishCandidate is shared by commit and compaction. The caller holds the
-// mutation gate from preparation through publication.
-func (i *Index) publishCandidate(ctx context.Context, candidate stateCandidate, beforePublish BeforePublish) error {
-	// Validation boundary: reject any mismatch between the prepared candidate
-	// and the mutable state before invoking a callback with external side effects.
+// applyCandidate runs under the writer gate, without holding indexFieldsMu
+// across I/O. Readers keep using the old view until the final swap.
+func (i *Index) applyCandidate(ctx context.Context, candidate stateCandidate) error {
 	if err := i.validateCandidate(candidate); err != nil {
 		return err
 	}
-	if beforePublish != nil {
-		snapshot, err := i.snapshotCandidate(ctx, candidate)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var saveErr error
+	if i.persistence != nil {
+		next, err := i.snapshotCandidate(ctx, candidate)
 		if err != nil {
 			return err
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := beforePublish(snapshot); err != nil {
-			return err
+		base := Revision{
+			ID: i.id, Config: i.config,
+			IndexVersion:         candidate.preconditions.base.version,
+			MaxAllocatedVectorID: i.committedMaxVectorID,
+			NextSegmentID:        candidate.preconditions.segmentID,
 		}
-	} else if err := ctx.Err(); err != nil {
-		return err
+		saveErr = i.persistence.Save(ctx, base, next)
+		if saveErr != nil && !errors.Is(saveErr, ErrIndeterminate) {
+			return saveErr
+		}
 	}
-
-	// State transition: after acceptance, the in-memory publish cannot be
-	// canceled or fail without diverging from the externally committed state.
-	i.publishToMemory(candidate)
-	return nil
+	// No cancellation point after installation, even if durability is uncertain.
+	i.applyToMemory(candidate)
+	return saveErr
 }
 
 // candidatePreconditionsLocked captures the mutable state that must still
@@ -93,13 +80,15 @@ func (i *Index) validateCandidate(candidate stateCandidate) error {
 	return nil
 }
 
-// publishToMemory is non-failing after validation while the caller continues
+// applyToMemory is non-failing after validation while the caller continues
 // to hold the mutation gate.
-func (i *Index) publishToMemory(candidate stateCandidate) {
+func (i *Index) applyToMemory(candidate stateCandidate) {
 	i.indexFieldsMu.Lock()
 	defer i.indexFieldsMu.Unlock()
 	i.view = candidate.view
+	i.committedDocuments = len(i.documents)
 	i.locations = candidate.locations
+	i.committedMaxVectorID = candidate.preconditions.maxAllocatedVectorID
 	if candidate.resetPending {
 		i.pending.reset()
 	}

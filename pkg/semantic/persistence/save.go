@@ -3,187 +3,24 @@ package persistence
 import (
 	"context"
 	"errors"
-	"fmt"
 	"iter"
 	"os"
+	"slices"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/currentcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/manifestcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/statecodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
-// Save writes the committed index to dst as a new generation. It rejects
-// pending mutations and requires ExpectedCurrentGeneration to match CURRENT.
-func Save(
-	ctx context.Context,
-	dst string,
-	idx *index.Index,
-	options SaveOptions,
-) (Generation, error) {
-	cfg, err := saveSettings(options)
-	if err != nil {
-		return Generation{}, err
-	}
-	if idx == nil {
-		return Generation{}, ErrCorrupt
-	}
-	if options.Pipeline != nil {
-		pipeline := *options.Pipeline
-		options.Pipeline = &pipeline
-	}
-	if dst == "" {
-		return Generation{}, ErrCorrupt
-	}
-	expected := *options.ExpectedCurrentGeneration
-	snapshot, err := idx.Snapshot(ctx)
-	if err != nil {
-		return Generation{}, err
-	}
-	return saveSnapshot(ctx, dst, snapshot, options.Pipeline, expected, cfg)
-}
-
-// CommitAndSave prepares an index snapshot with pending changes, writes it to dst using
-// optimistic generation matching, and only then makes it searchable. Mutations are blocked
-// during the operation; searches continue against the previous committed view.
-// A failure before CURRENT replacement leaves the batch pending for retry.
-func CommitAndSave(
-	ctx context.Context,
-	dst string,
-	idx *index.Index,
-	options SaveOptions,
-) (Generation, error) {
-	cfg, err := saveSettings(options)
-	if err != nil {
-		return Generation{}, err
-	}
-	if idx == nil {
-		return Generation{}, ErrCorrupt
-	}
-	if options.Pipeline != nil {
-		pipeline := *options.Pipeline
-		options.Pipeline = &pipeline
-	}
-	if dst == "" {
-		return Generation{}, ErrCorrupt
-	}
-	expected := *options.ExpectedCurrentGeneration
-	var saved saveResult
-	err = idx.Commit(ctx, saved.beforePublish(ctx, dst, options.Pipeline, expected, &cfg, readSaveBase))
-	return saved.result(err)
-}
-
-// SaveService writes a committed model-backed service using its own
-// pipeline. It rejects pending mutations and caller-supplied pipelines.
-func SaveService(ctx context.Context, dst string, svc *service.Service, options SaveOptions) (Generation, error) {
-	cfg, pipeline, err := serviceSaveSettings(svc, options)
-	if err != nil {
-		return Generation{}, err
-	}
-	if dst == "" {
-		return Generation{}, ErrCorrupt
-	}
-	expected := *options.ExpectedCurrentGeneration
-	snapshot, err := svc.Snapshot(ctx)
-	if err != nil {
-		return Generation{}, err
-	}
-	return saveSnapshot(ctx, dst, snapshot, &pipeline, expected, cfg)
-}
-
-// CommitAndSaveService durably commits a model-backed service using its
-// own pipeline and the same publication guarantees as CommitAndSave.
-func CommitAndSaveService(ctx context.Context, dst string, svc *service.Service, options SaveOptions) (Generation, error) {
-	cfg, pipeline, err := serviceSaveSettings(svc, options)
-	if err != nil {
-		return Generation{}, err
-	}
-	if dst == "" {
-		return Generation{}, ErrCorrupt
-	}
-	expected := *options.ExpectedCurrentGeneration
-	var saved saveResult
-	err = svc.Commit(ctx, saved.beforePublish(ctx, dst, &pipeline, expected, &cfg, readSaveBase))
-	return saved.result(err)
-}
-
-func serviceSaveSettings(svc *service.Service, options SaveOptions) (settings, service.PipelineConfig, error) {
-	cfg, err := saveSettings(options)
-	if err != nil {
-		return settings{}, service.PipelineConfig{}, err
-	}
-	if svc == nil {
-		return settings{}, service.PipelineConfig{}, ErrCorrupt
-	}
-	contract, ok := svc.Config()
-	if !ok {
-		return settings{}, service.PipelineConfig{}, service.ErrModelServiceUnavailable
-	}
-	if options.Pipeline != nil {
-		return settings{}, service.PipelineConfig{}, fmt.Errorf("%w: a service save uses its own pipeline", ErrImmutableConfigMismatch)
-	}
-	return cfg, contract.Pipeline, nil
-}
-
-func saveSettings(options SaveOptions) (settings, error) {
-	if options.ExpectedCurrentGeneration == nil {
-		return settings{}, ErrExpectedGenerationRequired
-	}
-	cfg, err := newSettings(options.Limits)
-	cfg.reuse = options.Reuse
-	return cfg, err
-}
-
-// saveResult retains the disk outcome across a synchronous publication callback.
-// Its zero value is also the result of a policy skip (no callback).
-type saveResult struct {
-	generation Generation
-	err        error
-}
-
-type saveBaseReader func(context.Context, *lockedDirectory, Generation, index.Revision, *service.PipelineConfig) (storedGeneration, error)
-
-func (s *saveResult) beforePublish(ctx context.Context, dst string, pipeline *service.PipelineConfig, expected Generation, cfg *settings, readBase saveBaseReader) index.BeforePublish {
-	return func(snapshot index.Snapshot) error {
-		s.generation, s.err = writeSnapshot(ctx, dst, snapshot, pipeline, expected, *cfg, readBase)
-		// CURRENT may reference this snapshot. Accept it in RAM, but report the disk error.
-		if errors.Is(s.err, ErrIndeterminate) {
-			return nil
-		}
-		return s.err
-	}
-}
-
-func (s saveResult) result(publicationErr error) (Generation, error) {
-	if publicationErr != nil {
-		return Generation{}, publicationErr
-	}
-	return s.generation, s.err
-}
-
-func saveSnapshot(
-	ctx context.Context,
-	dst string,
-	snapshot index.Snapshot,
-	pipeline *service.PipelineConfig,
-	expected Generation,
-	cfg settings,
-) (Generation, error) {
-	if snapshot.Revision.Config.Representation == vector.Int8 {
-		if err := ctx.Err(); err != nil {
-			return Generation{}, err
-		}
-		return Generation{}, fmt.Errorf("%w: use CommitAndSave to capture Float32 vectors before Int8 publication", ErrUnsupportedVersion)
-	}
-	return writeSnapshot(ctx, dst, snapshot, pipeline, expected, cfg, readSaveBase)
-}
+type saveBaseReader func(context.Context, *lockedDirectory, Generation, index.Revision, *encoding.PipelineContract) (storedGeneration, error)
 
 // readSaveBase accepts an empty directory for a first save; otherwise CURRENT
 // must identify the expected generation of the same index and pipeline.
-func readSaveBase(ctx context.Context, d *lockedDirectory, expected Generation, revision index.Revision, pipeline *service.PipelineConfig) (storedGeneration, error) {
+func readSaveBase(ctx context.Context, d *lockedDirectory, expected Generation, revision index.Revision, pipeline *encoding.PipelineContract) (storedGeneration, error) {
 	current, err := readCurrentGeneration(ctx, d.layout, d.limits)
 	if errors.Is(err, ErrCurrentMissing) {
 		if expected.ID != 0 {
@@ -197,7 +34,7 @@ func readSaveBase(ctx context.Context, d *lockedDirectory, expected Generation, 
 	if err := index.ValidateMetadata(ctx, current.metadata.IndexMetadata); err != nil {
 		return storedGeneration{}, mapDomainError(err)
 	}
-	if current.manifest.GenerationID != expected.ID {
+	if current.locator() != expected {
 		return storedGeneration{}, ErrStaleGeneration
 	}
 	diskConfig := revision.Config
@@ -208,27 +45,27 @@ func readSaveBase(ctx context.Context, d *lockedDirectory, expected Generation, 
 	return current, nil
 }
 
-func writeSnapshot(
+func (s *Store) writeSnapshot(ctx context.Context, snapshot index.Snapshot, readBase saveBaseReader) (Generation, error) {
+	return s.writeRows(ctx, snapshot, s.pipeline(), s.Status().Generation, readBase, snapshot.AddedVectors())
+}
+
+func (s *Store) writeRows(
 	ctx context.Context,
-	dst string,
 	snapshot index.Snapshot,
-	pipeline *service.PipelineConfig,
+	pipeline *encoding.PipelineContract,
 	expectedCurrentGeneration Generation,
-	cfg settings,
 	readBase saveBaseReader,
+	additions iter.Seq2[index.VectorID, vector.Vector],
 ) (Generation, error) {
+	dst, cfg := s.root, s.cfg
+	// Repopulate only after the operation lock has closed successfully.
+	previous := s.cache
+	s.cache = nil
 	if err := ctx.Err(); err != nil {
 		return Generation{}, err
 	}
 
 	// Validate the detached domain state before acquiring filesystem resources.
-	var pendingFloat32ByID map[index.VectorID]vector.Vector
-	if snapshot.Revision.Config.Representation == vector.Int8 {
-		pendingFloat32ByID = make(map[index.VectorID]vector.Vector)
-		for id, row := range snapshot.AddedVectors() {
-			pendingFloat32ByID[id] = row
-		}
-	}
 	state, err := prepareState(ctx, snapshot, pipeline, cfg.limits)
 	if err != nil {
 		return Generation{}, err
@@ -241,19 +78,25 @@ func writeSnapshot(
 		}
 	}
 
-	var nextGeneration *cachedGeneration
-	generation, err := withLockedDirectory(dst, createIfMissing, cfg, func(operation *lockedDirectory) (Generation, error) {
+	var next *segmentCache
+	mode := createIfMissing
+	if expectedCurrentGeneration.ID != 0 {
+		mode = requireExisting
+	}
+	generation, err := withLockedDirectory(dst, mode, cfg, func(operation *lockedDirectory) (Generation, error) {
 		current, err := readBase(ctx, operation, expectedCurrentGeneration, snapshot.Revision, pipeline)
 		if err != nil {
 			return Generation{}, err
 		}
-		for id := range pendingFloat32ByID {
+		// Additions are ordered, so checking the minimum also covers
+		// candidates where compaction reuses existing segment objects.
+		for id := range snapshot.AddedVectors() {
 			if id <= current.metadata.MaxAllocatedVectorID {
 				return Generation{}, ErrStaleGeneration
 			}
+			break
 		}
-
-		if err := operation.syncLayout(); err != nil {
+		if err := operation.syncLayout(ctx); err != nil {
 			return Generation{}, err
 		}
 
@@ -261,13 +104,16 @@ func writeSnapshot(
 		if err != nil {
 			return Generation{}, err
 		}
-		nextGeneration = cfg.reuse.newGeneration(dst, snapshot.Revision.ID)
-		cached := cfg.reuse.segmentsFor(nextGeneration, current.manifestRef)
-		segmentRefs, err := operation.persistSegments(ctx, snapshot.Segments, current, cached, pendingFloat32ByID)
+		root, _ := os.Stat(dst)
+		var cached map[index.SegmentID]cachedSegment
+		if previous != nil && previous.manifest == current.manifestRef && os.SameFile(previous.root, root) {
+			cached = previous.segments
+		}
+		segmentRefs, err := operation.persistSegments(ctx, snapshot, current, cached, additions)
 		if err != nil {
 			return Generation{}, err
 		}
-		manifestRef, err := operation.writeGeneration(ctx, nextID, state, segmentRefs)
+		manifestRef, err := operation.writeGeneration(ctx, nextID, current.locator(), state, segmentRefs)
 		if err != nil {
 			return Generation{}, err
 		}
@@ -277,14 +123,16 @@ func writeSnapshot(
 		}); err != nil {
 			return Generation{}, err
 		}
-		nextGeneration.recordSegments(manifestRef, snapshot.Segments, segmentRefs)
-		return Generation{ID: nextID}, nil
+		next = newSegmentCache(root, manifestRef, snapshot.Segments, segmentRefs)
+		return Generation{ID: nextID, ManifestHash: manifestRef.SHA256}, nil
 	})
-	cfg.reuse.update(nextGeneration, err)
+	if err == nil {
+		s.cache = next
+	}
 	return generation, err
 }
 
-func (d *lockedDirectory) persistSegments(ctx context.Context, segments []index.SegmentSnapshot, current storedGeneration, cached map[index.SegmentID]cachedSegment, pendingFloat32ByID map[index.VectorID]vector.Vector) ([]manifestcodec.SegmentRef, error) {
+func (d *lockedDirectory) persistSegments(ctx context.Context, snapshot index.Snapshot, current storedGeneration, cached map[index.SegmentID]cachedSegment, additions iter.Seq2[index.VectorID, vector.Vector]) ([]manifestcodec.SegmentRef, error) {
 	// Segment order follows vector IDs, not necessarily segment IDs. This
 	// lookup finds a candidate, but a matching ID alone does not establish reuse.
 	currentRefs := make(map[index.SegmentID]int, len(current.metadata.Segments))
@@ -294,32 +142,31 @@ func (d *lockedDirectory) persistSegments(ctx context.Context, segments []index.
 		}
 		currentRefs[segment.ID] = i
 	}
-	segmentRefs := make([]manifestcodec.SegmentRef, len(segments))
+	segmentRefs := make([]manifestcodec.SegmentRef, len(snapshot.Segments))
 
-	for i, segment := range segments {
+	for i, segment := range snapshot.Segments {
 		if position, ok := currentRefs[segment.ID]; ok {
 			candidate := current.manifest.Segments[position]
 			entry, found := cached[segment.ID]
-			matches := found && entry.ref == candidate && entry.identity == segment.Index.Identity()
-			if !matches && pendingFloat32ByID == nil {
-				var err error
-				matches, err = matchesSegment(ctx, d.limits, d.checkpoints, segment.Index, candidate)
-				if err != nil {
+			matches := found && entry.ref == candidate
+			if matches && entry.identity != segment.Index.Identity() {
+				return nil, ErrStaleGeneration
+			}
+			if !slices.Equal(segment.Rows, current.metadata.Segments[position].Rows) {
+				return nil, ErrStaleGeneration
+			}
+			if !matches {
+				if err := verifyGraphIdentity(ctx, d.checkpoints, segment.Index, candidate); err != nil {
 					return nil, err
 				}
 			}
-			if matches {
-				if err := d.verifyReusedSegment(ctx, candidate); err != nil {
-					return nil, err
-				}
-				segmentRefs[i] = candidate
-				continue
+			if err := d.verifyReusedSegment(ctx, candidate); err != nil {
+				return nil, err
 			}
+			segmentRefs[i] = candidate
+			continue
 		}
-		var vectors iter.Seq2[vector.Vector, error]
-		if pendingFloat32ByID != nil {
-			vectors = d.getVectorsToSave(ctx, current, segment.Rows, pendingFloat32ByID)
-		}
+		vectors := d.getVectorsToSave(ctx, current, segment.Rows, additions)
 		ref, err := d.writeSegment(ctx, segment.Index, vectors)
 		if err != nil {
 			return nil, err
@@ -334,7 +181,7 @@ func (d *lockedDirectory) persistSegments(ctx context.Context, segments []index.
 func prepareState(
 	ctx context.Context,
 	snapshot index.Snapshot,
-	pipeline *service.PipelineConfig,
+	pipeline *encoding.PipelineContract,
 	limits Limits,
 ) (statecodec.PreparedState, error) {
 	metadata := snapshot.Metadata()

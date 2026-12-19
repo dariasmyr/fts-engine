@@ -57,6 +57,18 @@ If your application supplies its own embeddings or encoders:
 - [Persist and reopen a raw index without an embedding client](semantic/persist-precomputed-embeddings/main.go).
 - [Split text by paragraph and wire a custom encoding pipeline](semantic/custom-encoding-pipeline/main.go).
 
+`service.New(ctx, client, cfg)` builds in memory unless `cfg.Persistence` is
+set. With a path it creates an empty first generation and refuses to overwrite
+an existing index. Resume with `service.Open` and the matching model. Custom
+`service.NewWithEncoders` is memory-only; store precomputed vectors through
+`persistence.Create` and `store.Index()` instead. Both paths use `Commit(ctx)`
+and `Compact(ctx, opts)`; no-op calls create no generation.
+
+The rollback example keeps two generations, stops using the old handles,
+calls `RestoreGeneration` and opens again. If a write returns
+`ErrIndeterminate` or `ErrStaleGeneration`, reopen and inspect committed IDs
+before deciding what to submit. Do not retry on the old handle.
+
 ## Lexical search: match words and control which documents rank first
 
 - [Search documents in memory](lexical/keyword-search/main.go), [use a language preset](lexical/language-preset/main.go), or [configure your own text pipeline and filter](lexical/custom-pipeline/main.go).

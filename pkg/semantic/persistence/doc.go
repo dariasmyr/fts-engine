@@ -1,30 +1,26 @@
-// Package persistence saves and loads semantic indexes and model-backed
-// services using immutable generations.
+// Package persistence binds a semantic index and optional encoding contract
+// to a Store backed by immutable generations.
 //
-// [Save] and [SaveService] save an already committed index and reject
-// pending changes. [CommitAndSave] and [CommitAndSaveService] save the
-// candidate with pending changes before publishing it for search. All four
-// require [SaveOptions.ExpectedCurrentGeneration] and return the newly
-// assigned generation on success.
-// [CompactAndSave] and [CompactAndSaveService] apply the same protocol to
-// compaction. A policy that selects nothing skips storage and returns a zero
-// generation. A manual no-op still checks CURRENT and writes a new generation.
+// [Create] publishes an empty generation. [Open] restores CURRENT, verifies
+// its files and syncs them and their directories before enabling writes.
+// Use [Store.Index] for staging, Commit, Compact and search. After
+// [ErrStaleGeneration] or [ErrIndeterminate], discard that writer and Open
+// again. Pending changes are not transferred. [Inspect] is not a sync barrier.
 //
-// Service saves use the service's own model pipeline and reject overrides.
-// Raw index saves accept an optional pipeline as a caller assertion; they
-// cannot verify which model produced the vectors.
+// SMAN v7 records the parent ID and manifest hash. Earlier formats require
+// rebuilding the index. Writers compare both parts of the current locator:
+// restoring the exact same manifest is allowed, reusing its ID alone is not.
 //
-// [Load] without a client returns only the raw index. With a matching client,
-// it returns only the model-backed service, without exposing its mutable index.
-// Both results are fully in memory: search does not reopen persisted files.
-// [ReadCurrentMetadata] reads the stored contract without an embedding client
-// or opening segment objects. It still decodes the complete semantic state,
-// so its cost grows with the rows.
+// Commit and Compact publish changed candidates before making them searchable.
+// No-op operations skip storage. Inspect checks metadata without loading segments.
+// Raw callers supplying a pipeline are responsible for the origin of their rows.
 //
-// The first generation fixes the index identity, complete index.Config, optional
-// PipelineConfig, and raw/model-backed persistence mode for a root. Later writes
+// The first generation fixes the index identity, stored Float32 config, optional
+// PipelineContract, and raw/model-backed persistence mode for a root. Later writes
 // reject incompatible contracts before creating generation data or replacing
-// CURRENT.
+// CURRENT. OpenOptions.Representation selects the search matrix in RAM.
+// It does not rebuild existing graph topology. New or rebuilt graphs use
+// the active representation, so search results can differ.
 //
 // The package persists a committed semantic index state as a sequence of
 // immutable generations. A generation references immutable semantic segment
@@ -58,14 +54,17 @@
 //   - vectors.bin contains the canonical vector matrix;
 //   - graph.bin contains the HNSW graph.
 //
-// Segment objects are content-addressed and may be reused by multiple
-// generations. If CURRENT references a segment with the same logical ID, a
-// save computes the sizes and hashes of the candidate's encoded files without
-// writing them. When both refs match, the save verifies the existing files
-// without syncing them again. A missing or corrupt matching object fails the
-// save. Without a match, the save writes a temporary object and installs it
-// at its content address, or verifies and syncs the existing object there
-// and discards the temporary copy.
+// Store writes prepared Float32 rows independently of the search matrix.
+// New rows are borrowed from the pending batch. Rebuilding a segment streams
+// older rows from the bound generation's SVEC files in VectorID order, even
+// for Float32 search. The source files are checked through their final hashes.
+// No second full matrix is retained and searches perform no storage I/O.
+//
+// Unchanged segments keep their content-addressed objects. Store checks row
+// metadata and physical identity (or the encoded graph on a cache miss), then
+// verifies both files before reuse. A missing or corrupt object fails the save.
+// New objects are installed from temporary directories. An existing object
+// at the same address is verified and synced before discarding the temporary copy.
 // Only SVEC v3 is supported. Indexes containing v2 vectors must be rebuilt.
 //
 // A generation represents one complete committed snapshot. Its manifest
@@ -85,7 +84,7 @@
 //
 //	index.Index
 //	    ↓
-//	committed snapshot
+//	candidate snapshot
 //	    ↓
 //	write/reuse immutable segment objects
 //	    ↓
@@ -100,7 +99,7 @@
 // Installing a generation directory does not make that generation committed.
 // The commit point is the successful replacement of CURRENT.
 //
-// This allows Save to leave an orphan generation after a crash without
+// This allows a write to leave an orphan generation after a crash without
 // making partially saved state visible.
 //
 // Vectors, graphs, and index metadata are encoded in bounded blocks. The
@@ -110,7 +109,7 @@
 //
 // # Loading
 //
-// Load performs the reverse operation:
+// Open performs the reverse operation:
 //
 //	CURRENT
 //	    ↓
@@ -122,17 +121,17 @@
 //	    ↓
 //	index.Index
 //
-// Normal Load follows CURRENT exactly. It does not scan for newer generations
+// Open follows CURRENT exactly. It does not scan for newer generations
 // or automatically promote orphan generations.
 // Vector, graph and metadata payloads are decoded in bounded blocks; the
 // restored index, including its vector matrices and graphs, still resides in RAM.
 //
 // Recovery of an explicitly selected generation is performed separately by
-// SetCurrentGeneration.
+// RestoreGeneration.
 //
 // # Concurrency
 //
-// All saves, Load, ReadCurrentMetadata, SetCurrentGeneration, and Prune
+// All saves, Open, Inspect, RestoreGeneration, and Prune
 // hold an exclusive filesystem lock for the duration of their filesystem
 // operation. This prevents CURRENT replacement or pruning while a generation
 // is being loaded.
@@ -142,25 +141,28 @@
 // stricter than ftspersist, which has a Windows LockFileEx implementation.
 //
 // Durable commit and compaction require no caller-side mutex. The index holds
-// its mutation gate through candidate preparation, the BeforePublish callback
-// that saves the candidate, and in-memory publication.
+// its mutation gate through candidate preparation, synchronous persistence,
+// and in-memory publication.
 // Concurrent mutations wait; search continues against the previous immutable
 // view until persistence succeeds.
 //
 // If optimistic generation matching or filesystem persistence fails before
 // CURRENT replacement, the candidate is not searchable and its mutations remain
-// pending for retry. An error after CURRENT replacement may be ErrIndeterminate;
+// pending. Only retry on a ready store. An error after CURRENT replacement may be ErrIndeterminate;
 // the matching candidate is made searchable because CURRENT may already
-// reference it, and a subsequent Load determines which generation is current.
+// reference it, and a subsequent Open determines which generation is current.
 //
-// Prune acquires the same exclusive filesystem lock. It retains CURRENT and
-// the requested number of valid committed generations, then removes only
-// recognized unreachable storage entries. Unknown entries and symlinks are
-// left untouched.
+// Prune counts CURRENT toward retention and follows its parent links, never
+// filling gaps with unrelated generations. A missing ancestor directory ends
+// available history; a damaged required ancestor stops pruning before deletion.
+// Generation removals are synced before deleting unreachable objects. Unknown
+// entries and symlinks are left untouched. Recovery assumes a stable root,
+// cooperating writers, atomic same-directory rename and working file and
+// directory sync. External copies must be complete and durable before use.
 //
 // # Successful writes
 //
-// All saves, SetCurrentGeneration, and Prune sync changed files and affected
+// All saves, RestoreGeneration, and Prune sync changed files and affected
 // directories before they return successfully.
 //
 // Saves assume that unchanged segment objects referenced by CURRENT are already

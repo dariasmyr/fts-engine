@@ -192,22 +192,21 @@ func TestCompactCancellationBeforePublication(t *testing.T) {
 	}
 }
 
-func TestCompactPublicationCallback(t *testing.T) {
+func TestCompactSaveRejectionAndCancellation(t *testing.T) {
 	t.Parallel()
-	idx := compactionTestIndex(t, 3)
+	store := &testPersistence{}
+	idx := compactionTestIndex(t, 3, WithPersistence(store))
 	base, nextID := idx.View(), idx.nextSegmentID
 	ids := []SegmentID{1, 2}
 	want := errors.New("reject prepared compaction")
-	options := CompactOptions{
-		SegmentIDs:    ids,
-		BeforePublish: func(Snapshot) error { return want },
-	}
-	if _, err := idx.Compact(t.Context(), options); !errors.Is(err, want) || idx.View() != base || idx.nextSegmentID != nextID {
+	options := CompactOptions{SegmentIDs: ids}
+	store.save = func(Snapshot) error { return want }
+	if result, err := idx.Compact(t.Context(), options); !errors.Is(err, want) || result.Changed || idx.View() != base || idx.nextSegmentID != nextID {
 		t.Fatalf("failed callback published compaction: %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	options.BeforePublish = func(snapshot Snapshot) error {
+	store.save = func(snapshot Snapshot) error {
 		if idx.View() != base || len(snapshot.Segments) != 2 || snapshot.Revision.NextSegmentID != nextID+1 {
 			t.Fatal("callback did not see the prepared candidate with the old view still active")
 		}
@@ -220,11 +219,11 @@ func TestCompactPublicationCallback(t *testing.T) {
 	}
 }
 
-func compactionTestIndex(t *testing.T, segments int) *Index {
+func compactionTestIndex(t *testing.T, segments int, opts ...Option) *Index {
 	t.Helper()
 	config := newTestIndex(t).Config()
 	config.Operational.Capacity.MaxSegments = max(segments, 3)
-	idx, err := New(config)
+	idx, err := New(config, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

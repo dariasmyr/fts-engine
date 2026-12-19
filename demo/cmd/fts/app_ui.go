@@ -13,7 +13,7 @@ import (
 	"github.com/dariasmyr/fts-engine/demo/internal/domain/models"
 	pkgfts "github.com/dariasmyr/fts-engine/v2/pkg/fts"
 	"github.com/dariasmyr/fts-engine/v2/pkg/ftsstats"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
+
 	semanticservice "github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 )
 
@@ -41,7 +41,7 @@ func runCUI(ctx context.Context, log *slog.Logger, cfgIndex string, cfgScorer st
 type serviceAdapter struct {
 	service         *pkgfts.Service
 	semanticService *semanticservice.Service
-	semanticSearch  index.QueryConfig
+	semanticSearch  semanticservice.SearchOptions
 	snapshotLoaded  bool
 	searchStats     *ftsstats.SearchStats
 }
@@ -141,7 +141,9 @@ func (s *serviceAdapter) SearchSemantic(ctx context.Context, query string, maxRe
 	if s == nil || s.semanticService == nil {
 		return nil, fmt.Errorf("semantic search is disabled")
 	}
-	result, err := s.semanticService.Search(ctx, query, maxResults, s.semanticSearch)
+	opts := s.semanticSearch
+	opts.MaxResults = maxResults
+	result, err := s.semanticService.Search(ctx, query, opts)
 	if err != nil {
 		return nil, err
 	}

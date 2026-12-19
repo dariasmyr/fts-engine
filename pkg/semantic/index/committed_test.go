@@ -13,7 +13,7 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
-func TestSaveRestoreRoundTripPreservesCommittedIndex(t *testing.T) {
+func TestSnapshotRestoreRoundTripPreservesCommittedIndex(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -151,7 +151,7 @@ func TestRestoreOwnsRowsAndLiveness(t *testing.T) {
 	}
 }
 
-func TestIndexSaveReturnsIndependentRowsAndLiveness(t *testing.T) {
+func TestIndexSnapshotReturnsIndependentRowsAndLiveness(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -172,10 +172,10 @@ func TestIndexSaveReturnsIndependentRowsAndLiveness(t *testing.T) {
 	first.Segments[0].LivenessWords[0] = 0
 
 	if got := second.Segments[0].Rows[0].Chunk.DocID; got != "doc-a" {
-		t.Fatalf("second save document ID = %q, want doc-a", got)
+		t.Fatalf("second snapshot document ID = %q, want doc-a", got)
 	}
 	if got := second.Segments[0].LivenessWords[0]; got != 1 {
-		t.Fatalf("second save liveness = %#x, want 0x1", got)
+		t.Fatalf("second snapshot liveness = %#x, want 0x1", got)
 	}
 	oldIDs, err := oldView.DocumentIDs(ctx)
 	if err != nil {
@@ -201,14 +201,14 @@ func TestIndexSaveReturnsIndependentRowsAndLiveness(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := next.Segments[0].Rows[0].Chunk.DocID; got != "doc-a" {
-		t.Fatalf("next save document ID = %q, want doc-a", got)
+		t.Fatalf("next snapshot document ID = %q, want doc-a", got)
 	}
 	if got := next.Segments[0].LivenessWords[0]; got != 1 {
-		t.Fatalf("next save liveness = %#x, want 0x1", got)
+		t.Fatalf("next snapshot liveness = %#x, want 0x1", got)
 	}
 }
 
-func TestIndexSaveRejectsPendingMutations(t *testing.T) {
+func TestIndexSnapshotRejectsPendingMutations(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -241,18 +241,18 @@ func TestIndexSaveRejectsPendingMutations(t *testing.T) {
 	}
 }
 
-func TestCommitPassesPreparedRevisionToCallback(t *testing.T) {
+func TestCommitPassesPreparedRevisionToPersistence(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	index := newTestIndex(t)
-	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
-
 	var snapshot Snapshot
-	err := index.Commit(ctx, func(metadata Snapshot) error {
+	store := &testPersistence{save: func(metadata Snapshot) error {
 		snapshot = metadata
 		return nil
-	})
+	}}
+	index := newTestIndex(t, WithPersistence(store))
+	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
+	err := index.Commit(ctx)
 	if err != nil {
 		t.Fatalf("Commit() error = %v", err)
 	}
@@ -271,17 +271,18 @@ func TestCommitPassesPreparedRevisionToCallback(t *testing.T) {
 	}
 }
 
-func TestCommitCallbackRejectsCandidateWithoutPublishing(t *testing.T) {
+func TestCommitRejectedPreservesPending(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	index := newTestIndex(t)
+	store := &testPersistence{}
+	index := newTestIndex(t, WithPersistence(store))
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 	rejected := errors.New("reject candidate")
 	old := index.View()
 	var revision Revision
 
-	err := index.Commit(ctx, func(snapshot Snapshot) error {
+	store.save = func(snapshot Snapshot) error {
 		revision = snapshot.Revision
 		if snapshot.Revision.IndexVersion != 1 || snapshot.Revision.MaxAllocatedVectorID != 1 ||
 			snapshot.Revision.NextSegmentID != 2 || len(snapshot.Segments) != 1 {
@@ -306,8 +307,8 @@ func TestCommitCallbackRejectsCandidateWithoutPublishing(t *testing.T) {
 			t.Fatalf("Search() during accept returned hits %+v, want none", result.Hits)
 		}
 		return rejected
-	})
-	if !errors.Is(err, rejected) {
+	}
+	if err := index.Commit(ctx); !errors.Is(err, rejected) {
 		t.Fatalf("Commit() error = %v, want rejected candidate", err)
 	}
 	if _, err := index.Snapshot(ctx); !errors.Is(err, ErrPendingMutations) {
@@ -317,26 +318,28 @@ func TestCommitCallbackRejectsCandidateWithoutPublishing(t *testing.T) {
 	if index.View() != old {
 		t.Fatal("rejection replaced the committed view")
 	}
-	if err := index.Commit(ctx, func(s Snapshot) error {
+	store.save = func(s Snapshot) error {
 		if s.Revision != revision {
 			t.Fatalf("retry revision = %+v, want %+v", s.Revision, revision)
 		}
 		return nil
-	}); err != nil {
+	}
+	if err := index.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	assertNearestDocument(t, index, []float32{0, 1}, "doc-a")
 }
 
-func TestCommitCallbackBlocksMutationButAllowsSearch(t *testing.T) {
+func TestCommitSaveBlocksMutationButAllowsSearch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
-		i := newTestIndex(t)
+		store := &testPersistence{}
+		i := newTestIndex(t, WithPersistence(store))
 		addTestDocument(t, i, "old", testChunk("old", "a", 1, 1))
 		mustCommit(t, i)
 		addTestDocument(t, i, "new", testChunk("new", "b", 0, 1))
 		deleted := make(chan error, 1)
-		err := i.Commit(ctx, func(Snapshot) error {
+		store.save = func(Snapshot) error {
 			go func() { deleted <- i.DeleteDocument(ctx, "old") }()
 			synctest.Wait()
 			select {
@@ -346,8 +349,8 @@ func TestCommitCallbackBlocksMutationButAllowsSearch(t *testing.T) {
 			}
 			assertNearestDocument(t, i, []float32{0, 1}, "old")
 			return nil
-		})
-		if err != nil {
+		}
+		if err := i.Commit(ctx); err != nil {
 			t.Fatal(err)
 		}
 		if err := <-deleted; err != nil {
@@ -357,19 +360,21 @@ func TestCommitCallbackBlocksMutationButAllowsSearch(t *testing.T) {
 	})
 }
 
-func TestCommitCallbackReceivesDetachedRowsAndLiveness(t *testing.T) {
+func TestCommitSaveReceivesDetachedRowsAndLiveness(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	index := newTestIndex(t)
+	store := &testPersistence{}
+	index := newTestIndex(t, WithPersistence(store))
 	oldView := index.View()
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 
-	if err := index.Commit(ctx, func(snapshot Snapshot) error {
+	store.save = func(snapshot Snapshot) error {
 		snapshot.Segments[0].Rows[0].Chunk.DocID = "changed"
 		snapshot.Segments[0].LivenessWords[0] = 0
 		return nil
-	}); err != nil {
+	}
+	if err := index.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	assertDocumentIDs(t, index, []document.ID{"doc-a"})
@@ -386,21 +391,21 @@ func TestCommitCallbackReceivesDetachedRowsAndLiveness(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := next.Segments[0].Rows[0].Chunk.DocID; got != "doc-a" {
-		t.Fatalf("next save document ID = %q, want doc-a", got)
+		t.Fatalf("next snapshot document ID = %q, want doc-a", got)
 	}
 	if got := next.Segments[0].LivenessWords[0]; got != 1 {
-		t.Fatalf("next save liveness = %#x, want 0x1", got)
+		t.Fatalf("next snapshot liveness = %#x, want 0x1", got)
 	}
 }
 
 func TestCommitRejectsNilContext(t *testing.T) {
 	index := newTestIndex(t)
-	if err := index.Commit(nil, nil); !errors.Is(err, vector.ErrNilContext) {
-		t.Fatalf("Commit(nil, nil) error = %v, want vector.ErrNilContext", err)
+	if err := index.Commit(nil); !errors.Is(err, vector.ErrNilContext) {
+		t.Fatalf("Commit(nil) error = %v, want vector.ErrNilContext", err)
 	}
 }
 
-func TestPublishCandidateRejectsBeforeCallback(t *testing.T) {
+func TestApplyCandidateRejectsBeforeSave(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		want error
@@ -409,7 +414,8 @@ func TestPublishCandidateRejectsBeforeCallback(t *testing.T) {
 		{"canceled empty candidate", context.Canceled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			i := newTestIndex(t)
+			store := &testPersistence{}
+			i := newTestIndex(t, WithPersistence(store))
 			old := i.View()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -426,11 +432,8 @@ func TestPublishCandidateRejectsBeforeCallback(t *testing.T) {
 			} else {
 				candidate.preconditions.segmentID++
 			}
-			err = i.publishCandidate(ctx, candidate, func(Snapshot) error {
-				t.Fatal("rejected candidate reached callback")
-				return nil
-			})
-			if !errors.Is(err, tc.want) || i.View() != old {
+			err = i.applyCandidate(ctx, candidate)
+			if !errors.Is(err, tc.want) || i.View() != old || store.calls != 0 {
 				t.Fatalf("publish error = %v, want %v and unchanged view", err, tc.want)
 			}
 		})
@@ -441,13 +444,13 @@ func TestCommitPublishesAfterAcceptedContextCancellation(t *testing.T) {
 	t.Parallel()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	index := newTestIndex(t)
-	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
-
-	err := index.Commit(ctx, func(Snapshot) error {
+	store := &testPersistence{save: func(Snapshot) error {
 		cancel()
 		return nil
-	})
+	}}
+	index := newTestIndex(t, WithPersistence(store))
+	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
+	err := index.Commit(ctx)
 	if err != nil {
 		t.Fatalf("Commit() error = %v, want nil after acceptance", err)
 	}
@@ -765,7 +768,7 @@ func cloneTestSnapshot(snapshot Snapshot) Snapshot {
 	return snapshot
 }
 
-func newTestIndex(t *testing.T) *Index {
+func newTestIndex(t *testing.T, opts ...Option) *Index {
 	t.Helper()
 
 	index, err := New(Config{
@@ -778,7 +781,7 @@ func newTestIndex(t *testing.T) *Index {
 			Search:         SearchLimits{MaxResults: 4, MaxCandidateChunks: 16, MaxChunksPerResult: 2},
 			SearchDefaults: hnsw.SearchConfig{EfSearch: 8, VisitLimit: 32},
 		},
-	})
+	}, opts...)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -814,7 +817,7 @@ func replaceTestDocument(t *testing.T, index *Index, docID document.ID, chunks .
 
 func mustCommit(t *testing.T, index *Index) {
 	t.Helper()
-	if err := index.Commit(context.Background(), nil); err != nil {
+	if err := index.Commit(context.Background()); err != nil {
 		t.Fatalf("Commit() error = %v", err)
 	}
 }

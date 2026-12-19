@@ -12,13 +12,13 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/currentcodec"
 )
 
-func TestReadCurrentMetadataFollowsCurrent(t *testing.T) {
+func TestInspectFollowsCurrent(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	root := t.TempDir()
 	generation := saveTestGenerations(t, ctx, root, newTestIndex(t), 1)[0]
-	persisted, err := ReadCurrentMetadata(ctx, root, Limits{})
+	persisted, err := Inspect(ctx, root, Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestReadCurrentMetadataFollowsCurrent(t *testing.T) {
 	}
 }
 
-func TestReadCurrentMetadataCurrentErrorClassification(t *testing.T) {
+func TestInspectCurrentErrorClassification(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -134,9 +134,9 @@ func TestReadCurrentMetadataCurrentErrorClassification(t *testing.T) {
 			l := newLayout(root)
 			tt.mutate(t, l, generation, cfg)
 
-			_, err = ReadCurrentMetadata(ctx, root, Limits{})
+			_, err = Inspect(ctx, root, Limits{})
 			if !errors.Is(err, tt.want) {
-				t.Fatalf("ReadCurrentMetadata() error = %v, want %v", err, tt.want)
+				t.Fatalf("Inspect() error = %v, want %v", err, tt.want)
 			}
 		})
 	}
@@ -152,11 +152,11 @@ func TestStrictCurrentConsumersRejectMissingCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := Load(ctx, root, LoadOptions{}); !errors.Is(err, ErrCurrentMissing) {
-		t.Fatalf("Load() error = %v, want ErrCurrentMissing", err)
+	if _, err := readFixture(ctx, root, fixtureReadOptions{}); !errors.Is(err, ErrCurrentMissing) {
+		t.Fatalf("readFixture() error = %v, want ErrCurrentMissing", err)
 	}
-	if _, err := ReadCurrentMetadata(ctx, root, Limits{}); !errors.Is(err, ErrCurrentMissing) {
-		t.Fatalf("ReadCurrentMetadata() error = %v, want ErrCurrentMissing", err)
+	if _, err := Inspect(ctx, root, Limits{}); !errors.Is(err, ErrCurrentMissing) {
+		t.Fatalf("Inspect() error = %v, want ErrCurrentMissing", err)
 	}
 	if _, err := Prune(ctx, root, PruneOptions{RetainGenerations: 1}); !errors.Is(err, ErrCurrentMissing) {
 		t.Fatalf("Prune() error = %v, want ErrCurrentMissing", err)
@@ -174,11 +174,11 @@ func TestSaveTreatsOnlyMissingCurrentAsNoCurrentGeneration(t *testing.T) {
 	if err := os.Remove(l.current); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Save(ctx, root, index, SaveOptions{ExpectedCurrentGeneration: &previous}); !errors.Is(err, ErrStaleGeneration) {
-		t.Fatalf("Save() with stale generation error = %v, want ErrStaleGeneration", err)
+	if _, err := writeFixture(ctx, root, index, fixtureOptions{ExpectedCurrentGeneration: &previous}); !errors.Is(err, ErrStaleGeneration) {
+		t.Fatalf("writeFixture() with stale generation error = %v, want ErrStaleGeneration", err)
 	}
 
-	next, err := Save(ctx, root, index, SaveOptions{ExpectedCurrentGeneration: &Generation{}})
+	next, err := writeFixture(ctx, root, index, fixtureOptions{ExpectedCurrentGeneration: &Generation{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,12 +189,12 @@ func TestSaveTreatsOnlyMissingCurrentAsNoCurrentGeneration(t *testing.T) {
 	if err := os.Remove(l.manifest(next.ID)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Save(ctx, root, index, SaveOptions{ExpectedCurrentGeneration: &next}); !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("Save() with missing current manifest error = %v, want ErrCorrupt", err)
+	if _, err := writeFixture(ctx, root, index, fixtureOptions{ExpectedCurrentGeneration: &next}); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("writeFixture() with missing current manifest error = %v, want ErrCorrupt", err)
 	}
 }
 
-func TestSetCurrentGenerationAllowsMissingCurrent(t *testing.T) {
+func TestRestoreGenerationAllowsMissingCurrent(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -205,10 +205,10 @@ func TestSetCurrentGenerationAllowsMissingCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := SetCurrentGeneration(ctx, root, SetCurrentGenerationOptions{Generation: generation}); err != nil {
+	if err := RestoreGeneration(ctx, root, RestoreGenerationOptions{Generation: generation}); err != nil {
 		t.Fatal(err)
 	}
-	current, err := ReadCurrentMetadata(ctx, root, Limits{})
+	current, err := Inspect(ctx, root, Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}

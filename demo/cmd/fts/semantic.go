@@ -26,42 +26,38 @@ import (
 )
 
 type semanticRuntime struct {
-	client            embedding.Client
-	reuse             semanticpersist.ReuseCache
-	service           *service.Service
-	generation        semanticpersist.Generation
-	loadedFromDisk    bool
-	persistencePath   string
-	persistence       bool
-	saveOnBuild       bool
-	workers           int
-	checkpointDocs    int
-	persistenceLimits semanticpersist.Limits
-	representation    vector.Representation
-	compaction        config.SemanticCompactionConfig
+	client embedding.Client
+
+	service        *service.Service
+	loadedFromDisk bool
+	openOptions    service.OpenOptions
+	readOnly       bool
+	workers        int
+	checkpointDocs int
+	compaction     config.SemanticCompactionConfig
 }
 
 func (s *semanticRuntime) resolveSaveError(ctx context.Context, err error) error {
 	if !errors.Is(err, semanticpersist.ErrIndeterminate) {
 		return err
 	}
-	s.service, s.generation = nil, semanticpersist.Generation{}
-	loaded, loadErr := semanticpersist.Load(ctx, s.persistencePath, s.serviceLoadOptions())
+	s.service = nil
+	loaded, loadErr := service.Open(ctx, s.client, s.openOptions)
 	if loadErr != nil {
 		return errors.Join(err, fmt.Errorf("reload CURRENT: %w", loadErr))
 	}
-	if loaded.Service == nil {
+	if loaded == nil {
 		return errors.Join(err, errors.New("reload did not restore a model-backed service"))
 	}
-	s.service, s.generation, s.loadedFromDisk = loaded.Service, loaded.Generation, true
-	return fmt.Errorf("reloaded CURRENT generation %d after uncertain write: %w", loaded.Generation.ID, err)
+	s.service, s.loadedFromDisk = loaded, true
+	return fmt.Errorf("reloaded CURRENT generation %d after uncertain write: %w", loaded.Statistics().Storage.Generation.ID, err)
 }
 
-func (s *semanticRuntime) serviceLoadOptions() semanticpersist.LoadOptions {
-	return semanticpersist.LoadOptions{
-		Client: s.client, Reuse: &s.reuse,
-		Limits: s.persistenceLimits, Representation: s.representation,
+func generationID(stats service.Statistics) uint64 {
+	if stats.Storage == nil {
+		return 0
 	}
+	return stats.Storage.Generation.ID
 }
 
 func buildSemanticRuntime(ctx context.Context, log *slog.Logger, cfg config.SemanticConfig) (*semanticRuntime, error) {
@@ -82,33 +78,37 @@ func buildSemanticRuntime(ctx context.Context, log *slog.Logger, cfg config.Sema
 		return nil, fmt.Errorf("connect to Ollama embedding model: %w", err)
 	}
 
+	return newSemanticRuntime(ctx, log, cfg, client)
+}
+
+func newSemanticRuntime(ctx context.Context, log *slog.Logger, cfg config.SemanticConfig, client embedding.Client) (*semanticRuntime, error) {
+	p := cfg.Persistence
 	runtimeState := &semanticRuntime{
-		client:          client,
-		persistencePath: cfg.Persistence.Path,
-		persistence:     cfg.Persistence.Enabled,
-		saveOnBuild:     cfg.Persistence.SaveOnBuild,
-		workers:         cfg.Workers,
-		checkpointDocs:  cfg.CheckpointDocuments,
-		persistenceLimits: semanticpersist.Limits{
-			MaxFileBytes: cfg.Persistence.MaxFileBytes,
-			MaxLoadBytes: cfg.Persistence.MaxLoadBytes,
+		client:         client,
+		workers:        cfg.Workers,
+		checkpointDocs: cfg.CheckpointDocuments,
+		openOptions: service.OpenOptions{
+			Path:   p.Path,
+			Limits: semanticpersist.Limits{MaxFileBytes: p.MaxFileBytes, MaxLoadBytes: p.MaxLoadBytes},
 		},
 		compaction: cfg.Compaction,
 	}
-	if cfg.Persistence.Quantize {
-		runtimeState.representation = vector.Int8
+	if p.Quantize {
+		runtimeState.openOptions.Representation = vector.Int8
 	}
-	currentPath := filepath.Join(cfg.Persistence.Path, "CURRENT")
-	if cfg.Persistence.Enabled && cfg.Persistence.LoadOnStart {
-		if _, statErr := os.Stat(currentPath); statErr == nil {
-			loaded, loadErr := semanticpersist.Load(ctx, cfg.Persistence.Path, runtimeState.serviceLoadOptions())
+	if p.Enabled && p.LoadOnStart {
+		if _, statErr := os.Lstat(filepath.Join(p.Path, "CURRENT")); statErr == nil {
+			loaded, loadErr := service.Open(ctx, client, runtimeState.openOptions)
 			if loadErr != nil {
 				return nil, fmt.Errorf("load semantic index: %w", loadErr)
 			}
-			runtimeState.service = loaded.Service
-			runtimeState.generation = loaded.Generation
+			runtimeState.service = loaded
+			runtimeState.readOnly = !p.SaveOnBuild
+			if runtimeState.readOnly {
+				log.Warn("Semantic save_on_build is false: existing index requires complete corpus coverage; writes disabled")
+			}
 			runtimeState.loadedFromDisk = true
-			log.Info("Loaded semantic index", "path", cfg.Persistence.Path, "generation", loaded.Generation.ID)
+			log.Info("Loaded semantic index", "path", cfg.Persistence.Path, "generation", loaded.Statistics().Storage.Generation.ID)
 			return runtimeState, nil
 		} else if !os.IsNotExist(statErr) {
 			return nil, fmt.Errorf("inspect semantic persistence: %w", statErr)
@@ -121,10 +121,18 @@ func buildSemanticRuntime(ctx context.Context, log *slog.Logger, cfg config.Sema
 	}
 	serviceConfig.Index.Operational.Capacity.MaxLiveVectors = cfg.MaxLiveVectors
 	serviceConfig.Index.Build.MaxNeighbors = cfg.Build.MaxNeighbors
-	serviceConfig.Index.Representation = runtimeState.representation
+	serviceConfig.Index.Representation = runtimeState.openOptions.Representation
 	serviceConfig.Index.Build.EfConstruction = cfg.Build.EfConstruction
 	serviceConfig.Index.Operational.Capacity.MaxStaleVectors = cfg.MaxLiveVectors
-	semanticService, err := service.New(client, serviceConfig)
+	if p.Enabled && p.SaveOnBuild {
+		if err := os.MkdirAll(filepath.Dir(p.Path), 0o755); err != nil {
+			return nil, fmt.Errorf("create semantic persistence parent: %w", err)
+		}
+		serviceConfig.Persistence = &service.PersistenceConfig{Path: p.Path, Limits: runtimeState.openOptions.Limits}
+	} else if p.Enabled {
+		log.Warn("Semantic save_on_build is false: building in RAM without checkpoints")
+	}
+	semanticService, err := service.New(ctx, client, serviceConfig)
 	if err != nil {
 		return nil, fmt.Errorf("create semantic service: %w", err)
 	}
@@ -160,11 +168,12 @@ func populateSemanticDocuments(
 			missing = append(missing, doc)
 		}
 	}
+	initial := runtimeState.service.Statistics()
 	if len(existingIDs) > 0 {
 		log.Info("Resuming semantic indexing",
 			"committed_documents", len(existingIDs),
 			"remaining_documents", len(missing),
-			"generation", runtimeState.generation.ID,
+			"generation", generationID(initial),
 		)
 	}
 	if len(missing) == 0 {
@@ -173,11 +182,12 @@ func populateSemanticDocuments(
 	}
 
 	checkpointSize := len(missing)
-	if runtimeState.persistence && runtimeState.saveOnBuild {
-		checkpointSize = runtimeState.checkpointDocs
-		if err := os.MkdirAll(filepath.Dir(runtimeState.persistencePath), 0o755); err != nil {
-			return fmt.Errorf("create semantic persistence parent: %w", err)
+	durable := initial.Storage != nil
+	if durable {
+		if runtimeState.readOnly {
+			return errors.New("semantic persistence.save_on_build is false: cannot add missing documents to an opened index")
 		}
+		checkpointSize = runtimeState.checkpointDocs
 	}
 
 	var indexed atomic.Int64
@@ -194,31 +204,22 @@ func populateSemanticDocuments(
 
 		commitStartedAt := time.Now()
 		var checkpointCommitDuration, checkpointDurableDuration, checkpointPruneDuration time.Duration
-		if runtimeState.persistence && runtimeState.saveOnBuild {
-			generation, err := semanticpersist.CommitAndSaveService(ctx, runtimeState.persistencePath, runtimeState.service, semanticpersist.SaveOptions{
-				Reuse:                     &runtimeState.reuse,
-				ExpectedCurrentGeneration: &runtimeState.generation,
-				Limits:                    runtimeState.persistenceLimits,
-			})
-			if err != nil {
-				return fmt.Errorf("persist semantic index: %w", runtimeState.resolveSaveError(ctx, err))
-			}
+		if err := runtimeState.service.Commit(ctx); err != nil {
+			return fmt.Errorf("commit semantic checkpoint: %w", runtimeState.resolveSaveError(ctx, err))
+		}
+		if durable {
 			checkpointDurableDuration = time.Since(commitStartedAt)
 			durableCommitDuration += checkpointDurableDuration
-			runtimeState.generation = generation
 			pruneStartedAt := time.Now()
-			if _, pruneErr := semanticpersist.Prune(ctx, runtimeState.persistencePath, semanticpersist.PruneOptions{
+			if _, pruneErr := semanticpersist.Prune(ctx, runtimeState.openOptions.Path, semanticpersist.PruneOptions{
 				RetainGenerations: max(2, runtimeState.compaction.RetainGenerations),
-				Limits:            runtimeState.persistenceLimits,
+				Limits:            runtimeState.openOptions.Limits,
 			}); pruneErr != nil {
 				log.Warn("Could not prune old semantic generations", "error", pruneErr)
 			}
 			checkpointPruneDuration = time.Since(pruneStartedAt)
 			pruneDuration += checkpointPruneDuration
 		} else {
-			if err := runtimeState.service.Commit(ctx, nil); err != nil {
-				return fmt.Errorf("commit semantic HNSW checkpoint: %w", err)
-			}
 			checkpointCommitDuration = time.Since(commitStartedAt)
 			commitDuration += checkpointCommitDuration
 		}
@@ -230,14 +231,14 @@ func populateSemanticDocuments(
 			"hnsw_duration", checkpointCommitDuration,
 			"durable_commit_and_save_duration", checkpointDurableDuration,
 			"prune_duration", checkpointPruneDuration,
-			"generation", runtimeState.generation.ID,
+			"generation", generationID(stats),
 		)
 	}
 
 	stats := runtimeState.service.Statistics()
 	var persistedBytes int64
-	if runtimeState.persistence && runtimeState.saveOnBuild {
-		persistedBytes, err = directorySize(runtimeState.persistencePath)
+	if durable {
+		persistedBytes, err = directorySize(runtimeState.openOptions.Path)
 		if err != nil {
 			return fmt.Errorf("measure semantic persistence: %w", err)
 		}

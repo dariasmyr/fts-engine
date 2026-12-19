@@ -28,7 +28,7 @@ func BenchmarkServiceCommit(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		service, err := NewService(idx, encoder, encoder)
+		service, err := NewWithEncoders(idx, encoder, encoder)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -41,7 +41,7 @@ func BenchmarkServiceCommit(b *testing.B) {
 			}
 		}
 		b.StartTimer()
-		if err := service.Commit(context.Background(), nil); err != nil {
+		if err := service.Commit(context.Background()); err != nil {
 			b.Fatal(err)
 		}
 	}

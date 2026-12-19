@@ -10,17 +10,21 @@ import (
 )
 
 func TestCommitAtSegmentLimitPreservesOtherGraphs(t *testing.T) {
-	i := compactionTestIndex(t, 16)
+	store := &testPersistence{}
+	i := compactionTestIndex(t, 16, WithPersistence(store))
 	ctx := t.Context()
 	old := i.View()
 	next := i.nextSegmentID
 	addTestDocument(t, i, "new", testChunk("new", "a", 20, 1))
 	i.nextSegmentID = math.MaxUint64 - 1 // enough for pending but not the replacement
-	if err := i.Commit(ctx, nil); !errors.Is(err, ErrSegmentIDExhausted) || i.View() != old || i.nextSegmentID != math.MaxUint64-1 {
+	if err := i.Commit(ctx); !errors.Is(err, ErrSegmentIDExhausted) || i.View() != old || i.nextSegmentID != math.MaxUint64-1 {
 		t.Fatalf("exhaustion: %v", err)
 	}
 	i.nextSegmentID = next
-	if err := i.Commit(ctx, func(s Snapshot) error {
+	if store.calls != 16 {
+		t.Fatal("capacity failure attempted to save")
+	}
+	store.save = func(s Snapshot) error {
 		if len(s.Segments) != 16 || s.Revision.NextSegmentID != next+2 || s.Segments[0].ID != next+1 || s.Segments[15].ID != next || i.View() != old {
 			t.Fatal("wrong candidate topology or ID cursor")
 		}
@@ -30,7 +34,8 @@ func TestCommitAtSegmentLimitPreservesOtherGraphs(t *testing.T) {
 			}
 		}
 		return nil
-	}); err != nil {
+	}
+	if err := i.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	assertNearestDocument(t, i, []float32{20, 1}, "new")

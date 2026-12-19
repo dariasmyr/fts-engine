@@ -8,23 +8,23 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence/internal/statecodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 )
 
 func TestCheckSameIndex(t *testing.T) {
 	t.Parallel()
 
 	idx := newTestIndex(t)
-	pipeline := service.PipelineConfig{
+	pipeline := encoding.PipelineContract{
 		Model: embedding.Model{
 			ID: "model", Revision: "v1", Dimensions: 2, ContextTokens: 128,
 			DocumentPrefix: "document: ", QueryPrefix: "query: ",
 		},
 		Chunking:                chunk.Config{TargetBytes: 32, MaxBytes: 48, OverlapBytes: 4},
-		EncodingBehaviorVersion: service.CurrentEncodingBehaviorVersion,
-		Limits: service.EncodingLimits{
+		EncodingBehaviorVersion: encoding.CurrentEncodingBehaviorVersion,
+		Limits: encoding.EncodingLimits{
 			MaxFields: 4, MaxSourceBytes: 1024, MaxEmbeddingBytes: 64,
 		},
 	}
@@ -216,7 +216,7 @@ func TestSaveRejectsImmutableIndexConfigChangeBeforeWriting(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	idx := newTestIndex(t)
-	first, err := Save(ctx, root, idx, SaveOptions{ExpectedCurrentGeneration: &Generation{}})
+	first, err := writeFixture(ctx, root, idx, fixtureOptions{ExpectedCurrentGeneration: &Generation{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,8 +234,8 @@ func TestSaveRejectsImmutableIndexConfigChangeBeforeWriting(t *testing.T) {
 
 	beforeGenerations := directoryEntryNames(t, newLayout(root).generations)
 	beforeSegments := directoryEntryNames(t, newLayout(root).segments)
-	if _, err := Save(ctx, root, changed, SaveOptions{ExpectedCurrentGeneration: &first}); !errors.Is(err, ErrImmutableConfigMismatch) {
-		t.Fatalf("Save() error = %v, want ErrImmutableConfigMismatch", err)
+	if _, err := writeFixture(ctx, root, changed, fixtureOptions{ExpectedCurrentGeneration: &first}); !errors.Is(err, ErrImmutableConfigMismatch) {
+		t.Fatalf("writeFixture() error = %v, want ErrImmutableConfigMismatch", err)
 	}
 	afterGenerations := directoryEntryNames(t, newLayout(root).generations)
 	afterSegments := directoryEntryNames(t, newLayout(root).segments)
@@ -245,7 +245,7 @@ func TestSaveRejectsImmutableIndexConfigChangeBeforeWriting(t *testing.T) {
 	if len(afterSegments) != len(beforeSegments) {
 		t.Fatalf("segment count after rejected save = %d, want %d", len(afterSegments), len(beforeSegments))
 	}
-	currentResult, err := Load(ctx, root, LoadOptions{})
+	currentResult, err := readFixture(ctx, root, fixtureReadOptions{})
 	current := currentResult.Generation
 	if err != nil {
 		t.Fatal(err)
@@ -260,67 +260,49 @@ func TestSaveRejectsPipelineAndPersistenceModeChanges(t *testing.T) {
 
 	ctx := context.Background()
 	client := newLineageTestClient(t)
-	config, err := service.DefaultConfig(client.Model())
+	config, err := fixtureConfig(client.Model())
 	if err != nil {
 		t.Fatal(err)
 	}
-	semanticService, err := service.New(client, config)
+	semanticService, err := index.New(config.Index)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	t.Run("pipeline config", func(t *testing.T) {
 		root := t.TempDir()
-		first, err := SaveService(ctx, root, semanticService, SaveOptions{ExpectedCurrentGeneration: &Generation{}})
+		first, err := writeFixture(ctx, root, semanticService, fixtureOptions{Pipeline: &config.Pipeline, ExpectedCurrentGeneration: &Generation{}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		changedConfig := config
 		changedConfig.Pipeline.Limits.MaxSourceBytes++
-		changedIndex := serviceIndexCopy(t, ctx, semanticService)
-		changedService, err := service.Restore(changedIndex, client, changedConfig.Pipeline)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := CommitAndSaveService(ctx, root, changedService, SaveOptions{ExpectedCurrentGeneration: &first}); !errors.Is(err, ErrImmutableConfigMismatch) {
-			t.Fatalf("CommitAndSave() error = %v, want ErrImmutableConfigMismatch", err)
+		if _, err := writeFixture(ctx, root, semanticService, fixtureOptions{Pipeline: &changedConfig.Pipeline, ExpectedCurrentGeneration: &first}); !errors.Is(err, ErrImmutableConfigMismatch) {
+			t.Fatalf("StoreCommit() error = %v, want ErrImmutableConfigMismatch", err)
 		}
 	})
 
 	t.Run("model backed to raw", func(t *testing.T) {
 		root := t.TempDir()
-		first, err := SaveService(ctx, root, semanticService, SaveOptions{ExpectedCurrentGeneration: &Generation{}})
+		first, err := writeFixture(ctx, root, semanticService, fixtureOptions{Pipeline: &config.Pipeline, ExpectedCurrentGeneration: &Generation{}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Save(ctx, root, serviceIndexCopy(t, ctx, semanticService), SaveOptions{ExpectedCurrentGeneration: &first}); !errors.Is(err, ErrPersistenceModeMismatch) {
-			t.Fatalf("Save() error = %v, want ErrPersistenceModeMismatch", err)
+		if _, err := writeFixture(ctx, root, semanticService, fixtureOptions{ExpectedCurrentGeneration: &first}); !errors.Is(err, ErrPersistenceModeMismatch) {
+			t.Fatalf("writeFixture() error = %v, want ErrPersistenceModeMismatch", err)
 		}
 	})
 
 	t.Run("raw to model backed", func(t *testing.T) {
 		root := t.TempDir()
-		first, err := Save(ctx, root, serviceIndexCopy(t, ctx, semanticService), SaveOptions{ExpectedCurrentGeneration: &Generation{}})
+		first, err := writeFixture(ctx, root, semanticService, fixtureOptions{ExpectedCurrentGeneration: &Generation{}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := CommitAndSaveService(ctx, root, semanticService, SaveOptions{ExpectedCurrentGeneration: &first}); !errors.Is(err, ErrPersistenceModeMismatch) {
-			t.Fatalf("CommitAndSave() error = %v, want ErrPersistenceModeMismatch", err)
+		if _, err := writeFixture(ctx, root, semanticService, fixtureOptions{Pipeline: &config.Pipeline, ExpectedCurrentGeneration: &first}); !errors.Is(err, ErrPersistenceModeMismatch) {
+			t.Fatalf("StoreCommit() error = %v, want ErrPersistenceModeMismatch", err)
 		}
 	})
-}
-
-func serviceIndexCopy(t *testing.T, ctx context.Context, semanticService *service.Service) *index.Index {
-	t.Helper()
-	indexMetadata, err := semanticService.Snapshot(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	idx, err := index.Restore(ctx, indexMetadata)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return idx
 }
 
 func directoryEntryNames(t *testing.T, directory string) []string {

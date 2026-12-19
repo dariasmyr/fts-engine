@@ -3,20 +3,21 @@ package persistence
 import (
 	"context"
 	"errors"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
 )
 
-func TestReadCurrentMetadataReturnsDetachedRawIndexContract(t *testing.T) {
+func TestInspectReturnsDetachedRawIndexContract(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	root := t.TempDir()
 	index := newTestIndex(t)
-	generation, err := Save(ctx, root, index, SaveOptions{ExpectedCurrentGeneration: &Generation{}})
+	generation, err := writeFixture(ctx, root, index, fixtureOptions{ExpectedCurrentGeneration: &Generation{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,47 +26,47 @@ func TestReadCurrentMetadataReturnsDetachedRawIndexContract(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	info, err := ReadCurrentMetadata(ctx, root, Limits{})
+	info, err := Inspect(ctx, root, Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if info.Generation.ID != generation.ID || info.IndexID != indexMetadata.Revision.ID || info.IndexConfig != index.Config() {
-		t.Fatalf("ReadCurrentMetadata() = %+v, want generation=%+v indexID=%x config=%+v", info, generation, indexMetadata.Revision.ID, index.Config())
+		t.Fatalf("Inspect() = %+v, want generation=%+v indexID=%x config=%+v", info, generation, indexMetadata.Revision.ID, index.Config())
 	}
-	if info.HasPipeline || info.Pipeline != (service.PipelineConfig{}) {
+	if info.HasPipeline || info.Pipeline != (encoding.PipelineContract{}) {
 		t.Fatalf("raw pipeline = %+v/%v, want zero/false", info.Pipeline, info.HasPipeline)
 	}
 }
 
-func TestReadCurrentMetadataReturnsDetachedModelBackedContract(t *testing.T) {
+func TestInspectReturnsDetachedModelBackedContract(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	root := t.TempDir()
 	client := newLineageTestClient(t)
-	config, err := service.DefaultConfig(client.Model())
+	config, err := fixtureConfig(client.Model())
 	if err != nil {
 		t.Fatal(err)
 	}
-	semanticService, err := service.New(client, config)
+	semanticService, err := index.New(config.Index)
 	if err != nil {
 		t.Fatal(err)
 	}
-	generation, err := SaveService(ctx, root, semanticService, SaveOptions{ExpectedCurrentGeneration: &Generation{}})
+	generation, err := writeFixture(ctx, root, semanticService, fixtureOptions{Pipeline: &config.Pipeline, ExpectedCurrentGeneration: &Generation{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	info, err := ReadCurrentMetadata(ctx, root, Limits{})
+	info, err := Inspect(ctx, root, Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if info.Generation.ID != generation.ID || info.IndexConfig != config.Index || !info.HasPipeline || info.Pipeline != config.Pipeline {
-		t.Fatalf("ReadCurrentMetadata() = %+v, want generation=%+v config=%+v", info, generation, config)
+		t.Fatalf("Inspect() = %+v, want generation=%+v config=%+v", info, generation, config)
 	}
 
 	info.Pipeline.Model.ID = "mutated"
-	again, err := ReadCurrentMetadata(ctx, root, Limits{})
+	again, err := Inspect(ctx, root, Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,14 +75,14 @@ func TestReadCurrentMetadataReturnsDetachedModelBackedContract(t *testing.T) {
 	}
 }
 
-func TestReadCurrentMetadataDoesNotOpenSegmentObjects(t *testing.T) {
+func TestInspectDoesNotOpenSegmentObjects(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	root := t.TempDir()
 	index := newTestIndex(t)
 	addTestSegment(t, ctx, index)
-	if _, err := Save(ctx, root, index, SaveOptions{ExpectedCurrentGeneration: &Generation{}}); err != nil {
+	if _, err := writeFixture(ctx, root, index, fixtureOptions{ExpectedCurrentGeneration: &Generation{}}); err != nil {
 		t.Fatal(err)
 	}
 	vectorsPath := findStoredFile(t, root, vectorsFileName)
@@ -89,30 +90,30 @@ func TestReadCurrentMetadataDoesNotOpenSegmentObjects(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := ReadCurrentMetadata(ctx, root, Limits{}); err != nil {
-		t.Fatalf("ReadCurrentMetadata() opened segment objects: %v", err)
+	if _, err := Inspect(ctx, root, Limits{}); err != nil {
+		t.Fatalf("Inspect() opened segment objects: %v", err)
 	}
-	if _, err := Load(ctx, root, LoadOptions{}); !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("Load() error = %v, want ErrCorrupt", err)
+	if _, err := readFixture(ctx, root, fixtureReadOptions{}); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("readFixture() error = %v, want ErrCorrupt", err)
 	}
 }
 
-func TestReadCurrentMetadataLimitsOnlyRejectStoredContract(t *testing.T) {
+func TestInspectLimitsOnlyRejectStoredContract(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	root := t.TempDir()
 	index := newTestIndex(t)
-	if _, err := Save(ctx, root, index, SaveOptions{ExpectedCurrentGeneration: &Generation{}}); err != nil {
+	if _, err := writeFixture(ctx, root, index, fixtureOptions{ExpectedCurrentGeneration: &Generation{}}); err != nil {
 		t.Fatal(err)
 	}
 	limits := DefaultLimits()
 	limits.MaxDimensions = 1
-	if _, err := ReadCurrentMetadata(ctx, root, limits); !errors.Is(err, ErrLimitExceeded) {
-		t.Fatalf("ReadCurrentMetadata() error = %v, want ErrLimitExceeded", err)
+	if _, err := Inspect(ctx, root, limits); !errors.Is(err, ErrLimitExceeded) {
+		t.Fatalf("Inspect() error = %v, want ErrLimitExceeded", err)
 	}
 
-	info, err := ReadCurrentMetadata(ctx, root, Limits{})
+	info, err := Inspect(ctx, root, Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}

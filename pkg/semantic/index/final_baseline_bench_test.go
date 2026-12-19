@@ -18,7 +18,7 @@ func BenchmarkSegmentQueryMatrix(b *testing.B) {
 		}
 		for i := range segments {
 			addBenchmarkDocuments(b, idx, i*(docs/segments), docs/segments)
-			if err := idx.Commit(b.Context(), nil); err != nil {
+			if err := idx.Commit(b.Context()); err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -47,7 +47,7 @@ func BenchmarkBlockedMerge(b *testing.B) {
 	i := newBenchmarkIndex(b, 256, 256, 2)
 	for s := range 2 {
 		addBenchmarkDocuments(b, i, 128*s, 128)
-		if err := i.Commit(ctx, nil); err != nil {
+		if err := i.Commit(ctx); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -56,7 +56,7 @@ func BenchmarkBlockedMerge(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
-	if err := i.Commit(ctx, nil); err != nil {
+	if err := i.Commit(ctx); err != nil {
 		b.Fatal(err)
 	}
 	base, err := i.Snapshot(ctx)
@@ -77,7 +77,7 @@ func BenchmarkBlockedMerge(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		b.ReportMetric(float64(sel.LiveRows), "rebuilt-rows/op")
+		b.ReportMetric(float64(sel.Selection.LiveRows), "rebuilt-rows/op")
 		b.ReportMetric(float64(64-idx.Statistics().StaleVectors), "reclaimed-rows/op")
 		hits := 0
 		for n := 64; n < 256; n++ {
@@ -101,7 +101,7 @@ func BenchmarkPolicyPass(b *testing.B) {
 				idx := newBenchmarkIndex(b, 160, 160, 10)
 				for i := range 10 {
 					addBenchmarkDocuments(b, idx, i*16, 16)
-					if err := idx.Commit(b.Context(), nil); err != nil {
+					if err := idx.Commit(b.Context()); err != nil {
 						b.Fatal(err)
 					}
 				}
@@ -115,10 +115,10 @@ func BenchmarkPolicyPass(b *testing.B) {
 				if threshold != 0 {
 					want = 32
 				}
-				if r.LiveRows != want {
-					b.Fatalf("rebuilt %d, want %d", r.LiveRows, want)
+				if r.Selection.LiveRows != want {
+					b.Fatalf("rebuilt %d, want %d", r.Selection.LiveRows, want)
 				}
-				b.ReportMetric(float64(r.LiveRows), "rebuilt-rows/op")
+				b.ReportMetric(float64(r.Selection.LiveRows), "rebuilt-rows/op")
 			}
 		})
 	}

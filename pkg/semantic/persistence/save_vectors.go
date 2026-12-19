@@ -2,8 +2,8 @@ package persistence
 
 import (
 	"context"
+	"io"
 	"iter"
-	"os"
 	"path/filepath"
 	"sort"
 
@@ -13,7 +13,7 @@ import (
 
 // A rebuilt segment can contain both persisted and pending vectors.
 // VectorIDs increase, so vectors from CURRENT come first.
-func (d *lockedDirectory) getVectorsToSave(ctx context.Context, current storedGeneration, vectorMetadata []index.VectorRow, pendingFloat32ByID map[index.VectorID]vector.Vector) iter.Seq2[vector.Vector, error] {
+func (d *lockedDirectory) getVectorsToSave(ctx context.Context, current storedGeneration, vectorMetadata []index.VectorRow, additions iter.Seq2[index.VectorID, vector.Vector]) iter.Seq2[vector.Vector, error] {
 	return func(yield func(vector.Vector, error) bool) {
 		firstPendingIndex := sort.Search(len(vectorMetadata), func(i int) bool {
 			return vectorMetadata[i].VectorID > current.metadata.MaxAllocatedVectorID
@@ -23,16 +23,29 @@ func (d *lockedDirectory) getVectorsToSave(ctx context.Context, current storedGe
 				return
 			}
 		}
-		for _, metadata := range vectorMetadata[firstPendingIndex:] {
-			v, ok := pendingFloat32ByID[metadata.VectorID]
-			if !ok {
+		// Pending rows form the ordered suffix, even when capacity compaction
+		// merges them with committed rows. Borrow them without building a map.
+		pending := vectorMetadata[firstPendingIndex:]
+		if len(pending) == 0 {
+			return
+		}
+		for id, v := range additions {
+			if id < pending[0].VectorID {
+				continue
+			}
+			if id != pending[0].VectorID {
 				yield(vector.Vector{}, ErrStaleGeneration)
 				return
 			}
 			if !yield(v, nil) {
 				return
 			}
+			pending = pending[1:]
+			if len(pending) == 0 {
+				return
+			}
 		}
+		yield(vector.Vector{}, ErrStaleGeneration)
 	}
 }
 
@@ -48,13 +61,17 @@ func (d *lockedDirectory) vectorsFromCurrentGeneration(ctx context.Context, curr
 				continue
 			}
 			ref := current.manifest.Segments[i]
-			dir, err := existingObjectPath(d.layout, ref)
-			if err != nil {
+			if err := d.checkpoints.before(ctx, checkpointReadCanonical); err != nil {
 				yield(vector.Vector{}, err)
 				return
 			}
+			dir, err := existingObjectPath(d.layout, ref)
+			if err != nil {
+				yield(vector.Vector{}, corruptMissingReference(err))
+				return
+			}
 			stopped := false
-			meta, err := readReferencedFile(filepath.Join(dir, storedVectorsFileName), ref.VectorsFile, d.limits.maxVectorFileBytes(), func(file *os.File) (vector.FileMetadata, error) {
+			meta, err := readFile(filepath.Join(dir, storedVectorsFileName), ref.VectorsFile, d.limits.maxVectorFileBytes(), func(file io.Reader) (vector.FileMetadata, error) {
 				return vector.Scan(ctx, file, ref.VectorsFile.Size, d.limits.vectorFileLimits(), func(ord vector.Ordinal, v vector.Vector) error {
 					if int(ord) >= len(source.Rows) {
 						return ErrCorrupt
@@ -78,6 +95,9 @@ func (d *lockedDirectory) vectorsFromCurrentGeneration(ctx context.Context, curr
 			}
 			if err == nil && meta.FileRef != ref.VectorsFile {
 				err = ErrCorrupt
+			}
+			if err == nil {
+				err = d.checkpoints.after(checkpointReadCanonical)
 			}
 			if err != nil {
 				yield(vector.Vector{}, mapFormatError(err))

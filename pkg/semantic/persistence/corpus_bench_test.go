@@ -18,16 +18,16 @@ func BenchmarkPersistenceCorpus(b *testing.B) {
 	}
 	// These are the demo's explicit large-corpus limits, not new defaults.
 	limits := Limits{MaxFileBytes: 1 << 30, MaxLoadBytes: 8 << 30}
-	b.Run("Load", func(b *testing.B) {
+	b.Run("Open", func(b *testing.B) {
 		for b.Loop() {
-			if _, err := Load(b.Context(), source, LoadOptions{Limits: limits}); err != nil {
+			if _, err := Open(b.Context(), source, OpenOptions{Limits: limits}); err != nil {
 				b.Fatal(err)
 			}
 		}
 	})
-	b.Run("ReadCurrentMetadata", func(b *testing.B) {
+	b.Run("Inspect", func(b *testing.B) {
 		for b.Loop() {
-			if _, err := ReadCurrentMetadata(b.Context(), source, limits); err != nil {
+			if _, err := Inspect(b.Context(), source, limits); err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -45,45 +45,28 @@ func BenchmarkPersistenceCorpus(b *testing.B) {
 			}
 		}
 	})
-	for _, name := range []string{"SaveNew", "SaveReuse"} {
-		b.Run(name, func(b *testing.B) {
-			info, err := ReadCurrentMetadata(b.Context(), source, limits)
-			if err != nil {
+	b.Run("SaveReuse", func(b *testing.B) {
+		store, save := benchmarkReuseWriter(b, copyBenchmarkCorpus(b, source))
+		for b.Loop() {
+			store.cache = nil // Preserve cold graph verification on every iteration.
+			save()
+		}
+	})
+	b.Run("SaveNew", func(b *testing.B) {
+		loaded, err := Open(b.Context(), source, OpenOptions{Limits: limits})
+		if err != nil {
+			b.Fatal(err)
+		}
+		root := filepath.Join(b.TempDir(), "index")
+		for b.Loop() {
+			benchmarkSnapshotWrite(b, root, loaded.Index(), loaded.pipeline(), limits)
+			b.StopTimer()
+			if err := os.RemoveAll(root); err != nil {
 				b.Fatal(err)
 			}
-			loaded, err := Load(b.Context(), source, LoadOptions{Limits: limits})
-			if err != nil {
-				b.Fatal(err)
-			}
-			var root string
-			var expected Generation
-			if name == "SaveReuse" {
-				root = copyBenchmarkCorpus(b, source)
-				expected = loaded.Generation
-			} else {
-				root = filepath.Join(b.TempDir(), "index")
-			}
-			options := SaveOptions{Limits: limits, ExpectedCurrentGeneration: &expected}
-			if info.HasPipeline {
-				options.Pipeline = &info.Pipeline
-			}
-			for b.Loop() {
-				next, err := Save(b.Context(), root, loaded.Index, options)
-				if err != nil {
-					b.Fatal(err)
-				}
-				if name == "SaveReuse" {
-					expected = next
-					continue
-				}
-				b.StopTimer()
-				if err := os.RemoveAll(root); err != nil {
-					b.Fatal(err)
-				}
-				b.StartTimer()
-			}
-		})
-	}
+			b.StartTimer()
+		}
+	})
 }
 
 func copyBenchmarkCorpus(b *testing.B, source string) string {

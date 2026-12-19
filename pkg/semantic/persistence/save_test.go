@@ -3,20 +3,14 @@ package persistence
 import (
 	"context"
 	"errors"
-	"math"
 	"os"
-	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 )
 
 func testSnapshot(t *testing.T, ctx context.Context, idx *index.Index) index.Snapshot {
@@ -28,123 +22,38 @@ func testSnapshot(t *testing.T, ctx context.Context, idx *index.Index) index.Sna
 	return snapshot
 }
 
-func commitWithCheckpoints(ctx context.Context, root string, idx *index.Index, expected Generation, cfg settings) (Generation, error) {
-	var saved saveResult
-	err := idx.Commit(ctx, saved.beforePublish(ctx, root, nil, expected, &cfg, readSaveBase))
-	return saved.result(err)
-}
-
-func TestSaveRejectsPendingMutations(t *testing.T) {
+func TestStoreStagingDoesNotPublish(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	root := filepath.Join(t.TempDir(), "store")
-	idx := newTestIndex(t)
+	root := t.TempDir()
+	store := testStore(t, root)
+	idx := store.Index()
+	before := store.Status().Generation
 	if err := stageTestDocument(ctx, idx, "pending", []float32{1, 2}); err != nil {
 		t.Fatal(err)
 	}
 
-	_, err := Save(ctx, root, idx, SaveOptions{
-		ExpectedCurrentGeneration: &Generation{},
-	})
-	if !errors.Is(err, index.ErrPendingMutations) {
-		t.Fatalf("Save() error = %v, want index.ErrPendingMutations", err)
+	if _, err := idx.Snapshot(ctx); !errors.Is(err, index.ErrPendingMutations) {
+		t.Fatalf("Snapshot() error = %v, want index.ErrPendingMutations", err)
 	}
-	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("storage root error = %v, want os.ErrNotExist", err)
+	reopened := openTestRoot(t, root)
+	if reopened.Status().Generation != before || reopened.Index().Statistics().Documents != 0 {
+		t.Fatal("staged document was published before Commit")
 	}
 }
 
-func TestSaveEntryPointsValidatePublicBoundary(t *testing.T) {
-	idx := newTestIndex(t)
-	var nilIndex *index.Index
-	client := newLineageTestClient(t)
-	config, err := service.DefaultConfig(client.Model())
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc, err := service.New(client, config)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	entryPoints := []struct {
-		name      string
-		nilCall   func(context.Context, SaveOptions) (Generation, error)
-		validCall func(context.Context, SaveOptions) (Generation, error)
-	}{
-		{
-			name: "Save",
-			nilCall: func(ctx context.Context, options SaveOptions) (Generation, error) {
-				return Save(ctx, t.TempDir(), nilIndex, options)
-			},
-			validCall: func(ctx context.Context, options SaveOptions) (Generation, error) {
-				return Save(ctx, t.TempDir(), idx, options)
-			},
-		},
-		{
-			name: "CommitAndSave",
-			nilCall: func(ctx context.Context, options SaveOptions) (Generation, error) {
-				return CommitAndSave(ctx, t.TempDir(), nilIndex, options)
-			},
-			validCall: func(ctx context.Context, options SaveOptions) (Generation, error) {
-				return CommitAndSave(ctx, t.TempDir(), idx, options)
-			},
-		},
-		{
-			name: "SaveService",
-			nilCall: func(ctx context.Context, options SaveOptions) (Generation, error) {
-				return SaveService(ctx, t.TempDir(), nil, options)
-			},
-			validCall: func(ctx context.Context, options SaveOptions) (Generation, error) {
-				return SaveService(ctx, t.TempDir(), svc, options)
-			},
-		},
-		{
-			name: "CommitAndSaveService",
-			nilCall: func(ctx context.Context, options SaveOptions) (Generation, error) {
-				return CommitAndSaveService(ctx, t.TempDir(), nil, options)
-			},
-			validCall: func(ctx context.Context, options SaveOptions) (Generation, error) {
-				return CommitAndSaveService(ctx, t.TempDir(), svc, options)
-			},
-		},
-	}
-	for _, entryPoint := range entryPoints {
-		t.Run(entryPoint.name, func(t *testing.T) {
-			if _, err := entryPoint.nilCall(t.Context(), SaveOptions{}); !errors.Is(err, ErrExpectedGenerationRequired) {
-				t.Fatalf("missing expected generation error = %v, want ErrExpectedGenerationRequired", err)
-			}
-			options := SaveOptions{ExpectedCurrentGeneration: &Generation{}}
-			if _, err := entryPoint.nilCall(t.Context(), options); !errors.Is(err, ErrCorrupt) {
-				t.Fatalf("typed nil receiver error = %v, want ErrCorrupt", err)
-			}
-			invalidOptions := options
-			invalidOptions.Limits.MaxFileBytes = math.MaxUint64
-			if _, err := entryPoint.nilCall(t.Context(), invalidOptions); !errors.Is(err, ErrLimitExceeded) {
-				t.Fatalf("nil source with invalid limits error = %v, want ErrLimitExceeded", err)
-			}
-			if _, err := entryPoint.validCall(t.Context(), invalidOptions); !errors.Is(err, ErrLimitExceeded) {
-				t.Fatalf("invalid limits error = %v, want ErrLimitExceeded", err)
-			}
-			ctx, cancel := context.WithCancel(t.Context())
-			cancel()
-			if _, err := entryPoint.validCall(ctx, options); !errors.Is(err, context.Canceled) {
-				t.Fatalf("canceled context error = %v, want context.Canceled", err)
-			}
-		})
-	}
-}
-
-func TestCommitAndSaveFailureBeforeCurrentKeepsMutationPending(t *testing.T) {
+func TestStoreCommitFailureBeforeCurrentKeepsMutationPending(t *testing.T) {
 	t.Parallel()
 
 	ctx, root := t.Context(), t.TempDir()
-	idx := newTestIndex(t)
+	store := testStore(t, root)
+	idx := store.Index()
 	if err := stageTestDocument(ctx, idx, "baseline", []float32{1, 2}); err != nil {
 		t.Fatal(err)
 	}
-	previous, err := CommitAndSave(ctx, root, idx, SaveOptions{ExpectedCurrentGeneration: &Generation{}})
+	err := idx.Commit(ctx)
+	previous := store.Status().Generation
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,8 +72,9 @@ func TestCommitAndSaveFailureBeforeCurrentKeepsMutationPending(t *testing.T) {
 		}
 		return nil
 	}}
-	if _, err := commitWithCheckpoints(ctx, root, idx, previous, cfg); !errors.Is(err, failed) {
-		t.Fatalf("commitWithCheckpoints() error = %v, want injected failure", err)
+	store.cfg.checkpoints = cfg.checkpoints
+	if err := idx.Commit(ctx); !errors.Is(err, failed) {
+		t.Fatalf("Commit() error = %v, want injected failure", err)
 	}
 	if _, err := idx.Snapshot(ctx); !errors.Is(err, index.ErrPendingMutations) {
 		t.Fatalf("Snapshot() error = %v, want ErrPendingMutations", err)
@@ -176,7 +86,7 @@ func TestCommitAndSaveFailureBeforeCurrentKeepsMutationPending(t *testing.T) {
 	if len(result.Hits) != 1 || result.Hits[0].DocID != "baseline" {
 		t.Fatalf("Search() after failure hits = %+v, want only baseline", result.Hits)
 	}
-	loaded, err := Load(ctx, root, LoadOptions{})
+	loaded, err := readFixture(ctx, root, fixtureReadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +97,8 @@ func TestCommitAndSaveFailureBeforeCurrentKeepsMutationPending(t *testing.T) {
 	if loaded.Generation != previous || metadata.Revision.IndexVersion != 1 {
 		t.Fatalf("loaded generation/revision = %d/%d, want %d/1", loaded.Generation.ID, metadata.Revision.IndexVersion, previous.ID)
 	}
-	if _, err := CommitAndSave(ctx, root, idx, SaveOptions{ExpectedCurrentGeneration: &previous}); err != nil {
+	store.cfg.checkpoints = checkpoints{}
+	if err := idx.Commit(ctx); err != nil {
 		t.Fatalf("public retry failed: %v", err)
 	}
 	committed, err := idx.Snapshot(ctx)
@@ -199,11 +110,12 @@ func TestCommitAndSaveFailureBeforeCurrentKeepsMutationPending(t *testing.T) {
 	}
 }
 
-func TestCommitAndSaveIndeterminatePublishesCandidate(t *testing.T) {
+func TestStoreCommitIndeterminatePublishesCandidate(t *testing.T) {
 	t.Parallel()
 
 	ctx, root := t.Context(), t.TempDir()
-	idx := newTestIndex(t)
+	store := testStore(t, root)
+	idx := store.Index()
 	if err := stageTestDocument(ctx, idx, "candidate", []float32{3, 4}); err != nil {
 		t.Fatal(err)
 	}
@@ -218,16 +130,18 @@ func TestCommitAndSaveIndeterminatePublishesCandidate(t *testing.T) {
 		}
 		return nil
 	}}
-	generation, err := commitWithCheckpoints(ctx, root, idx, Generation{}, cfg)
-	if !errors.Is(err, ErrIndeterminate) || generation != (Generation{}) {
-		t.Fatalf("commitWithCheckpoints() = (%+v, %v), want zero generation and ErrIndeterminate", generation, err)
+	store.cfg.checkpoints = cfg.checkpoints
+	err = idx.Commit(ctx)
+	generation := store.Status().Generation
+	if !errors.Is(err, ErrIndeterminate) || generation.ID != 1 || store.Status().State != StoreIndeterminate {
+		t.Fatalf("Commit() = (%+v, %v), want last confirmed generation and ErrIndeterminate", generation, err)
 	}
-	loaded, err := Load(ctx, root, LoadOptions{})
+	loaded, err := readFixture(ctx, root, fixtureReadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.Generation.ID != 1 {
-		t.Fatalf("loaded generation = %d, want 1", loaded.Generation.ID)
+	if loaded.Generation.ID != 2 {
+		t.Fatalf("loaded generation = %d, want 2", loaded.Generation.ID)
 	}
 	for _, view := range []struct {
 		name string
@@ -253,27 +167,27 @@ func TestCommitAndSaveIndeterminatePublishesCandidate(t *testing.T) {
 	}
 }
 
-func TestCommitAndSavePersistsPendingRevision(t *testing.T) {
+func TestStoreCommitPersistsPendingRevision(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	root := t.TempDir()
-	idx := newTestIndex(t)
+	store := testStore(t, root)
+	idx := store.Index()
 	if err := stageTestDocument(ctx, idx, "committed", []float32{1, 2}); err != nil {
 		t.Fatal(err)
 	}
 
-	generation, err := CommitAndSave(ctx, root, idx, SaveOptions{
-		ExpectedCurrentGeneration: &Generation{},
-	})
+	err := idx.Commit(ctx)
+	generation := store.Status().Generation
 	if err != nil {
 		t.Fatal(err)
 	}
-	if generation.ID != 1 {
-		t.Fatalf("generation = %d, want 1", generation.ID)
+	if generation.ID != 2 {
+		t.Fatalf("generation = %d, want 2", generation.ID)
 	}
 
-	loadedResult, err := Load(ctx, root, LoadOptions{})
+	loadedResult, err := readFixture(ctx, root, fixtureReadOptions{})
 	loaded, loadedGeneration := loadedResult.Index, loadedResult.Generation
 	if err != nil {
 		t.Fatal(err)
@@ -297,106 +211,19 @@ func TestCommitAndSavePersistsPendingRevision(t *testing.T) {
 	}
 }
 
-func TestCommitAndSaveStaleGenerationKeepsMutationPending(t *testing.T) {
+func TestStoreNoOpCommitPreservesGenerationAndSegment(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	root := t.TempDir()
-	idx := newTestIndex(t)
-	if err := stageTestDocument(ctx, idx, "persisted", []float32{1, 2}); err != nil {
-		t.Fatal(err)
-	}
-	persistedGeneration, err := CommitAndSave(ctx, root, idx, SaveOptions{
-		ExpectedCurrentGeneration: &Generation{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := stageTestDocument(ctx, idx, "memory-only", []float32{3, 4}); err != nil {
-		t.Fatal(err)
-	}
-	_, err = CommitAndSave(ctx, root, idx, SaveOptions{
-		ExpectedCurrentGeneration: &Generation{},
-	})
-	if !errors.Is(err, ErrStaleGeneration) {
-		t.Fatalf("CommitAndSave() error = %v, want ErrStaleGeneration", err)
-	}
-
-	if _, err := idx.Snapshot(ctx); !errors.Is(err, index.ErrPendingMutations) {
-		t.Fatalf("Save() error = %v, want index.ErrPendingMutations", err)
-	}
-	result, err := idx.Search(
-		ctx,
-		[][]float32{{3, 4}},
-		2,
-		index.QueryConfig{},
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, hit := range result.Hits {
-		if hit.DocID == "memory-only" {
-			t.Fatalf("Search() exposed rejected candidate: %+v", result.Hits)
-		}
-	}
-
-	loadedResult, err := Load(ctx, root, LoadOptions{})
-	loaded, loadedGeneration := loadedResult.Index, loadedResult.Generation
-	if err != nil {
-		t.Fatal(err)
-	}
-	if loadedGeneration.ID != persistedGeneration.ID {
-		t.Fatalf("loaded generation = %d, want %d", loadedGeneration.ID, persistedGeneration.ID)
-	}
-	persistedMetadata, err := loaded.Snapshot(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if persistedMetadata.Revision.IndexVersion != 1 || len(persistedMetadata.Segments) != 1 {
-		t.Fatalf("persisted state = revision %d, segments %d; want 1, 1",
-			persistedMetadata.Revision.IndexVersion, len(persistedMetadata.Segments))
-	}
-
-	if err := stageTestDocument(ctx, idx, "next", []float32{5, 6}); err != nil {
-		t.Fatal(err)
-	}
-	nextGeneration, err := CommitAndSave(ctx, root, idx, SaveOptions{
-		ExpectedCurrentGeneration: &persistedGeneration,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if nextGeneration.ID != persistedGeneration.ID+1 {
-		t.Fatalf("retry generation = %d, want %d",
-			nextGeneration.ID, persistedGeneration.ID+1)
-	}
-	retriedMetadata, err := idx.Snapshot(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if retriedMetadata.Revision.IndexVersion != 3 || len(retriedMetadata.Segments) != 2 {
-		t.Fatalf("retried state = revision %d, segments %d; want 3, 2",
-			retriedMetadata.Revision.IndexVersion, len(retriedMetadata.Segments))
-	}
-	if len(retriedMetadata.Segments[1].Rows) != 2 {
-		t.Fatalf("retried pending rows = %d, want 2", len(retriedMetadata.Segments[1].Rows))
-	}
-}
-
-func TestSaveSameCommittedRevisionReusesSegmentObject(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	root := t.TempDir()
-	idx := newTestIndex(t)
+	store := testStore(t, root)
+	idx := store.Index()
 	if err := stageTestDocument(ctx, idx, "doc", []float32{1, 2}); err != nil {
 		t.Fatal(err)
 	}
 
-	first, err := CommitAndSave(ctx, root, idx, SaveOptions{
-		ExpectedCurrentGeneration: &Generation{},
-	})
+	err := idx.Commit(ctx)
+	first := store.Status().Generation
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -405,27 +232,25 @@ func TestSaveSameCommittedRevisionReusesSegmentObject(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	second, err := Save(ctx, root, idx, SaveOptions{ExpectedCurrentGeneration: &first})
-	if err != nil {
+	if err := idx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if second.ID != first.ID+1 {
-		t.Fatalf("second generation = %d, want %d", second.ID, first.ID+1)
+	if second := store.Status().Generation; second != first {
+		t.Fatalf("no-op changed generation from %v to %v", first, second)
 	}
 	objectsAfter, err := os.ReadDir(newLayout(root).segments)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(objectsAfter) != len(objectsBefore) {
-		t.Fatalf("segment objects after repeat save = %d, want %d", len(objectsAfter), len(objectsBefore))
+	if len(objectsBefore) != 1 || len(objectsAfter) != 1 || objectsBefore[0].Name() != objectsAfter[0].Name() {
+		t.Fatalf("segment objects changed: %v -> %v", objectsBefore, objectsAfter)
 	}
 
-	loadedResult, err := Load(ctx, root, LoadOptions{})
-	loaded := loadedResult.Index
-	if err != nil {
-		t.Fatal(err)
+	reopened := openTestRoot(t, root)
+	if reopened.Status().Generation != first {
+		t.Fatal("no-op replaced CURRENT")
 	}
-	indexMetadata, err := loaded.Snapshot(ctx)
+	indexMetadata, err := reopened.Index().Snapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,10 +259,11 @@ func TestSaveSameCommittedRevisionReusesSegmentObject(t *testing.T) {
 	}
 }
 
-func TestCommitAndSaveBlocksMutationUntilPersistenceCompletes(t *testing.T) {
+func TestStoreCommitBlocksMutationUntilPersistenceCompletes(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
-	idx := newTestIndex(t)
+	store := testStore(t, root)
+	idx := store.Index()
 	if err := stageTestDocument(ctx, idx, "captured", []float32{1, 2}); err != nil {
 		t.Fatal(err)
 	}
@@ -465,7 +291,8 @@ func TestCommitAndSaveBlocksMutationUntilPersistenceCompletes(t *testing.T) {
 
 	saveDone := make(chan error, 1)
 	go func() {
-		_, err := commitWithCheckpoints(ctx, root, idx, Generation{}, cfg)
+		store.cfg.checkpoints = cfg.checkpoints
+		err := idx.Commit(ctx)
 		saveDone <- err
 	}()
 	<-writeStarted
@@ -515,10 +342,10 @@ func TestCommitAndSaveBlocksMutationUntilPersistenceCompletes(t *testing.T) {
 		t.Fatalf("Search() after save returned hits %+v, want captured", result.Hits)
 	}
 	if _, err := idx.Snapshot(ctx); !errors.Is(err, index.ErrPendingMutations) {
-		t.Fatalf("Save() error = %v, want pending mutation", err)
+		t.Fatalf("writeFixture() error = %v, want pending mutation", err)
 	}
 
-	loadedResult, err := Load(ctx, root, LoadOptions{})
+	loadedResult, err := readFixture(ctx, root, fixtureReadOptions{})
 	loaded := loadedResult.Index
 	if err != nil {
 		t.Fatal(err)
@@ -535,90 +362,6 @@ func TestCommitAndSaveBlocksMutationUntilPersistenceCompletes(t *testing.T) {
 	}
 	if got := indexMetadata.Segments[0].Rows[0].Chunk.DocID; got != "captured" {
 		t.Fatalf("saved document = %q, want captured", got)
-	}
-}
-
-func TestSaveFailureAfterExplicitCommitKeepsPreviousCurrent(t *testing.T) {
-	ctx := t.Context()
-	root := t.TempDir()
-	client, err := embedding.NewClient(embedding.Model{
-		ID: "failure-test", Revision: "v1", Dimensions: 2, ContextTokens: 512,
-	}, func(_ context.Context, texts []string) ([][]float32, error) {
-		vectors := make([][]float32, len(texts))
-		for i, text := range texts {
-			if strings.Contains(text, "beta") {
-				vectors[i] = []float32{0, 1}
-			} else {
-				vectors[i] = []float32{1, 0}
-			}
-		}
-		return vectors, nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	config, err := service.DefaultConfig(client.Model())
-	if err != nil {
-		t.Fatal(err)
-	}
-	semanticService, err := service.New(client, config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := semanticService.AddDocument(ctx, persistenceDocument("alpha")); err != nil {
-		t.Fatal(err)
-	}
-	if err := semanticService.Commit(ctx, nil); err != nil {
-		t.Fatal(err)
-	}
-	_, err = SaveService(ctx, root, semanticService, SaveOptions{
-		ExpectedCurrentGeneration: &Generation{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := semanticService.AddDocument(ctx, persistenceDocument("beta")); err != nil {
-		t.Fatal(err)
-	}
-	if err := semanticService.Commit(ctx, nil); err != nil {
-		t.Fatal(err)
-	}
-
-	_, err = SaveService(ctx, root, semanticService, SaveOptions{
-		ExpectedCurrentGeneration: &Generation{},
-	})
-	if !errors.Is(err, ErrStaleGeneration) {
-		t.Fatalf("Save() error = %v, want ErrStaleGeneration", err)
-	}
-	result, err := semanticService.Search(ctx, "beta", 1, index.QueryConfig{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(result.Hits) != 1 || result.Hits[0].DocID != "beta" {
-		t.Fatalf("in-process Search() hits = %+v, want beta", result.Hits)
-	}
-	loadedResult, err := Load(ctx, root, LoadOptions{Client: client})
-	loaded := loadedResult.Service
-	if err != nil {
-		t.Fatal(err)
-	}
-	result, err = loaded.Search(ctx, "beta", 2, index.QueryConfig{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, hit := range result.Hits {
-		if hit.DocID == "beta" {
-			t.Fatalf("loaded Search() includes unsaved document: %+v", result.Hits)
-		}
-	}
-}
-
-func persistenceDocument(id string) document.Document {
-	return document.Document{
-		ID: document.ID(id),
-		Fields: map[string]document.FieldData{
-			document.DefaultField: {Text: id},
-		},
 	}
 }
 

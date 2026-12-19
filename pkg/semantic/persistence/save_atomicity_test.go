@@ -26,11 +26,11 @@ func TestSaveRejectsIndependentIndexLineage(t *testing.T) {
 
 	second := newTestIndex(t)
 	addTestSegmentWithVector(t, ctx, second, []float32{9, 8})
-	if _, err := Save(ctx, root, second, SaveOptions{ExpectedCurrentGeneration: &generation}); !errors.Is(err, ErrIndexIdentityMismatch) {
-		t.Fatalf("Save() error = %v, want ErrIndexIdentityMismatch", err)
+	if _, err := writeFixture(ctx, root, second, fixtureOptions{ExpectedCurrentGeneration: &generation}); !errors.Is(err, ErrIndexIdentityMismatch) {
+		t.Fatalf("writeFixture() error = %v, want ErrIndexIdentityMismatch", err)
 	}
 
-	loadedResult, err := Load(ctx, root, LoadOptions{})
+	loadedResult, err := readFixture(ctx, root, fixtureReadOptions{})
 	loaded, loadedGeneration := loadedResult.Index, loadedResult.Generation
 	if err != nil {
 		t.Fatal(err)
@@ -72,9 +72,9 @@ func TestSaveChecksExpectedGenerationBeforeSegmentObjects(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = Save(ctx, root, idx, SaveOptions{ExpectedCurrentGeneration: &Generation{}})
+	_, err = writeFixture(ctx, root, idx, fixtureOptions{ExpectedCurrentGeneration: &Generation{}})
 	if !errors.Is(err, ErrStaleGeneration) {
-		t.Fatalf("Save() error = %v, want ErrStaleGeneration", err)
+		t.Fatalf("writeFixture() error = %v, want ErrStaleGeneration", err)
 	}
 }
 
@@ -82,11 +82,11 @@ func TestSaveWithStaleGenerationDoesNotCreateStorageRoot(t *testing.T) {
 	t.Parallel()
 
 	root := filepath.Join(t.TempDir(), "store")
-	_, err := Save(context.Background(), root, newTestIndex(t), SaveOptions{
+	_, err := writeFixture(context.Background(), root, newTestIndex(t), fixtureOptions{
 		ExpectedCurrentGeneration: &Generation{ID: 1},
 	})
 	if !errors.Is(err, ErrStaleGeneration) {
-		t.Fatalf("Save() error = %v, want ErrStaleGeneration", err)
+		t.Fatalf("writeFixture() error = %v, want ErrStaleGeneration", err)
 	}
 	if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("storage root error = %v, want os.ErrNotExist", err)
@@ -147,10 +147,10 @@ func TestSaveFailureBeforeCurrentReplacementKeepsPreviousGeneration(t *testing.T
 				t.Fatalf("CURRENT generation = %d, want %d", head.GenerationID, previous.ID)
 			}
 
-			loadedGenerationResult, err := Load(ctx, root, LoadOptions{})
+			loadedGenerationResult, err := readFixture(ctx, root, fixtureReadOptions{})
 			loadedGeneration := loadedGenerationResult.Generation
 			if err != nil {
-				t.Fatalf("Load() after failed save: %v", err)
+				t.Fatalf("readFixture() after failed save: %v", err)
 			}
 			if loadedGeneration.ID != previous.ID {
 				t.Fatalf("loaded generation = %d, want %d", loadedGeneration.ID, previous.ID)
@@ -257,7 +257,7 @@ func TestSaveRetrySkipsInstalledOrphanGeneration(t *testing.T) {
 		t.Fatalf("saveSnapshot() error = %v, want injected failure", err)
 	}
 
-	next, err := Save(ctx, root, idx, SaveOptions{ExpectedCurrentGeneration: &previous})
+	next, err := writeFixture(ctx, root, idx, fixtureOptions{ExpectedCurrentGeneration: &previous})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +307,7 @@ func TestSaveFailureAfterCurrentReplacementIsIndeterminate(t *testing.T) {
 			if _, err := saveSnapshot(ctx, root, testSnapshot(t, ctx, idx), nil, previous, cfg); !errors.Is(err, ErrIndeterminate) {
 				t.Fatalf("saveSnapshot() error = %v, want ErrIndeterminate", err)
 			}
-			generationResult, err := Load(ctx, root, LoadOptions{})
+			generationResult, err := readFixture(ctx, root, fixtureReadOptions{})
 			generation := generationResult.Generation
 			if err != nil {
 				t.Fatal(err)
@@ -330,8 +330,8 @@ func TestSaveRejectsExhaustedGenerationID(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := Save(ctx, root, idx, SaveOptions{ExpectedCurrentGeneration: &previous}); !errors.Is(err, ErrGenerationExhausted) {
-		t.Fatalf("Save() error = %v, want ErrGenerationExhausted", err)
+	if _, err := writeFixture(ctx, root, idx, fixtureOptions{ExpectedCurrentGeneration: &previous}); !errors.Is(err, ErrGenerationExhausted) {
+		t.Fatalf("writeFixture() error = %v, want ErrGenerationExhausted", err)
 	}
 }
 
@@ -360,7 +360,7 @@ func addTestDocumentSegment(
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := idx.Commit(ctx, nil); err != nil {
+	if err := idx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 }

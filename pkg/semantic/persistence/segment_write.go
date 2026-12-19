@@ -44,15 +44,8 @@ func (d *lockedDirectory) writeSegment(ctx context.Context, index *hnsw.Index, c
 		return manifestcodec.SegmentRef{}, err
 	}
 	vectorsRef, err := writeFile(filepath.Join(segmentTemp, storedVectorsFileName), func(w io.Writer) (vector.FileRef, error) {
-		if canonical != nil {
-			meta, err := vector.WriteVectors(ctx, w, index.Vectors().Spec(), index.Len(), canonical, d.limits.vectorFileLimits())
-			return meta.FileRef, err
-		}
-		rows, ok := index.Vectors().(*vector.Float32Matrix)
-		if !ok || rows == nil {
-			return vector.FileRef{}, ErrCorrupt
-		}
-		return encodeVectors(ctx, d.limits, w, rows)
+		meta, err := vector.WriteVectors(ctx, w, index.Vectors().Spec(), index.Len(), canonical, d.limits.vectorFileLimits())
+		return meta.FileRef, err
 	})
 	if err != nil {
 		return manifestcodec.SegmentRef{}, err
@@ -118,24 +111,19 @@ func (d *lockedDirectory) writeSegment(ctx context.Context, index *hnsw.Index, c
 	return ref, nil
 }
 
-// Compute the refs when no physical identity has been confirmed.
-func matchesSegment(ctx context.Context, limits Limits, checkpoints checkpoints, index *hnsw.Index, candidate manifestcodec.SegmentRef) (bool, error) {
+// verifyGraphIdentity checks the graph binding when the cache is cold.
+func verifyGraphIdentity(ctx context.Context, checkpoints checkpoints, index *hnsw.Index, candidate manifestcodec.SegmentRef) error {
 	if err := checkpoints.before(ctx, checkpointIdentityProbe); err != nil {
-		return false, err
+		return err
 	}
-	rows, ok := index.Vectors().(*vector.Float32Matrix)
-	if !ok || rows == nil {
-		return false, ErrCorrupt
-	}
-	vectors, err := encodeVectors(ctx, limits, io.Discard, rows)
-	if err != nil || vectors != candidate.VectorsFile {
-		return false, mapFormatError(err)
-	}
-	graph, err := encodeGraph(ctx, io.Discard, index, vectors)
+	graph, err := encodeGraph(ctx, io.Discard, index, candidate.VectorsFile)
 	if err != nil {
-		return false, mapFormatError(err)
+		return mapFormatError(err)
 	}
-	return graph == candidate.GraphFile, nil
+	if graph != candidate.GraphFile {
+		return ErrStaleGeneration
+	}
+	return nil
 }
 
 func (d *lockedDirectory) verifyAndSyncExistingSegment(ctx context.Context, ref manifestcodec.SegmentRef) error {
@@ -143,11 +131,6 @@ func (d *lockedDirectory) verifyAndSyncExistingSegment(ctx context.Context, ref 
 		return err
 	}
 	return fsio.SyncDirectory(d.layout.segments)
-}
-
-func encodeVectors(ctx context.Context, limits Limits, writer io.Writer, source *vector.Float32Matrix) (manifestcodec.FileRef, error) {
-	metadata, err := vector.Write(ctx, writer, source, limits.vectorFileLimits())
-	return metadata.FileRef, err
 }
 
 func encodeGraph(ctx context.Context, writer io.Writer, index *hnsw.Index, vectors manifestcodec.FileRef) (manifestcodec.FileRef, error) {

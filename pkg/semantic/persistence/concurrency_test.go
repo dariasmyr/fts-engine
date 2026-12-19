@@ -16,7 +16,7 @@ func TestConcurrentSearchDuringSave(t *testing.T) {
 	idx := newTestIndex(t)
 	addTestSegment(t, ctx, idx)
 
-	generation, err := Save(ctx, root, idx, SaveOptions{
+	generation, err := writeFixture(ctx, root, idx, fixtureOptions{
 		ExpectedCurrentGeneration: &Generation{},
 	})
 	if err != nil {
@@ -44,7 +44,7 @@ func TestConcurrentSearchDuringSave(t *testing.T) {
 
 	close(start)
 	for range 3 {
-		generation, err = Save(ctx, root, idx, SaveOptions{
+		generation, err = writeFixture(ctx, root, idx, fixtureOptions{
 			ExpectedCurrentGeneration: &generation,
 		})
 		if err != nil {

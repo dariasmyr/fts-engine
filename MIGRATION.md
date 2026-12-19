@@ -26,14 +26,19 @@ The lexical API changes do not require rebuilding v2 snapshots.
 | `fts.DocID`, `fts.Document`, `fts.Field` / `fts.FieldData`, `fts.DefaultField` | Import `pkg/document` and use `document.ID`, `document.Document`, `document.FieldData`, `document.DefaultField`. This includes IDs in search results, candidate lists, registries and persistence APIs. |
 | `service.DocumentEncoder` and `service.QueryEncoder` methods taking `fts.Document` | Accept `document.Document` in `EncodeDocument` and `EncodeQueryDocument`. `document.FieldData.Content()` returns nonempty `Text`, otherwise `Value`. |
 | `fts.FieldData.Pipeline` | Configure per-field defaults with `fts.WithFieldPipelines`. For a per-document override, call `engine.IndexWithFieldPipelines(ctx, doc, map[string]fts.Pipeline{"title": p})`. Descriptor checks still apply. |
-| `svc.Search(ctx, text, k)` / `svc.SearchWithConfig(ctx, text, k, cfg)` | `svc.Search(ctx, text, k, cfg)`. Pass `index.QueryConfig{}` for defaults. |
-| `svc.SearchDocuments(ctx, doc, k)` / `svc.SearchDocumentsWithConfig(ctx, doc, k, cfg)` | `svc.SearchDocument(ctx, doc, k, cfg)` accepts one structured query document. Raw `idx.Search` is unchanged. |
-| `RecommendCompaction(ctx, policy)` / `CompactionRecommendation` | `SelectCompaction(ctx, policy)` returns `(index.CompactionSelection, error)` for a preview. Both index and service expose it. |
+| `svc.Search`, `SearchWithConfig`, `SearchDocuments`, `SearchDocumentsWithConfig` | Use `svc.Search(ctx, text, opts)` or `svc.SearchDocument(ctx, doc, opts)` with `service.SearchOptions{MaxResults: k}`. Transfer `EfSearch`, `VisitLimit` and `CandidateChunks` into `opts`. Zero `MaxResults` selects up to ten. Raw `idx.Search` is unchanged. |
+| `RecommendCompaction` / `svc.SelectCompaction` | Only a raw index exposes `idx.SelectCompaction(ctx, policy)` for previews. On a service inspect the actual `result.Selection` after `Compact`. |
 | `CompactIfNeeded(ctx, policy)` | `Compact(ctx, index.CompactOptions{Policy: &policy})` selects and applies under the same mutation gate. |
-| `err := idx.Compact(ctx, options...)` (also on service) | `selection, err := idx.Compact(ctx, opts)`. Pass `index.CompactOptions{}` for full compaction or set `SegmentIDs` to an adjacent range. Policy and explicit IDs are mutually exclusive. |
+| `err := idx.Compact(ctx, options...)` (also on service) | `result, err := idx.Compact(ctx, opts)` returns `index.CompactionResult` with `Changed` and `Selection`. Pass `index.CompactOptions{}` for full compaction or set `SegmentIDs` to an adjacent range. Policy and explicit IDs are mutually exclusive. |
 | `CompactionPolicy.MergeAtSegments`, `.ReclaimAtStaleRows` | `MergeSegmentThreshold`, `StaleRowThreshold`. `MaxRebuildRows` still caps the live rows selected by policy. |
-| `persistence.CompactAndSave(ctx, dst, idx, opts)` | Still available; `CompactAndSaveOptions` adds `Policy`. Use the new `CompactAndSaveService` for a model-backed service. |
-| `idx.Commit(ctx)` / `svc.Commit(ctx)` | Pass `nil` for an in-memory commit or supply `Commit(ctx, beforePublish)`. Inspect the candidate inside the callback; return an error to reject or `nil` to publish. The index owns the mutation gate throughout. For compaction set `CompactOptions.BeforePublish`. |
+| `service.New(client, cfg)` | `service.New(ctx, client, cfg)` creates a RAM service by default. Set `cfg.Persistence = &service.PersistenceConfig{Path: root}` for a new durable service. |
+| `service.NewService` | `service.NewWithEncoders(idx, documentEncoder, queryEncoder)` accepts an in-memory index only. Use a raw store for durable custom embeddings. |
+| `Load` / `service.Restore` | `service.Open(ctx, client, service.OpenOptions{Path: root})` restores a saved pipeline and checks the model. For raw access use `persistence.Open(ctx, root, persistence.OpenOptions{})` and `store.Index()`. |
+| `Save`, `SaveService`, `CommitAndSave`, `CompactAndSave` and service variants | Bind storage at creation. Use `Commit(ctx)` and `Compact(ctx, opts)` for both RAM and durable writes. There is no standalone export of a RAM index. |
+| `BeforePublish` callbacks | For a custom raw backend, bind `index.WithPersistence` at `index.New` or `index.Restore`. The built-in `persistence.Create(ctx, root, cfg, opts)` binds a Store automatically. |
+| `ExpectedCurrentGeneration`, `ReuseCache`, `Int8Workspace` | Remove caller-managed state. Store checks the generation and manifest hash and owns segment reuse. Choose `vector.Int8` in the index config or open options for RAM only. |
+| `svc.Index`, `svc.Config`, `svc.Snapshot` | Use `svc.Statistics()` and `svc.DocumentIDs(ctx)` for committed data. Use `persistence.Inspect` for stored metadata; `Snapshot` remains on raw indexes. |
+| `ReadCurrentMetadata`, `SetCurrentGeneration` | Use `persistence.Inspect` and `persistence.RestoreGeneration`. Stop writers and discard handles before rollback; open again afterwards. |
 
 **Vector search.** Use `vector.NewSpec(dimensions)` and
 `vector.NewFloat32MatrixFromVectors(spec, count, rows)` for prepared rows. Remove distance
@@ -55,12 +60,28 @@ The error categories and SVEC v3 bytes are unchanged. Compare against the
 sentinels rather than matching diagnostic text: semantic persistence errors
 now use the `semantic/persistence:` prefix.
 
-**Compaction no-ops.** A non-nil empty `SegmentIDs` slice selects no segments;
-nil IDs without a policy select all. An empty manual selection still calls
-`BeforePublish` when provided; durable manual compaction still saves a new
-generation. A policy skip does neither.
+## Semantic storage migration
 
-A durable policy skip returns `(Generation{}, nil)` without verifying `CURRENT`;
-do not replace your expected token with this zero result.
+Rebuild pre-v7 SMAN roots in a fresh path. There is no automatic conversion.
+Creation installs empty generation 1 and refuses an existing `CURRENT`.
+Raw stores do not infer a model from vectors. Passing `CreateOptions.Pipeline`
+asserts a matching `encoding.PipelineContract` for all writes. An unbound raw
+root cannot be opened through `service.Open`.
+
+SVEC v3 stores prepared Float32 rows even for Int8 search. Reopening switches
+the in-memory representation without rebuilding existing graph topology.
+Allow for the largest rebuilt file and the generation load budget in `Limits`.
+See [semantic persistence](readme.md#semantic-persistence) for platform support.
+
+Changed commits and compactions are durable on success. A pre-replacement
+failure preserves pending work. Retry only on a ready store. On
+`ErrIndeterminate` the candidate is already visible in RAM and pending changes
+are cleared. For this error or `ErrStaleGeneration`, reopen and reconcile
+committed data before writing again. `Inspect` cannot resolve durability.
+`Prune` is separate and counts `CURRENT` plus its ancestors toward retention.
+
+**No-ops.** A non-nil empty `SegmentIDs` slice selects no segments; nil IDs
+without a policy select all. Unchanged compactions and empty commits skip
+storage and do not verify `CURRENT`.
 Commit enforces its segment and stale limits with at most two partial passes,
 then a full fallback if needed. Soft policy rebuild caps do not limit Commit.

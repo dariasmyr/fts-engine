@@ -13,17 +13,19 @@ func BenchmarkPersistenceRead(b *testing.B) {
 	for _, chunks := range []int{1, 4} {
 		b.Run(fmt.Sprintf("chunks=%d", chunks), func(b *testing.B) {
 			ctx := b.Context()
-			idx, err := index.New(index.Config{
+			root := b.TempDir()
+			store, err := Create(ctx, root, index.Config{
 				Dimensions: persistenceBenchmarkDimensions,
 				Operational: index.OperationalLimits{
 					Capacity:  index.CapacityLimits{MaxLiveVectors: 512, MaxSegments: 8},
 					Ingestion: index.IngestionLimits{MaxChunksPerDocument: chunks},
 					Search:    index.SearchLimits{MaxResults: 10, MaxCandidateChunks: 64, MaxChunksPerResult: 1},
 				},
-			})
+			}, CreateOptions{})
 			if err != nil {
 				b.Fatal(err)
 			}
+			idx := store.Index()
 			for segment := range 8 {
 				for n := range 16 {
 					id := document.ID(fmt.Sprintf("doc-%03d", segment*16+n))
@@ -50,28 +52,23 @@ func BenchmarkPersistenceRead(b *testing.B) {
 						b.Fatal(err)
 					}
 				}
-				if err := idx.Commit(ctx, nil); err != nil {
+				if err := idx.Commit(ctx); err != nil {
 					b.Fatal(err)
 				}
 			}
-			root := b.TempDir()
-			generation := Generation{}
-			for range 2 {
-				generation, err = Save(ctx, root, idx, SaveOptions{ExpectedCurrentGeneration: &generation})
-				if err != nil {
-					b.Fatal(err)
-				}
+			if _, err := Prune(ctx, root, PruneOptions{RetainGenerations: 2}); err != nil {
+				b.Fatal(err)
 			}
-			b.Run("Load", func(b *testing.B) {
+			b.Run("Open", func(b *testing.B) {
 				for b.Loop() {
-					if _, err := Load(ctx, root, LoadOptions{}); err != nil {
+					if _, err := Open(ctx, root, OpenOptions{}); err != nil {
 						b.Fatal(err)
 					}
 				}
 			})
-			b.Run("ReadCurrentMetadata", func(b *testing.B) {
+			b.Run("Inspect", func(b *testing.B) {
 				for b.Loop() {
-					if _, err := ReadCurrentMetadata(ctx, root, Limits{}); err != nil {
+					if _, err := Inspect(ctx, root, Limits{}); err != nil {
 						b.Fatal(err)
 					}
 				}

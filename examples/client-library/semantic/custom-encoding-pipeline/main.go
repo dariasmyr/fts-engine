@@ -16,7 +16,7 @@ import (
 )
 
 // This example shows the low-level pipeline: the caller owns document and
-// query encoders and binds them to an index through service.NewService.
+// query encoders and binds them to an in-memory index through service.NewWithEncoders.
 func main() {
 	ctx := context.Background()
 	client := exampleEmbedder{}
@@ -43,7 +43,7 @@ func main() {
 		},
 	})
 	must(err)
-	semanticService, err := service.NewService(idx, pipeline, pipeline)
+	semanticService, err := service.NewWithEncoders(idx, pipeline, pipeline)
 	must(err)
 
 	must(semanticService.AddDocument(ctx, document.Document{
@@ -52,9 +52,9 @@ func main() {
 			"body": {Text: "A hotel stands beside the river.\n\nBoats leave every morning."},
 		},
 	}))
-	must(semanticService.Commit(ctx, nil))
+	must(semanticService.Commit(ctx))
 
-	result, err := semanticService.Search(ctx, "hotel beside the river", 1, index.QueryConfig{})
+	result, err := semanticService.Search(ctx, "hotel beside the river", service.SearchOptions{MaxResults: 1})
 	must(err)
 	for _, hit := range result.Hits {
 		fmt.Printf("doc=%s distance=%.1f\n", hit.DocID, hit.Distance)

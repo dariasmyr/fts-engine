@@ -12,11 +12,10 @@ import (
 )
 
 var (
-	ErrExpectedGenerationRequired = errors.New("semantic/persistence: expected generation is required")
-	ErrStaleGeneration            = errors.New("semantic/persistence: expected generation does not match CURRENT")
-	ErrIndexIdentityMismatch      = errors.New("semantic/persistence: index identity does not match persisted lineage")
-	ErrImmutableConfigMismatch    = errors.New("semantic/persistence: immutable configuration does not match persisted lineage")
-	ErrPersistenceModeMismatch    = errors.New("semantic/persistence: persistence mode does not match persisted lineage")
+	ErrStaleGeneration         = errors.New("semantic/persistence: expected generation does not match CURRENT")
+	ErrIndexIdentityMismatch   = errors.New("semantic/persistence: index identity does not match persisted lineage")
+	ErrImmutableConfigMismatch = errors.New("semantic/persistence: immutable configuration does not match persisted lineage")
+	ErrPersistenceModeMismatch = errors.New("semantic/persistence: persistence mode does not match persisted lineage")
 )
 
 // mapDomainError classifies invalid index state without masking cancellation.
@@ -39,7 +38,7 @@ var (
 	ErrGenerationExhausted = errors.New("semantic/persistence: generation ID exhausted")
 	ErrSymlink             = errors.New("semantic/persistence: symlink is not allowed")
 	ErrCurrentMissing      = errors.New("semantic/persistence: CURRENT is missing")
-	ErrIndeterminate       = errors.New("semantic/persistence: save outcome is indeterminate")
+	ErrIndeterminate       = index.ErrIndeterminate
 	ErrLocked              = errors.New("semantic/persistence: persistence operation is locked")
 	ErrLockUnsupported     = errors.New("semantic/persistence: operation locking is unsupported on this platform")
 )

@@ -2,6 +2,7 @@ package manifestcodec
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"reflect"
 	"testing"
@@ -17,7 +18,9 @@ func TestManifestRoundTrip(t *testing.T) {
 		MaxSegments: 2,
 	}
 	want := Manifest{
-		GenerationID: 3,
+		GenerationID:       3,
+		ParentGenerationID: 1,
+		ParentManifestHash: sha256.Sum256([]byte("parent")),
 		Segments: []SegmentRef{{
 			SegmentDirName: "seg-test",
 			VectorsFile:    FileRef{Size: 10, SHA256: sha256.Sum256([]byte("vectors"))},
@@ -35,6 +38,16 @@ func TestManifestRoundTrip(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("decoded manifest = %+v, want %+v", got, want)
+	}
+	binary.LittleEndian.PutUint16(data[4:], 6)
+	if _, err := Decode(data, limits); !errors.Is(err, record.ErrUnsupportedVersion) {
+		t.Fatalf("v6: %v", err)
+	}
+	for _, parent := range []uint64{0, 3, 4} {
+		want.ParentGenerationID = parent
+		if _, _, err := Encode(want, limits); !errors.Is(err, record.ErrCorrupt) {
+			t.Fatalf("parent %d: %v", parent, err)
+		}
 	}
 }
 

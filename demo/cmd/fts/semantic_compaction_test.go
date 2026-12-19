@@ -21,33 +21,25 @@ import (
 
 func TestRunSemanticCompactionSavesThenVerifiesAndPrunesOnSkippedRun(t *testing.T) {
 	ctx := t.Context()
-	semanticService := newCompactionTestService(t)
+	root := filepath.Join(t.TempDir(), "semantic")
+	semanticService := newCompactionTestService(t, root)
 	addCompactionTestDocument(t, semanticService, "one", "first")
-	if err := semanticService.Commit(ctx, nil); err != nil {
+	if err := semanticService.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	addCompactionTestDocument(t, semanticService, "two", "second")
-	if err := semanticService.Commit(ctx, nil); err != nil {
+	if err := semanticService.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if got := semanticService.Statistics().Segments; got != 2 {
 		t.Fatalf("segments before save = %d, want 2", got)
 	}
 
-	root := filepath.Join(t.TempDir(), "semantic")
-	generation, err := semanticpersist.SaveService(ctx, root, semanticService, semanticpersist.SaveOptions{
-		ExpectedCurrentGeneration: &semanticpersist.Generation{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	generation := semanticService.Statistics().Storage.Generation
 	runtimeState := &semanticRuntime{
-		service:           semanticService,
-		generation:        generation,
-		loadedFromDisk:    true,
-		persistencePath:   root,
-		persistence:       true,
-		persistenceLimits: semanticpersist.DefaultLimits(),
+		service:        semanticService,
+		loadedFromDisk: true,
+		openOptions:    service.OpenOptions{Path: root, Limits: semanticpersist.DefaultLimits()},
 		compaction: config.SemanticCompactionConfig{
 			Enabled: true,
 			Prune:   false,
@@ -96,8 +88,8 @@ func TestRunSemanticCompactionSavesThenVerifiesAndPrunesOnSkippedRun(t *testing.
 	if second.generation != report.generation {
 		t.Fatalf("second generation = %+v, want unchanged %+v", second.generation, report.generation)
 	}
-	if second.pruneResult.RemovedGenerations != 1 || second.pruneResult.RemovedSegmentObjects != 2 {
-		t.Fatalf("prune result = %+v, want one generation and two segment objects removed", second.pruneResult)
+	if second.pruneResult.RemovedGenerations != 3 || second.pruneResult.RemovedSegmentObjects != 2 {
+		t.Fatalf("prune result = %+v, want three generations and two segment objects removed", second.pruneResult)
 	}
 	entries, err = os.ReadDir(filepath.Join(root, "objects", "segments"))
 	if err != nil {
@@ -112,25 +104,20 @@ func TestVerifySemanticGenerationRejectsUnexpectedGeneration(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	semanticService := newCompactionTestService(t)
-	addCompactionTestDocument(t, semanticService, "one", "first")
-	if err := semanticService.Commit(ctx, nil); err != nil {
-		t.Fatal(err)
-	}
 	root := filepath.Join(t.TempDir(), "semantic")
-	generation, err := semanticpersist.SaveService(ctx, root, semanticService, semanticpersist.SaveOptions{
-		ExpectedCurrentGeneration: &semanticpersist.Generation{},
-	})
-	if err != nil {
+	semanticService := newCompactionTestService(t, root)
+	addCompactionTestDocument(t, semanticService, "one", "first")
+	if err := semanticService.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
+	generation := semanticService.Statistics().Storage.Generation
 
-	err = verifySemanticGeneration(
+	err := verifySemanticGeneration(
 		ctx,
 		root,
 		semanticpersist.Generation{ID: generation.ID + 1},
-		semanticService.Statistics(),
-		semanticpersist.LoadOptions{Limits: semanticpersist.DefaultLimits()},
+		semanticService.Statistics().Statistics,
+		semanticpersist.OpenOptions{Limits: semanticpersist.DefaultLimits()},
 	)
 	if err == nil {
 		t.Fatal("verifySemanticGeneration() error = nil, want generation mismatch")
@@ -160,14 +147,15 @@ func TestSemanticIndexIsCompacted(t *testing.T) {
 	}
 }
 
-func newCompactionTestService(t *testing.T) *service.Service {
+func newCompactionTestService(t *testing.T, root string) *service.Service {
 	t.Helper()
 	client := compactionTestClient(t)
 	cfg, err := service.DefaultConfig(client.Model())
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := service.New(client, cfg)
+	cfg.Persistence = &service.PersistenceConfig{Path: root}
+	svc, err := service.New(t.Context(), client, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,38 +185,35 @@ func compactionTestClient(t *testing.T) embedding.Client {
 
 func TestPolicyMaintenanceRetentionAndRecovery(t *testing.T) {
 	ctx := t.Context()
-	s := semanticRuntime{service: newCompactionTestService(t), client: compactionTestClient(t), persistencePath: t.TempDir(), compaction: config.SemanticCompactionConfig{Mode: "policy", Enabled: true, Prune: true, MergeSegmentThreshold: 3, RetainGenerations: 2}}
+	root := t.TempDir()
+	s := semanticRuntime{service: newCompactionTestService(t, root), client: compactionTestClient(t), openOptions: service.OpenOptions{Path: root}, compaction: config.SemanticCompactionConfig{Mode: "policy", Enabled: true, Prune: true, MergeSegmentThreshold: 3, RetainGenerations: 2}}
 	for _, id := range []string{"a", "b", "c"} {
 		addCompactionTestDocument(t, s.service, id, id)
-		if err := s.service.Commit(ctx, nil); err != nil {
+		if err := s.service.Commit(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
-	first, err := semanticpersist.SaveService(ctx, s.persistencePath, s.service, semanticpersist.SaveOptions{ExpectedCurrentGeneration: &s.generation})
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.generation = first
+	first := s.service.Statistics().Storage.Generation
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	r, err := runSemanticCompaction(ctx, log, &s)
-	if err != nil || r.skipped || s.service.Statistics().Segments != 2 || r.pruneResult.RemovedGenerations != 0 || s.generation.ID != first.ID+1 {
+	if err != nil || r.skipped || s.service.Statistics().Segments != 2 || r.pruneResult.RemovedGenerations != 3 || r.generation.ID != first.ID+1 {
 		t.Fatalf("partial: %+v %v", r, err)
 	}
-	second := s.generation
+	second := r.generation
 	r, err = runSemanticCompaction(ctx, log, &s)
-	if err != nil || !r.skipped || s.generation != second || r.verifyDuration == 0 {
+	if err != nil || !r.skipped || r.generation != second || r.verifyDuration == 0 {
 		t.Fatalf("skip: %+v %v", r, err)
 	}
-	// Simulate obsolete in-memory token; the recovery path must use disk CURRENT.
-	s.generation = first
+	// Recovery must use disk CURRENT even if the old handle is stale.
+	s.service = newCompactionTestService(t, t.TempDir())
 	old := s.service
 	err = s.resolveSaveError(ctx, semanticpersist.ErrIndeterminate)
-	if !errors.Is(err, semanticpersist.ErrIndeterminate) || s.generation != second || s.service == nil || s.service == old || s.service.Statistics().Segments != 2 {
+	if !errors.Is(err, semanticpersist.ErrIndeterminate) || s.service == nil || s.service == old || s.service.Statistics().Storage.Generation != second || s.service.Statistics().Segments != 2 {
 		t.Fatalf("reload: %v", err)
 	}
-	s.persistencePath = t.TempDir()
+	s.openOptions.Path = t.TempDir()
 	err = s.resolveSaveError(ctx, semanticpersist.ErrIndeterminate)
-	if !errors.Is(err, semanticpersist.ErrIndeterminate) || s.generation.ID != 0 || s.service != nil {
+	if !errors.Is(err, semanticpersist.ErrIndeterminate) || s.service != nil {
 		t.Fatalf("failed reload: %v", err)
 	}
 }

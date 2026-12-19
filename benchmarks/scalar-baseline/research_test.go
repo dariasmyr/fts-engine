@@ -78,11 +78,11 @@ func TestResearch(t *testing.T) {
 			if got := fmt.Sprintf("%x", sha256.Sum256(current)); got != corpus.currentHash {
 				t.Fatalf("unexpected CURRENT: %s", got)
 			}
-			loaded, err := persistence.Load(t.Context(), dir, persistence.LoadOptions{Limits: persistence.Limits{MaxFileBytes: 1 << 30, MaxLoadBytes: 8 << 30}})
+			loaded, err := persistence.Open(t.Context(), dir, persistence.OpenOptions{Limits: persistence.Limits{MaxFileBytes: 1 << 30, MaxLoadBytes: 8 << 30}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			snap, err := loaded.Index.Snapshot(t.Context())
+			snap, err := loaded.Index().Snapshot(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -204,7 +204,7 @@ func checkSearch(t *testing.T, idx *index.Index, queries [][768]float32, truth [
 func readStreaming(t testing.TB, dir string, count int) *vector.Int8Matrix {
 	t.Helper()
 	loaded := loadInt8(t, dir)
-	snap, err := loaded.Index.Snapshot(t.Context())
+	snap, err := loaded.Index().Snapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,9 +218,9 @@ func readStreaming(t testing.TB, dir string, count int) *vector.Int8Matrix {
 	return m
 }
 
-func loadInt8(t testing.TB, dir string) persistence.Loaded {
+func loadInt8(t testing.TB, dir string) *persistence.Store {
 	t.Helper()
-	loaded, err := persistence.Load(t.Context(), dir, persistence.LoadOptions{Representation: vector.Int8, Limits: persistence.Limits{MaxFileBytes: 1 << 30, MaxLoadBytes: 8 << 30}})
+	loaded, err := persistence.Open(t.Context(), dir, persistence.OpenOptions{Representation: vector.Int8, Limits: persistence.Limits{MaxFileBytes: 1 << 30, MaxLoadBytes: 8 << 30}})
 	if err != nil {
 		t.Fatal(err)
 	}

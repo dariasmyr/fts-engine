@@ -17,24 +17,24 @@ type commitState struct {
 	locations locationTable
 }
 
-// Commit publishes the pending batch in memory. An optional BeforePublish
-// callback may establish an external
-// commit point. If it returns an error, the previous view remains searchable
-// and the batch stays pending for retry. Pass nil to commit without constructing a snapshot.
-//
-// After the callback returns nil, publication cannot be canceled or fail.
-// Searches continue against the previous immutable view until publication.
-func (i *Index) Commit(ctx context.Context, beforePublish BeforePublish) error {
+// Commit saves pending changes through the bound Persistence, if any, before
+// making them searchable. Rejection preserves the pending batch. On
+// ErrIndeterminate the candidate is visible and the batch has been consumed.
+func (i *Index) Commit(ctx context.Context) error {
 	if err := i.acquireWriter(ctx); err != nil {
 		return err
 	}
 	defer i.releaseWriter()
 
+	// Add followed by delete can leave only version and allocation changes.
+	if !i.hasPendingChanges() {
+		return nil
+	}
 	candidate, err := i.prepareCommitCandidate(ctx)
 	if err != nil {
 		return err
 	}
-	return i.publishCandidate(ctx, candidate, beforePublish)
+	return i.applyCandidate(ctx, candidate)
 }
 
 func (i *Index) prepareCommitCandidate(ctx context.Context) (stateCandidate, error) {
@@ -102,10 +102,8 @@ func (i *Index) captureCommitState(ctx context.Context) (commitState, error) {
 
 	return commitState{
 		candidatePreconditions: i.candidatePreconditionsLocked(),
-		pending: pendingBatch{
-			additions: append([]pendingVector(nil), i.pending.additions...),
-			removals:  append([]VectorID(nil), i.pending.removals...),
-		},
+		// The writer gate keeps both slices stable until apply or rejection.
+		pending:   i.pending,
 		locations: i.locations,
 	}, nil
 }

@@ -54,22 +54,24 @@ func runSemanticCompaction(
 	}
 
 	startedAt := time.Now()
-	stats := runtimeState.service.Statistics()
-	report := semanticCompactionReport{generation: runtimeState.generation}
+	if runtimeState.readOnly {
+		return semanticCompactionReport{}, errors.New("semantic compaction requires a writable service")
+	}
+	before := runtimeState.service.Statistics()
+	if before.Storage == nil {
+		return semanticCompactionReport{}, errors.New("semantic compaction requires a persistent service")
+	}
+	stats := before.Statistics
+	report := semanticCompactionReport{generation: before.Storage.Generation}
 	c := runtimeState.compaction
 	var policy *index.CompactionPolicy
 	if c.Mode == "policy" {
 		policy = &index.CompactionPolicy{MergeSegmentThreshold: c.MergeSegmentThreshold, StaleRowThreshold: c.StaleRowThreshold, MaxRebuildRows: c.MaxRebuildRows}
-		start := time.Now()
-		preview, err := runtimeState.service.SelectCompaction(ctx, *policy)
-		if err != nil {
-			return report, err
-		}
-		log.Info("Semantic policy preview", "preview_duration", time.Since(start), "segment_ids", preview.SegmentIDs, "live_rows", preview.LiveRows, "stale_rows", preview.StaleRows, "physical_rows", preview.LiveRows+preview.StaleRows)
+
 	}
 	if c.ProfilePath != "" {
 		var err error
-		report.bytesBefore, err = semanticPersistenceSize(runtimeState.persistencePath)
+		report.bytesBefore, err = semanticPersistenceSize(runtimeState.openOptions.Path)
 		if err != nil {
 			return report, fmt.Errorf("measure semantic persistence before compaction: %w", err)
 		}
@@ -81,45 +83,36 @@ func runSemanticCompaction(
 			"segments", stats.Segments,
 			"live_vectors", stats.LiveVectors,
 			"stale_vectors", stats.StaleVectors,
-			"generation", runtimeState.generation.ID,
+			"generation", report.generation.ID,
 		)
 	} else {
 
-		config, _ := runtimeState.service.Config()
 		log.Info("Starting semantic compaction",
 			"segments", stats.Segments,
 			"live_vectors", stats.LiveVectors,
 			"physical_vectors", stats.PhysicalVectors,
-			"dimensions", config.Index.Dimensions,
 		)
 		stopHeartbeat := startSemanticCompactionHeartbeat(log)
 		metrics, err := measureSemanticCompaction(
 			ctx,
 			func(ctx context.Context) error {
-				generation, err := semanticpersist.CompactAndSaveService(ctx, runtimeState.persistencePath, runtimeState.service, semanticpersist.CompactAndSaveOptions{
-					Policy: policy,
-					SaveOptions: semanticpersist.SaveOptions{
-						Reuse: &runtimeState.reuse, ExpectedCurrentGeneration: &runtimeState.generation,
-						Limits: runtimeState.persistenceLimits,
-					},
-				})
+				result, err := runtimeState.service.Compact(ctx, index.CompactOptions{Policy: policy})
 				if err == nil {
-					if generation.ID == 0 {
-						report.skipped = true
-					} else {
-						runtimeState.generation = generation
-						report.generation = generation
+					report.skipped = !result.Changed
+					report.generation = runtimeState.service.Statistics().Storage.Generation
+					if policy != nil {
+						log.Info("Semantic policy selection", "segment_ids", result.Selection.SegmentIDs, "live_rows", result.Selection.LiveRows, "stale_rows", result.Selection.StaleRows)
 					}
 				}
 				return err
 			},
-			runtimeState.service.Statistics,
+			func() index.Statistics { return runtimeState.service.Statistics().Statistics },
 			runtimeState.compaction.ProfilePath,
 		)
 		stopHeartbeat()
 		report.compact = metrics
 		if err != nil {
-			return report, fmt.Errorf("compact and save semantic index: %w", runtimeState.resolveSaveError(ctx, err))
+			return report, fmt.Errorf("compact semantic index: %w", runtimeState.resolveSaveError(ctx, err))
 		}
 		if report.skipped {
 			log.Info("Skipping semantic maintenance: no range met the active thresholds and rebuild cap", "last_known_generation", report.generation.ID)
@@ -128,13 +121,14 @@ func runSemanticCompaction(
 
 	if runtimeState.compaction.Prune {
 		if err := verifyAndPruneSemanticGenerations(ctx, runtimeState, report.compact.statsAfter, &report); err != nil {
+			log.Error("Semantic maintenance failed after compaction pass", "generation", report.generation.ID, "skipped", report.skipped, "error", err)
 			return report, err
 		}
 	}
 
 	if c.ProfilePath != "" {
 		var err error
-		report.bytesAfter, err = semanticPersistenceSize(runtimeState.persistencePath)
+		report.bytesAfter, err = semanticPersistenceSize(runtimeState.openOptions.Path)
 		if err != nil {
 			return report, fmt.Errorf("measure semantic persistence after compaction: %w", err)
 		}
@@ -153,10 +147,10 @@ func verifyAndPruneSemanticGenerations(
 	verifyStartedAt := time.Now()
 	verifyErr := verifySemanticGeneration(
 		ctx,
-		runtimeState.persistencePath,
-		runtimeState.generation,
+		runtimeState.openOptions.Path,
+		report.generation,
 		wantStats,
-		semanticpersist.LoadOptions{Limits: runtimeState.persistenceLimits, Representation: runtimeState.representation},
+		semanticpersist.OpenOptions{Limits: runtimeState.openOptions.Limits, Representation: runtimeState.openOptions.Representation},
 	)
 	report.verifyDuration = time.Since(verifyStartedAt)
 	if verifyErr != nil {
@@ -166,10 +160,10 @@ func verifyAndPruneSemanticGenerations(
 	pruneStartedAt := time.Now()
 	pruneResult, pruneErr := semanticpersist.Prune(
 		ctx,
-		runtimeState.persistencePath,
+		runtimeState.openOptions.Path,
 		semanticpersist.PruneOptions{
 			RetainGenerations: max(1, runtimeState.compaction.RetainGenerations),
-			Limits:            runtimeState.persistenceLimits,
+			Limits:            runtimeState.openOptions.Limits,
 		},
 	)
 	report.pruneDuration = time.Since(pruneStartedAt)
@@ -185,16 +179,16 @@ func verifySemanticGeneration(
 	path string,
 	wantGeneration semanticpersist.Generation,
 	wantStats index.Statistics,
-	options semanticpersist.LoadOptions,
+	options semanticpersist.OpenOptions,
 ) error {
-	loaded, err := semanticpersist.Load(ctx, path, options)
+	loaded, err := semanticpersist.Open(ctx, path, options)
 	if err != nil {
 		return err
 	}
-	if loaded.Generation.ID != wantGeneration.ID {
-		return fmt.Errorf("loaded generation %d, want %d", loaded.Generation.ID, wantGeneration.ID)
+	if loaded.Status().Generation != wantGeneration {
+		return fmt.Errorf("loaded generation %d, want %d", loaded.Status().Generation.ID, wantGeneration.ID)
 	}
-	if stats := loaded.Index.Statistics(); stats != wantStats {
+	if stats := loaded.Index().Statistics(); stats != wantStats {
 		return fmt.Errorf("loaded statistics %+v, want %+v", stats, wantStats)
 	}
 	return nil
@@ -345,7 +339,7 @@ func logSemanticCompactionReport(
 		}
 	}
 	log.Info("Semantic compaction summary",
-		"path", runtimeState.persistencePath,
+		"path", runtimeState.openOptions.Path,
 		"durable_compact_and_save_duration", metrics.duration,
 		"mode", runtimeState.compaction.Mode, "skipped", report.skipped,
 		"verify_duration", report.verifyDuration,

@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestSetCurrentGenerationMakesValidatedGenerationCurrent(t *testing.T) {
+func TestRestoreGenerationMakesValidatedGenerationCurrent(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -19,7 +19,10 @@ func TestSetCurrentGenerationMakesValidatedGenerationCurrent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := SetCurrentGeneration(ctx, root, SetCurrentGenerationOptions{Generation: Generation{ID: generations[0].ID}}); err != nil {
+	if err := RestoreGeneration(ctx, root, RestoreGenerationOptions{Generation: Generation{ID: generations[0].ID}}); !errors.Is(err, ErrStaleGeneration) {
+		t.Fatalf("restore without manifest hash: %v", err)
+	}
+	if err := RestoreGeneration(ctx, root, RestoreGenerationOptions{Generation: generations[0]}); err != nil {
 		t.Fatal(err)
 	}
 	head, err := readTestCurrent(ctx, root, cfg)
@@ -31,7 +34,7 @@ func TestSetCurrentGenerationMakesValidatedGenerationCurrent(t *testing.T) {
 	}
 }
 
-func TestSetCurrentGenerationRequiresExclusiveOperationLock(t *testing.T) {
+func TestRestoreGenerationRequiresExclusiveOperationLock(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -43,12 +46,12 @@ func TestSetCurrentGenerationRequiresExclusiveOperationLock(t *testing.T) {
 	}
 	defer lock.Close()
 
-	if err := SetCurrentGeneration(ctx, root, SetCurrentGenerationOptions{Generation: Generation{ID: generation.ID}}); !errors.Is(err, ErrLocked) {
-		t.Fatalf("SetCurrentGeneration() error = %v, want ErrLocked", err)
+	if err := RestoreGeneration(ctx, root, RestoreGenerationOptions{Generation: generation}); !errors.Is(err, ErrLocked) {
+		t.Fatalf("RestoreGeneration() error = %v, want ErrLocked", err)
 	}
 }
 
-func TestSetCurrentGenerationReturnsNotExistForMissingCandidate(t *testing.T) {
+func TestRestoreGenerationReturnsNotExistForMissingCandidate(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
@@ -56,9 +59,9 @@ func TestSetCurrentGenerationReturnsNotExistForMissingCandidate(t *testing.T) {
 	current := saveTestGenerations(t, ctx, root, newTestIndex(t), 1)[0]
 	assertMissing := func(t *testing.T, id uint64) {
 		t.Helper()
-		err := SetCurrentGeneration(ctx, root, SetCurrentGenerationOptions{Generation: Generation{ID: id}})
+		err := RestoreGeneration(ctx, root, RestoreGenerationOptions{Generation: Generation{ID: id, ManifestHash: current.ManifestHash}})
 		if !errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrCorrupt) {
-			t.Fatalf("SetCurrentGeneration() error = %v, want os.ErrNotExist without ErrCorrupt", err)
+			t.Fatalf("RestoreGeneration() error = %v, want os.ErrNotExist without ErrCorrupt", err)
 		}
 	}
 	t.Run("missing directory", func(t *testing.T) {
@@ -73,7 +76,7 @@ func TestSetCurrentGenerationReturnsNotExistForMissingCandidate(t *testing.T) {
 	})
 }
 
-func TestSetCurrentGenerationRejectsDifferentIndexLineage(t *testing.T) {
+func TestRestoreGenerationRejectsDifferentIndexLineage(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -94,15 +97,15 @@ func TestSetCurrentGenerationRejectsDifferentIndexLineage(t *testing.T) {
 	}
 	const candidateID = 2
 	if err := withTestLock(root, requireExisting, cfg, func(op *lockedDirectory) error {
-		_, err := op.writeGeneration(ctx, candidateID, state, nil)
+		_, err := op.writeGeneration(ctx, candidateID, Generation{}, state, nil)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	err = SetCurrentGeneration(ctx, root, SetCurrentGenerationOptions{Generation: Generation{ID: candidateID}})
+	err = RestoreGeneration(ctx, root, RestoreGenerationOptions{Generation: Generation{ID: candidateID, ManifestHash: testManifestHash(t, root, candidateID)}})
 	if !errors.Is(err, ErrIndexIdentityMismatch) {
-		t.Fatalf("SetCurrentGeneration() error = %v, want ErrIndexIdentityMismatch", err)
+		t.Fatalf("RestoreGeneration() error = %v, want ErrIndexIdentityMismatch", err)
 	}
 	head, err := readTestCurrent(ctx, root, cfg)
 	if err != nil {
@@ -113,7 +116,7 @@ func TestSetCurrentGenerationRejectsDifferentIndexLineage(t *testing.T) {
 	}
 }
 
-func TestSetCurrentGenerationRejectsCorruptCurrentWithoutPublishing(t *testing.T) {
+func TestRestoreGenerationRejectsCorruptCurrentWithoutPublishing(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -125,9 +128,9 @@ func TestSetCurrentGenerationRejectsCorruptCurrentWithoutPublishing(t *testing.T
 		t.Fatal(err)
 	}
 
-	err := SetCurrentGeneration(ctx, root, SetCurrentGenerationOptions{Generation: generations[0]})
+	err := RestoreGeneration(ctx, root, RestoreGenerationOptions{Generation: generations[0]})
 	if !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("SetCurrentGeneration() error = %v, want ErrCorrupt", err)
+		t.Fatalf("RestoreGeneration() error = %v, want ErrCorrupt", err)
 	}
 	after, err := os.ReadFile(currentPath)
 	if err != nil {
@@ -138,7 +141,7 @@ func TestSetCurrentGenerationRejectsCorruptCurrentWithoutPublishing(t *testing.T
 	}
 }
 
-func TestSetCurrentGenerationRejectsMissingCurrentManifestWithoutPublishing(t *testing.T) {
+func TestRestoreGenerationRejectsMissingCurrentManifestWithoutPublishing(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -153,9 +156,9 @@ func TestSetCurrentGenerationRejectsMissingCurrentManifestWithoutPublishing(t *t
 		t.Fatal(err)
 	}
 
-	err = SetCurrentGeneration(ctx, root, SetCurrentGenerationOptions{Generation: generations[0]})
+	err = RestoreGeneration(ctx, root, RestoreGenerationOptions{Generation: generations[0]})
 	if !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("SetCurrentGeneration() error = %v, want ErrCorrupt", err)
+		t.Fatalf("RestoreGeneration() error = %v, want ErrCorrupt", err)
 	}
 	after, err := os.ReadFile(l.current)
 	if err != nil {
@@ -166,7 +169,7 @@ func TestSetCurrentGenerationRejectsMissingCurrentManifestWithoutPublishing(t *t
 	}
 }
 
-func TestSaveContinuesAfterRecoveringOlderGeneration(t *testing.T) {
+func TestStoreCommitAfterRestoringOlderGeneration(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -174,18 +177,17 @@ func TestSaveContinuesAfterRecoveringOlderGeneration(t *testing.T) {
 	index := newTestIndex(t)
 	generations := saveTestGenerations(t, ctx, root, index, 2)
 
-	if err := SetCurrentGeneration(ctx, root, SetCurrentGenerationOptions{Generation: Generation{ID: generations[0].ID}}); err != nil {
+	if err := RestoreGeneration(ctx, root, RestoreGenerationOptions{Generation: generations[0]}); err != nil {
 		t.Fatal(err)
 	}
-	loadedResult, err := Load(ctx, root, LoadOptions{})
-	loaded, loadedGeneration := loadedResult.Index, loadedResult.Generation
-	if err != nil {
+	store := openTestRoot(t, root)
+	if err := stageTestDocument(ctx, store.Index(), "new", []float32{1, 2}); err != nil {
 		t.Fatal(err)
 	}
-	next, err := Save(ctx, root, loaded, SaveOptions{ExpectedCurrentGeneration: &loadedGeneration})
-	if err != nil {
+	if err := store.Index().Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
+	next := store.Status().Generation
 	if next.ID <= generations[1].ID {
 		t.Fatalf("next generation = %d, want greater than %d", next.ID, generations[1].ID)
 	}

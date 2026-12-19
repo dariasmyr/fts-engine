@@ -397,6 +397,9 @@ func validateConfig(cfg *Config) error {
 	if c.Mode != "full" && c.Mode != "policy" {
 		return fmt.Errorf("semantic compaction mode must be full or policy")
 	}
+	if c.Mode == "full" && (c.MergeSegmentThreshold != 0 || c.StaleRowThreshold != 0 || c.MaxRebuildRows != 0) {
+		return fmt.Errorf("semantic compaction thresholds and rebuild cap require policy mode")
+	}
 	if c.MergeSegmentThreshold < 0 || c.MergeSegmentThreshold == 1 || c.StaleRowThreshold < 0 || c.MaxRebuildRows < 0 || c.RetainGenerations < 0 {
 		return fmt.Errorf("invalid semantic compaction thresholds or retention")
 	}
@@ -406,6 +409,9 @@ func validateConfig(cfg *Config) error {
 		}
 		if !cfg.Semantic.Persistence.Enabled {
 			return fmt.Errorf("semantic compaction requires persistence to be enabled")
+		}
+		if !cfg.Semantic.Persistence.SaveOnBuild {
+			return fmt.Errorf("semantic compaction requires persistence.save_on_build to be true")
 		}
 	}
 

@@ -35,36 +35,23 @@ func main() {
 	config.Index.Operational.Search.MaxCandidateChunks = 100
 	config.Index.Operational.Search.MaxChunksPerResult = 3
 
-	semanticService, err := service.New(embedder, config)
+	config.Persistence = &service.PersistenceConfig{Path: root}
+	semanticService, err := service.New(ctx, embedder, config)
 	must(err)
 
 	must(semanticService.AddDocument(ctx, newDocument("doc-a", "a-v1")))
 	must(semanticService.AddDocument(ctx, newDocument("doc-b", "b")))
-	generation, err := semanticpersist.CommitAndSaveService(
-		ctx,
-		root,
-		semanticService,
-		semanticpersist.SaveOptions{
-			ExpectedCurrentGeneration: &semanticpersist.Generation{},
-		},
-	)
-	must(err)
+	must(semanticService.Commit(ctx))
+	generation := semanticService.Statistics().Storage.Generation
 	fmt.Printf("initial content generation=%d\n", generation.ID)
-	search(ctx, semanticService, "query-v1", "after commit and save")
+	search(ctx, semanticService, "query-v1", "after commit")
 
 	must(semanticService.ReplaceDocument(ctx, newDocument("doc-a", "a-v2")))
-	generation, err = semanticpersist.CommitAndSaveService(
-		ctx,
-		root,
-		semanticService,
-		semanticpersist.SaveOptions{
-			ExpectedCurrentGeneration: &generation,
-		},
-	)
-	must(err)
+	must(semanticService.Commit(ctx))
+	generation = semanticService.Statistics().Storage.Generation
 	fmt.Printf("updated generation=%d\n", generation.ID)
 
-	info, err := semanticpersist.ReadCurrentMetadata(ctx, root, semanticpersist.Limits{})
+	info, err := semanticpersist.Inspect(ctx, root, semanticpersist.Limits{})
 	must(err)
 	fmt.Printf(
 		"stored generation=%d dimensions=%d model=%s\n",
@@ -73,57 +60,48 @@ func main() {
 		info.Pipeline.Model.ID,
 	)
 
-	otherService, err := service.New(embedder, config)
-	must(err)
-	_, err = semanticpersist.SaveService(
-		ctx,
-		root,
-		otherService,
-		semanticpersist.SaveOptions{ExpectedCurrentGeneration: &generation},
-	)
-	if !errors.Is(err, semanticpersist.ErrIndexIdentityMismatch) {
-		panic(fmt.Errorf("save with another index identity: %w", err))
+	if _, err := service.New(ctx, embedder, config); !errors.Is(err, semanticpersist.ErrGenerationExists) {
+		panic("existing root not protected")
 	}
-	fmt.Println("save with another index identity was rejected")
-
-	loaded, err := semanticpersist.Load(ctx, root, semanticpersist.LoadOptions{Client: persistenceEmbedder{}})
+	opts := service.OpenOptions{Path: root}
+	semanticService = nil
+	loaded, err := service.Open(ctx, embedder, opts)
 	must(err)
-	generation = loaded.Generation
+	generation = loaded.Statistics().Storage.Generation
 	fmt.Printf("reopened generation=%d\n", generation.ID)
-	search(ctx, loaded.Service, "query-v2", "after reopen")
+	search(ctx, loaded, "query-v2", "after reopen")
 
-	must(loaded.Service.AddDocument(ctx, newDocument("doc-c", "c")))
-	generation, err = semanticpersist.CommitAndSaveService(
-		ctx,
-		root,
-		loaded.Service,
-		semanticpersist.SaveOptions{ExpectedCurrentGeneration: &generation},
-	)
-	must(err)
+	must(loaded.AddDocument(ctx, newDocument("doc-c", "c")))
+	must(loaded.Commit(ctx))
+	generation = loaded.Statistics().Storage.Generation
 	fmt.Printf("post-reopen generation=%d\n", generation.ID)
 	previous := generation
 	policy := index.CompactionPolicy{MergeSegmentThreshold: 3}
-	preview, err := loaded.Service.SelectCompaction(ctx, policy)
+	compact := index.CompactOptions{Policy: &policy}
+	result, err := loaded.Compact(ctx, compact)
 	must(err)
-	fmt.Printf("preview: %v\n", preview.SegmentIDs)
-	opts := semanticpersist.CompactAndSaveOptions{SaveOptions: semanticpersist.SaveOptions{ExpectedCurrentGeneration: &generation}, Policy: &policy}
-	generation, err = semanticpersist.CompactAndSaveService(ctx, root, loaded.Service, opts)
-	must(err)
-	if generation.ID == 0 || loaded.Service.Statistics().Segments != 2 {
-		panic("expected durable partial compaction")
+	generation = loaded.Statistics().Storage.Generation
+	if !result.Changed || loaded.Statistics().Segments != 2 {
+		panic("expected partial compaction")
 	}
-	skip, err := semanticpersist.CompactAndSaveService(ctx, root, loaded.Service, opts)
+	fmt.Printf("selected: %v\n", result.Selection.SegmentIDs)
+	skip, err := loaded.Compact(ctx, compact)
 	must(err)
-	if skip.ID != 0 {
+	if skip.Changed {
 		panic("expected policy skip")
 	}
 	_, err = semanticpersist.Prune(ctx, root, semanticpersist.PruneOptions{RetainGenerations: 2})
 	must(err)
 	// An operator can roll back to the retained generation with writers stopped.
-	must(semanticpersist.SetCurrentGeneration(ctx, root, semanticpersist.SetCurrentGenerationOptions{Generation: previous}))
-	loaded, err = semanticpersist.Load(ctx, root, semanticpersist.LoadOptions{Client: embedder})
+	loaded = nil
+	must(semanticpersist.RestoreGeneration(ctx, root, semanticpersist.RestoreGenerationOptions{Generation: previous}))
+	loaded, err = service.Open(ctx, embedder, opts)
 	must(err)
-	fmt.Printf("durable partial=%d, rolled back to=%d\n", generation.ID, loaded.Generation.ID)
+	if loaded.Statistics().Storage.Generation != previous {
+		panic("rollback did not restore the selected generation")
+	}
+	fmt.Printf("durable partial=%d, rolled back to=%d\n", generation.ID, loaded.Statistics().Storage.Generation.ID)
+	search(ctx, loaded, "query-v2", "after rollback")
 }
 
 func newDocument(id document.ID, text string) document.Document {
@@ -141,7 +119,7 @@ func search(
 	query string,
 	label string,
 ) {
-	result, err := semanticService.Search(ctx, query, 1, index.QueryConfig{
+	result, err := semanticService.Search(ctx, query, service.SearchOptions{MaxResults: 1,
 		EfSearch:        8,
 		VisitLimit:      100,
 		CandidateChunks: 10,

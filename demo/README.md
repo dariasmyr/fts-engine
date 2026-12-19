@@ -106,6 +106,25 @@ semantic:
 200). HNSW requires `max(configured_ef_search, candidate_chunks)` before the
 per-segment index-size cap, so keep both values within the operational limit.
 
+### Choosing how to start
+
+With `semantic.persistence.enabled: false`, the demo builds in RAM and ignores
+the storage path. With persistence enabled:
+
+| `load_on_start` | `save_on_build` | Behavior |
+|---|---|---|
+| true | true | Open `CURRENT` and resume, or create a new store if absent. |
+| false | true | Create a new store; an existing `CURRENT` is an error. |
+| true | false | Open for search only if `CURRENT` exists. Missing corpus IDs fail before embedding. Otherwise build in RAM. |
+| false | false | Build in RAM without checking the path. |
+
+`save_on_build: false` logs a warning and requires `compaction.enabled: false`.
+Search-only is a demo policy: opening still requires filesystem locking and sync.
+An invalid `CURRENT`, corrupt files or an incompatible model stop an attempted
+open. Use a fresh path to rebuild older manifests (only SMAN v7 is supported).
+`quantize: true` selects Int8 search in RAM, including on reopen. It does not
+rebuild existing graphs or change the prepared Float32 rows stored on disk.
+
 For higher recall, set `semantic.search.ef_search: 200` in your existing
 configuration, or run `(cd demo && go run ./cmd/fts -config ./config/config_high_recall.yaml)`
 with the demo's default paths. Both profiles return the same candidate budget.
@@ -123,7 +142,7 @@ roughly one vector per document instead of one vector per source field.
 The demo's model-backed service uses `encoding.Pipeline` for document and
 query preparation. The persisted semantic generation is model-bound. Changing the Ollama model,
 dimensions, prefixes, or chunking requires a fresh persistence path or rebuild.
-During a new build, the demo commits and persists a resumable checkpoint every
+During a durable build, the demo commits a resumable checkpoint every
 `semantic.checkpoint_documents` source documents. On restart it reads committed
 document IDs from the saved generation and embeds only missing corpus documents.
 With the default 25,000-document interval, an interruption loses at most the
@@ -132,8 +151,8 @@ currently uncommitted interval rather than the complete embedding run.
 allocation. The persistence reader applies conservative multipliers to vector,
 graph, and state files; the demo uses 8 GiB so the approximately 244k-vector
 Wikipedia generation passes validation. Old generations and unreachable
-segment objects are pruned after a successful checkpoint, retaining two
-generations for recovery.
+segment objects are pruned after a successful checkpoint, retaining at least two
+generations when available. A prune warning does not undo a checkpoint.
 
 `semantic.persistence.max_file_bytes` bounds each persistence file. It is 1 GiB
 in the demo because one compacted 244k × 768 `vectors.bin` file is about 715 MiB;
@@ -177,15 +196,17 @@ skips. A skip creates no generation and does not confirm CURRENT. `mode: full`
 (also the legacy default) accepts no policy thresholds and rebuilds all segments
 unless already clean and at most one segment remains.
 
-`retain_generations` includes CURRENT. Final pruning defaults to one; ingestion
+`retain_generations` includes CURRENT and follows parent links. Final pruning defaults to one; ingestion
 checkpoints keep at least two, or the configured count if larger. With final
 `prune: true`, even a skipped pass reloads and verifies CURRENT before pruning.
 Without final pruning the extra verification load is omitted. After an uncertain
 write the demo stops the operation and attempts to reload CURRENT with the same
-embedding client; failed recovery disables further writes on that runtime.
+embedding client. Even a successful reopen reports the uncertainty and stops
+the run; no batch is replayed automatically. Restart after a stale write.
+Final verification or prune errors stop startup without undoing compaction.
 
-The policy preview logs IDs and row counts; selection runs again under the mutation
-gate. `durable_compact_and_save_duration` includes selection, HNSW work and save.
+The demo logs the actual selection and row counts returned by `Compact`.
+`durable_compact_and_save_duration` includes selection, HNSW work and save.
 Compare it with historical **compact + save**; verify and prune have their own
 timers. Only setting `profile_path` enables forced GC, heap and allocation
 measurements, and directory-size scans for compaction. Directory sizes are

@@ -7,6 +7,10 @@ import (
 type checkpoint string
 
 const (
+	checkpointReadCanonical       checkpoint = "read_canonical"
+	checkpointSyncParent          checkpoint = "sync_parent"
+	checkpointBarrier             checkpoint = "current_barrier"
+	checkpointPruneGenerations    checkpoint = "prune_generations"
 	checkpointIdentityProbe       checkpoint = "identity_probe"
 	checkpointWriteVectors        checkpoint = "write_vectors"
 	checkpointWriteGraph          checkpoint = "write_graph"

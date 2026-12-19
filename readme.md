@@ -46,8 +46,8 @@ Key imports (paths relative to `pkg/`):
 
 ```text
 fts/persistence      → fts → document, posting
-semantic/persistence → semantic/service, semantic/index, vector/hnsw, vector
-semantic/service     → semantic/encoding, semantic/index, document, embedding
+semantic/service     → semantic/persistence, semantic/encoding, semantic/index, document, embedding
+semantic/persistence → semantic/encoding, semantic/index, embedding, vector/hnsw, vector
 semantic/encoding    → document, embedding, chunk, semantic/index
 semantic/index       → document, vector, vector/hnsw
 vector/hnsw          → vector, vector/hnsw/internal/graphcodec
@@ -57,11 +57,11 @@ Neither engine imports the other. `semantic/index` pairs each segment's rows and
 
 **Follow a semantic operation:**
 
-- **Commit:** [`mutation.go`](pkg/semantic/index/mutation.go) stages changes. [`commit.go`](pkg/semantic/index/commit.go) builds a candidate from the pending batch and enforces capacity. [`publication.go`](pkg/semantic/index/publication.go) validates the candidate, runs `BeforePublish` if supplied, and publishes one immutable view. Searches already using the previous view can finish on it.
+- **Commit:** [`mutation.go`](pkg/semantic/index/mutation.go) stages changes. [`commit.go`](pkg/semantic/index/commit.go) builds a candidate from the pending batch and enforces capacity. [`publication.go`](pkg/semantic/index/publication.go) validates it, saves through the bound store if present, then switches the immutable view. Searches already using the previous view can finish on it.
 - **Search:** A model-backed service encodes text or a structured document; a raw index accepts query vectors directly. On one committed view, HNSW retrieves live chunks under the query budget, then the index groups them by document. The HNSW result heap keeps only the best accepted candidates, separate from the traversal frontier; batched distance evaluation scores up to four neighbors together.
-- **Save:** [`save.go`](pkg/semantic/persistence/save.go) takes a committed snapshot and checks the expected generation under the root lock. [`segment_write.go`](pkg/semantic/persistence/segment_write.go) writes new objects or verifies reusable ones. After installing the manifest and metadata, persistence atomically replaces `CURRENT` and syncs the root. [`withLockedDirectory`](pkg/semantic/persistence/lock.go) keeps validation, lock release and post-replacement error handling consistent. A failure after replacement can return `ErrIndeterminate`; use `Load` to resolve the disk state.
-- **Load:** [`load.go`](pkg/semantic/persistence/load.go) follows `CURRENT`, validates the manifest, resource budget and optional model contract, then reads each segment's vectors and bound graph. `index.Restore` reconstructs a searchable in-memory index. Streaming avoids an extra full-file buffer; the restored segments still reside in RAM.
-- **Compact:** [`index/compaction.go`](pkg/semantic/index/compaction.go) rebuilds the selected contiguous segments from live rows and preserves their vector IDs. With `CompactAndSave`, searches keep using the previous view while the candidate is built and saved. [`Prune`](pkg/semantic/persistence/prune.go) is a separate operation: it deletes a segment object only when no retained generation references it.
+- **Durable writes:** [`save.go`](pkg/semantic/persistence/save.go) checks the generation ID and manifest hash under the root lock. [`segment_write.go`](pkg/semantic/persistence/segment_write.go) writes new objects or verifies reusable ones. After installing metadata and the manifest, the store atomically replaces `CURRENT` and syncs the root.
+- **Open:** [`store.go`](pkg/semantic/persistence/store.go) follows `CURRENT` and checks the requested model before [`load.go`](pkg/semantic/persistence/load.go) reads vectors and bound graphs. The restored segments reside in RAM.
+- **Compact:** [`index/compaction.go`](pkg/semantic/index/compaction.go) rebuilds contiguous segments from live rows, preserving vector IDs. It uses the same write protocol as commit. [`Prune`](pkg/semantic/persistence/prune.go) separately removes obsolete generations and unreferenced objects.
 
 Search entry points are in [`search.go`](pkg/semantic/index/search.go); [`view.go`](pkg/semantic/index/view.go) owns the immutable view, and [`snapshot.go`](pkg/semantic/index/snapshot.go) handles snapshot creation and restore. For generation publication and rollback, follow [`current.go`](pkg/semantic/persistence/current.go).
 
@@ -135,7 +135,7 @@ config, err := service.DefaultConfig(client.Model())
 if err != nil {
 	return err
 }
-semanticService, err := service.New(client, config)
+semanticService, err := service.New(ctx, client, config)
 if err != nil {
 	return err
 }
@@ -164,18 +164,19 @@ config.Index.Operational.Search = index.SearchLimits{
 config.Pipeline.Limits.MaxFields = 16
 config.Pipeline.Limits.MaxSourceBytes = 1 << 20
 config.Pipeline.Limits.MaxEmbeddingBytes = uint64(96 * client.Model().Dimensions * 4)
-semanticService, err := service.New(client, config)
+semanticService, err := service.New(ctx, client, config)
+if err != nil {
+	return err
+}
 ```
 
 `service.New` owns a reproducible built-in encoding pipeline. Advanced callers
 can create an index directly from `index.Config`, provide their own document and
-query encoders, and bind them through `service.NewService`.
+query encoders, and bind them through `service.NewWithEncoders`.
 
 Index documents, commit pending vectors, and search them:
 
 ```go
-ctx := context.Background()
-
 if err := semanticService.AddDocument(ctx, document.Document{
 	ID: "doc-1", Fields: map[string]document.FieldData{"body": {Text: "French hotel on a river"}},
 }); err != nil {
@@ -188,11 +189,12 @@ if err := semanticService.AddDocument(ctx, document.Document{
 }
 
 // Commit makes all staged document mutations searchable.
-if err := semanticService.Commit(ctx, nil); err != nil {
+if err := semanticService.Commit(ctx); err != nil {
 	return err
 }
 
-result, err := semanticService.Search(ctx, "French hotel", 10, index.QueryConfig{
+result, err := semanticService.Search(ctx, "French hotel", service.SearchOptions{
+	MaxResults:      10,
 	EfSearch:        64,
 	VisitLimit:      10_000,
 	CandidateChunks: 200,
@@ -205,7 +207,10 @@ for _, hit := range result.Hits {
 }
 ```
 
-Text queries use the same splitter as indexed documents. Short queries produce
+`service.SearchOptions{}` requests up to ten results within the configured
+ceiling and uses the index defaults for search budgets. `SearchDocument`
+accepts a structured query with the same options. Text queries use the same
+splitter as indexed documents. Short queries produce
 one embedding; long queries are split into overlapping chunks automatically.
 
 `AddDocument`, `ReplaceDocument`, and `DeleteDocument` queue mutations. They
@@ -214,9 +219,11 @@ deletion keep old physical rows as stale rows; search excludes them through
 liveness filters. Call `semanticService.Compact(ctx, index.CompactOptions{})` to rebuild the in-memory HNSW
 segments using only live rows and reclaim stale capacity.
 
-For bounded maintenance, preview `SelectCompaction(ctx, policy)` or apply
-`selection, err := semanticService.Compact(ctx, index.CompactOptions{Policy: &policy})`.
-The latter selects and applies under one mutation gate. A policy can remove a
+For bounded maintenance, use
+`result, err := semanticService.Compact(ctx, index.CompactOptions{Policy: &policy})`.
+Check `result.Changed` and `result.Selection`. Selection and application share
+one mutation gate. Only a raw index exposes `SelectCompaction` for previews.
+A policy can remove a
 fully stale segment, merge one adjacent pair under segment pressure, or clean
 one stale segment. If no pair fits `MaxRebuildRows`, a segment meeting the stale
 threshold can still be cleaned within that same cap. This reclaims stale rows
@@ -273,7 +280,7 @@ if err != nil {
 }
 
 // Add, Replace, and Delete only stage mutations.
-if err := idx.Commit(ctx, nil); err != nil {
+if err := idx.Commit(ctx); err != nil {
 	return err
 }
 
@@ -306,15 +313,15 @@ cannot exceed the frozen ceilings in `index.Config.Operational.Search`.
 `Index.Config()` returns the immutable effective configuration,
 `Index.Statistics()` reports current logical and physical counts, and
 `Index.View()` returns the current committed immutable view. Pending mutations
-are intentionally absent from search and from the view until `Commit` succeeds.
+are absent from search until the candidate is applied (see indeterminate writes below).
 `Compact` rebuilds segments from live vectors without changing semantic IDs.
 
 If the application wants document-level methods but still owns encoding, bind
 consumer-side encoders to an index:
 
 ```go
-semanticService, err := service.NewService(
-	index,
+semanticService, err := service.NewWithEncoders(
+	idx,
 	documentEncoder, // service.DocumentEncoder
 	queryEncoder,    // service.QueryEncoder
 )
@@ -324,15 +331,14 @@ if err != nil {
 ```
 
 `encoding.Pipeline` is one ready-made implementation of both interfaces, but
-applications may provide their own. Services assembled with `NewService` have
-no persisted model pipeline: `Config()` returns `ok == false`, while
-`Index().Config()` remains available for the raw index contract.
+applications may provide their own. `NewWithEncoders` accepts only memory-only
+indexes. For durable custom encoding, feed prepared embeddings to a raw store.
 
 See the runnable [`semantic-commit` example](examples/client-library/semantic/publish-updates/main.go)
 for commit visibility, [`semantic-index`](examples/client-library/semantic/search-precomputed-embeddings/main.go)
 for direct index use, and
 [`semantic-custom-encoder`](examples/client-library/semantic/custom-encoding-pipeline/main.go)
-for `encoding.NewPipeline` with `service.NewService`. The
+for `encoding.NewPipeline` with `service.NewWithEncoders`. The
 [`semantic-ollama` example](examples/client-library/semantic/help-center-search/main.go)
 shows the higher-level model-backed path.
 
@@ -755,211 +761,92 @@ See `examples/client-library/README.md` for the exact run order. The load exampl
 
 ### Semantic Persistence
 
-Create the model-bound service in memory, then save and publish the same index
-snapshot:
+Choose storage when creating the service. With `cfg.Persistence == nil` the
+service stays in memory; there is no later export or attachment step. For a
+new path with an existing parent, use the following with an `embedding.Client`
+named `client` and a `context.Context` named `ctx`:
 
 ```go
-config, err := service.DefaultConfig(embeddingClient.Model())
+cfg, err := service.DefaultConfig(client.Model())
 if err != nil {
 	return err
 }
-semanticService, err := service.New(embeddingClient, config)
+cfg.Persistence = &service.PersistenceConfig{Path: root}
+svc, err := service.New(ctx, client, cfg)
 if err != nil {
 	return err
 }
-
-if err := semanticService.AddDocument(ctx, document); err != nil {
+if err := svc.AddDocument(ctx, document.Document{
+	ID: "hotel", Fields: map[string]document.FieldData{"body": {Text: "French hotel"}},
+}); err != nil {
 	return err
 }
-generation, err := semanticpersist.CommitAndSaveService(
-	ctx,
-	"./data/semantic",
-	semanticService,
-	semanticpersist.SaveOptions{
-		ExpectedCurrentGeneration: &semanticpersist.Generation{},
-	},
-)
-```
-
-`CommitAndSaveService` prepares one snapshot, saves that exact snapshot, and
-only then makes it searchable. The generation stores `index.Config` plus the
-service-level model, chunking, prefixes, and encoding limits.
-`semanticpersist.Load` with `LoadOptions.Client` restores that configuration and only requires a
-matching embedding client. This returns `Loaded.Service` only; without a client,
-`Load` returns `Loaded.Index` only. Model-backed `Service.Index()` returns nil.
-Saving a service uses its own pipeline and rejects overrides:
-
-```go
-info, err := semanticpersist.ReadCurrentMetadata(
-	ctx,
-	"./data/semantic",
-	semanticpersist.Limits{},
-)
-if err != nil {
-	return err
-}
-fmt.Printf("generation=%d dimensions=%d model=%s\n",
-	info.Generation.ID, info.IndexConfig.Dimensions, info.Pipeline.Model.ID)
-
-loaded, err := semanticpersist.Load(
-	ctx,
-	"./data/semantic",
-	semanticpersist.LoadOptions{Client: embeddingClient},
-)
-if err != nil {
-	return err
-}
-semanticService = loaded.Service
-generation = loaded.Generation
-```
-
-`ReadCurrentMetadata` validates the selected generation's metadata without an embedding
-client and without opening vector or HNSW segment objects. It still reads and
-decodes the complete `index-metadata.bin`, so its cost grows with the number of
-stored rows and is not O(1). A later save must use the same index identity,
-complete `index.Config`, pipeline configuration, and raw/model-backed mode.
-Violations return `ErrIndexIdentityMismatch`,
-`ErrImmutableConfigMismatch`, or `ErrPersistenceModeMismatch`; a stale token
-returns `ErrStaleGeneration`. None of these errors changes `CURRENT`.
-
-#### Raw index persistence
-
-Raw indexes and services with external encoders use the same save functions,
-with `SaveOptions.Pipeline` left nil:
-
-```go
-generation, err := semanticpersist.CommitAndSave(
-	ctx,
-	"./data/semantic-raw",
-	index,
-	semanticpersist.SaveOptions{
-		ExpectedCurrentGeneration: &semanticpersist.Generation{},
-	},
-)
-if err != nil {
-	return err
-}
-fmt.Printf("saved generation=%d\n", generation.ID)
-
-loaded, err := semanticpersist.Load(
-	ctx,
-	"./data/semantic-raw",
-	semanticpersist.LoadOptions{},
-)
-if err != nil {
-	return err
-}
-fmt.Printf("loaded generation=%d\n", loaded.Generation.ID)
-
-// Encoders are application dependencies and are not serialized.
-semanticService, err := service.NewService(
-	loaded.Index,
-	documentEncoder,
-	queryEncoder,
-)
-if err != nil {
+if err := svc.Commit(ctx); err != nil {
 	return err
 }
 ```
 
-`CommitAndSave` prepares pending mutations, persists that exact candidate,
-and publishes it in memory only after the storage commit point. `Save` accepts only
-an already committed index and rejects pending mutations. Both require an
-explicit `ExpectedCurrentGeneration`: write only if `CURRENT` still matches this
-generation. The save operation assigns and returns the new generation ID.
+Creation writes an empty first generation and refuses to overwrite an existing
+`CURRENT` (`persistence.ErrGenerationExists`). On restart, open the saved
+pipeline with a matching client. A model mismatch fails before segment loading.
 
-For repeated saves, pass the same `*semanticpersist.ReuseCache` in
-`LoadOptions.Reuse` and `SaveOptions.Reuse`. The zero value is ready to use;
-do not copy it after first use. It remembers one generation. A matching root,
-lineage, manifest and physical segment identity can save the cost of encoding
-the segment again to establish identity. Reuse still reads and verifies the
-vector and graph files on disk and still requires the expected generation.
+```go
+svc, err := service.Open(ctx, client, service.OpenOptions{
+	Path: root, Representation: vector.Int8,
+})
+if err != nil {
+	return err
+}
+result, err := svc.Search(ctx, "hotel", service.SearchOptions{})
+if err != nil {
+	return err
+}
+fmt.Println(result.Hits)
+```
 
-Raw persistence stores `index.Config`, refs, vectors, liveness, `IndexVersion`, and
-allocation metadata, but never stores embedding clients or custom encoders.
-`IndexVersion` tracks the whole index's logical content, independently of the
-on-disk `Generation` and the identity of each `SegmentID`.
-`ReadCurrentMetadata` reports `HasPipeline == false` for this mode. A persistence root cannot
-later be switched between raw and model-backed modes; such a save returns
-`ErrPersistenceModeMismatch`.
+For [precomputed embeddings](examples/client-library/semantic/persist-precomputed-embeddings/main.go),
+use `persistence.Create(ctx, root, indexConfig, persistence.CreateOptions{})`
+or `persistence.Open(ctx, root, persistence.OpenOptions{})`. On success, use
+`store.Index()` for mutations, `Commit(ctx)`, `Compact(ctx, opts)` and search.
+A raw root has no model pipeline and cannot be opened as a service. Supplying
+`CreateOptions.Pipeline` asserts the provenance of every row; raw writers must
+honor that contract. `persistence.Inspect(ctx, root, persistence.Limits{})`
+checks metadata without loading segments or confirming durability.
 
-See the runnable
-[`semantic-persistence` example](examples/client-library/semantic/reopen-and-rollback/main.go)
-for the model-backed save and load flow. The
-[`semantic-index-persistence` example](examples/client-library/semantic/persist-precomputed-embeddings/main.go)
-shows raw `Index` persistence with caller-owned embeddings.
+#### Writes and recovery
 
-Use `Service.Snapshot(ctx)` or `Index.Snapshot(ctx)` to inspect committed state
-in memory. Both reject pending mutations. Each segment pairs its detached row
-and liveness metadata with its immutable HNSW index. `Snapshot.Metadata()`
-omits the physical indexes and shares the snapshot's row and liveness slices.
-The optional `BeforePublish` callback on commit or compaction receives the same
-snapshot type. Use it when an external operation must accept the candidate
-before it becomes searchable. It runs with mutations blocked; it may search
-the old view but must not mutate the index.
+- Changed commits and compactions synchronously persist the candidate before
+  making it searchable. Writers serialize; searches can finish on the old view.
+  No-ops neither write a generation nor check `CURRENT`. `svc.Statistics()`
+  reports committed counts, pending work and a separate storage status.
+- A failure before replacing `CURRENT` keeps the old view and pending batch.
+  Retry only on a ready store. `ErrLocked` signals contention; a stale writer
+  (`ErrStaleGeneration`) must stop and reopen.
+- On `ErrIndeterminate`, the candidate is applied in RAM and pending changes
+  are cleared, but durability is uncertain. Stop using the handle, reopen
+  and reconcile committed IDs before resubmitting anything. Check errors with
+  `errors.Is`. Neither `Store` nor `Service` requires `Close`.
+- `Open` follows `CURRENT` without promoting orphan generations. Treat a
+  missing pointer separately from corruption; never rebuild over a failed open.
+  `Prune` is independent of commit: its retention count includes `CURRENT`
+  and follows parent links. A prune error does not undo a commit. For
+  [administrative rollback](examples/client-library/semantic/reopen-and-rollback/main.go),
+  stop writers, discard handles, call `RestoreGeneration` with the retained
+  generation ID and manifest hash, then reopen. A corrupt `CURRENT` blocks rollback.
 
-Durable commit and compaction save the candidate inside `BeforePublish`.
-An error before `CURRENT` replacement leaves the old view searchable and
-pending mutations available for retry. Once the callback accepts, the index
-publishes even if the context was canceled. An indeterminate storage outcome
-also accepts the matching view; the durable API returns `ErrIndeterminate`.
-Use `Load` to check the active generation before retrying.
+#### Representation and limits
 
-Replacement and deletion can leave stale physical vectors until compaction
-or commit-time capacity enforcement reclaims them. Compaction preserves stable `VectorID` values
-and removes stale rows from the new committed in-memory view. Persistence does
-not delete old on-disk generations; retention and garbage collection are
-separate operations. `Compact` publishes the rewritten layout in memory without
-persistence I/O. Call `semanticpersist.Save`
-for raw indexes or `semanticpersist.SaveService` for model-backed services
-to persist that layout. A crash before that save restores the previous
-layout; if the current index version was already durable, only the compaction
-work is lost.
+SMAN v7 and SVEC v3 are required; rebuild older indexes in a fresh path.
+Vectors on disk are always prepared Float32. `cfg.Index.Representation` at
+creation and `OpenOptions.Representation` at reopen select Float32 (default)
+or Int8 in RAM. Reopening retains graph topology. New and rebuilt graphs use
+the active representation, so rankings can differ. Rebuilds stream old
+Float32 rows from disk; searches use RAM only. There is no semantic mmap mode.
 
-For durable maintenance, `CompactAndSave` (raw) and `CompactAndSaveService`
-(model-backed) distinguish two no-ops. A manual empty selection still checks
-`CURRENT` and writes a new generation without advancing the logical content
-version. A policy selecting nothing returns `(Generation{}, nil)` without
-checking `CURRENT` or writing anything. Keep your previous expected token in
-that case.
-
-`CommitAndSave` and `CommitAndSaveService` hold the index mutation gate through preparation, persistence,
-and publication. Concurrent mutations wait, while searches continue against the
-previous committed view. A stale generation or failure before replacement of
-`CURRENT` leaves the candidate invisible and its mutations pending for retry.
-After successful persistence, the matching view is made searchable with a
-non-failing in-memory transition. `ErrIndeterminate` means `CURRENT` may already
-reference the candidate; the candidate is therefore made searchable and a
-subsequent `Load` determines the current generation. A loaded semantic service
-owns no filesystem resources and requires no persistence cleanup. Saving always
-uses file and directory `fsync` before returning successfully.
-
-Advanced callers that manage an already committed `index.Index` directly can
-use `semanticpersist.Save` and `semanticpersist.Load`.
-For low-level imports, `SaveOptions.Pipeline` is a caller assertion about
-vector provenance, not a check of which model produced the vectors. Likewise,
-`service.Restore` is a trusted attachment that takes ownership of the supplied
-index. Custom-encoder services retain their caller-owned index and save it via `Save`.
-`Save` rejects pending mutations. Saving requires an explicit expected
-generation. `CommitAndSave`, `Save`, `Load`, `Prune`, and `SetCurrentGeneration`
-acquire a filesystem lock only for the duration of the operation; write
-operations always fully sync their changes. Operation locking is supported on
-Linux, macOS, and FreeBSD.
-
-Intermediate single-segment semantic formats are rejected rather than migrated.
-Semantic runtime uses HNSW-only immutable segments; exact comparison remains a
-benchmark-owned `exact.Searcher` and is not a production fallback.
-
-`Save` and `CommitAndSave` publish their newly written generation as `CURRENT`
-automatically. `Load` follows that pointer and never changes it.
-
-Use `SetCurrentGeneration` only to explicitly select an existing generation. It
-fully validates that generation and its referenced objects before replacing
-`CURRENT`.
-Recovery is strict: if the existing `CURRENT` is corrupt, recovery returns
-`ErrCorrupt` and does not publish the selected generation. It does not scan for
-or automatically promote orphan generations; repairing a corrupt `CURRENT`
-requires a separate administrative procedure.
+Set `Limits` on creation, open and administrative operations for large indexes.
+`MaxFileBytes` must cover the largest compacted file; `MaxLoadBytes` is a
+validation budget, not a heap cap. Operation-scoped locking requires Linux,
+macOS or FreeBSD and a filesystem supporting atomic rename and directory sync.
 
 ### Stream Bundles
 

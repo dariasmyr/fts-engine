@@ -39,7 +39,7 @@ func run(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := idx.Commit(ctx, nil); err != nil {
+	if err := idx.Commit(ctx); err != nil {
 		return err
 	}
 	result, err := idx.Search(ctx, [][]float32{{1, 0}}, 1, index.QueryConfig{})
