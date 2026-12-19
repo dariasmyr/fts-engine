@@ -9,13 +9,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-
 	"github.com/dariasmyr/fts-engine/demo/internal/config"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 )
 
@@ -39,7 +36,7 @@ func TestRunSemanticCompactionSavesThenVerifiesAndPrunesOnSkippedRun(t *testing.
 	runtimeState := &semanticRuntime{
 		service:        semanticService,
 		loadedFromDisk: true,
-		openOptions:    service.OpenOptions{Path: root, Limits: semanticpersist.DefaultLimits()},
+		openOptions:    service.OpenOptions{Path: root, Limits: index.DefaultLimits()},
 		compaction: config.SemanticCompactionConfig{
 			Enabled: true,
 			Prune:   false,
@@ -115,9 +112,9 @@ func TestVerifySemanticGenerationRejectsUnexpectedGeneration(t *testing.T) {
 	err := verifySemanticGeneration(
 		ctx,
 		root,
-		semanticpersist.Generation{ID: generation.ID + 1},
+		index.Generation{ID: generation.ID + 1},
 		semanticService.Statistics().Statistics,
-		semanticpersist.OpenOptions{Limits: semanticpersist.DefaultLimits()},
+		index.OpenOptions{Limits: index.DefaultLimits()},
 	)
 	if err == nil {
 		t.Fatal("verifySemanticGeneration() error = nil, want generation mismatch")
@@ -207,13 +204,13 @@ func TestPolicyMaintenanceRetentionAndRecovery(t *testing.T) {
 	// Recovery must use disk CURRENT even if the old handle is stale.
 	s.service = newCompactionTestService(t, t.TempDir())
 	old := s.service
-	err = s.resolveSaveError(ctx, semanticpersist.ErrIndeterminate)
-	if !errors.Is(err, semanticpersist.ErrIndeterminate) || s.service == nil || s.service == old || s.service.Statistics().Storage.Generation != second || s.service.Statistics().Segments != 2 {
+	err = s.resolveSaveError(ctx, index.ErrIndeterminate)
+	if !errors.Is(err, index.ErrIndeterminate) || s.service == nil || s.service == old || s.service.Statistics().Storage.Generation != second || s.service.Statistics().Segments != 2 {
 		t.Fatalf("reload: %v", err)
 	}
 	s.openOptions.Path = t.TempDir()
-	err = s.resolveSaveError(ctx, semanticpersist.ErrIndeterminate)
-	if !errors.Is(err, semanticpersist.ErrIndeterminate) || s.service != nil {
+	err = s.resolveSaveError(ctx, index.ErrIndeterminate)
+	if !errors.Is(err, index.ErrIndeterminate) || s.service != nil {
 		t.Fatalf("failed reload: %v", err)
 	}
 }

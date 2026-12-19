@@ -13,13 +13,13 @@ import (
 type testPersistence struct {
 	blocked error
 	calls   int
-	base    Revision
-	save    func(Snapshot) error
+	base    indexRevision
+	save    func(indexSnapshot) error
 }
 
-func (p *testPersistence) CheckWritable() error { return p.blocked }
+func (p *testPersistence) checkWritable() error { return p.blocked }
 
-func (p *testPersistence) Save(_ context.Context, base Revision, next Snapshot) error {
+func (p *testPersistence) saveCandidate(_ context.Context, base indexRevision, next indexSnapshot) error {
 	p.calls++
 	p.base = base
 	if p.save != nil {
@@ -29,30 +29,29 @@ func (p *testPersistence) Save(_ context.Context, base Revision, next Snapshot) 
 }
 
 func TestPersistenceBoundOnce(t *testing.T) {
-	ctx := t.Context()
-	snapshot, err := newTestIndex(t).Snapshot(ctx)
+	ctx, root := t.Context(), t.TempDir()
+	store, err := Create(ctx, root, newTestIndex(t).Config(), CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var typedNil *testPersistence
-	for _, opts := range [][]Option{
-		{WithPersistence(nil)},
-		{WithPersistence(typedNil)},
-		{WithPersistence(&testPersistence{}), WithPersistence(&testPersistence{})},
-	} {
-		if idx, err := New(snapshot.Revision.Config, opts...); idx != nil || !errors.Is(err, ErrInvalidConfig) {
-			t.Fatalf("New: %v, %v", idx, err)
+	loaded, err := Open(ctx, root, OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []Store{store, loaded} {
+		if s.Index().state.persistence != s.state {
+			t.Fatal("wrong store binding")
 		}
-		if idx, err := Restore(ctx, snapshot, opts...); idx != nil || !errors.Is(err, ErrInvalidConfig) {
-			t.Fatalf("Restore: %v, %v", idx, err)
-		}
+	}
+	if newTestIndex(t).HasPersistence() {
+		t.Fatal("in-memory index has storage")
 	}
 }
 
 func TestCommittedBaseAndMetadataOnlyCommit(t *testing.T) {
 	ctx := t.Context()
 	store := &testPersistence{}
-	idx := newTestIndex(t, WithPersistence(store))
+	idx := newTestIndex(t, store)
 	mustCommit(t, idx)
 	if store.calls != 0 {
 		t.Fatal("empty commit saved")
@@ -65,18 +64,19 @@ func TestCommittedBaseAndMetadataOnlyCommit(t *testing.T) {
 		t.Fatalf("compaction ignored pending revision: %v", err)
 	}
 	mustCommit(t, idx)
-	want := Revision{ID: idx.ID(), Config: idx.Config(), NextSegmentID: 1}
+	want := indexRevision{ID: idx.ID(), Config: idx.Config(), NextSegmentID: 1}
 	if store.calls != 1 || store.base != want {
 		t.Fatalf("metadata-only commit: %d saves, base %+v", store.calls, store.base)
 	}
-	snapshot, err := idx.Snapshot(ctx)
+	snapshot, err := capture(ctx, idx)
 	if err != nil || snapshot.Revision.IndexVersion != 2 || snapshot.Revision.MaxAllocatedVectorID != 1 {
 		t.Fatalf("snapshot: %+v, %v", snapshot.Revision, err)
 	}
-	restored, err := Restore(ctx, snapshot, WithPersistence(store))
+	restored, err := restore(ctx, snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
+	restored.state.persistence = store
 	mustCommit(t, restored)
 	addTestDocument(t, restored, "b", testChunk("b", "2", 0, 1))
 	mustCommit(t, restored)
@@ -93,17 +93,17 @@ func TestIndeterminateAppliesCandidate(t *testing.T) {
 	for _, op := range []string{"commit", "compact"} {
 		t.Run(op, func(t *testing.T) {
 			store := &testPersistence{}
-			idx := compactionTestIndex(t, 2, WithPersistence(store))
-			old := idx.View()
-			base, err := idx.Snapshot(t.Context())
+			idx := compactionTestIndex(t, 2, store)
+			old := idx.currentView()
+			base, err := capture(t.Context(), idx)
 			if err != nil {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			failure := fmt.Errorf("sync: %w", ErrIndeterminate)
-			var next Revision
-			store.save = func(snapshot Snapshot) error {
+			var next indexRevision
+			store.save = func(snapshot indexSnapshot) error {
 				next = snapshot.Revision
 				store.blocked = failure
 				cancel()
@@ -119,10 +119,10 @@ func TestIndeterminateAppliesCandidate(t *testing.T) {
 					t.Fatalf("compaction not applied: %+v", result)
 				}
 			}
-			if err != failure || idx.View() == old || store.base != base.Revision {
+			if err != failure || idx.currentView() == old || store.base != base.Revision {
 				t.Fatalf("incorrect transition: %v, base %+v", err, store.base)
 			}
-			after, err := idx.Snapshot(t.Context())
+			after, err := capture(t.Context(), idx)
 			if err != nil || after.Revision != next {
 				t.Fatalf("applied revision: %+v, %v", after.Revision, err)
 			}
@@ -136,8 +136,8 @@ func TestIndeterminateAppliesCandidate(t *testing.T) {
 func TestBlockedPersistenceRejectsWrites(t *testing.T) {
 	ctx := t.Context()
 	store := &testPersistence{}
-	idx := compactionTestIndex(t, 1, WithPersistence(store))
-	before, err := idx.Snapshot(ctx)
+	idx := compactionTestIndex(t, 1, store)
+	before, err := capture(ctx, idx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestBlockedPersistenceRejectsWrites(t *testing.T) {
 			t.Fatalf("write: %v, want stale", err)
 		}
 	}
-	after, err := idx.Snapshot(ctx)
+	after, err := capture(ctx, idx)
 	if err != nil || after.Revision != before.Revision || store.calls != 1 {
 		t.Fatalf("blocked write changed state: %+v, %v", after.Revision, err)
 	}
@@ -167,16 +167,17 @@ func TestPersistenceReceivesPreparedAdditions(t *testing.T) {
 		cfg := newTestIndex(t).Config()
 		cfg.Representation = repr
 		store := &testPersistence{}
-		idx, err := New(cfg, WithPersistence(store))
+		idx, err := New(cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
+		idx.state.persistence = store
 		addTestDocument(t, idx, "doc", testChunk("doc", "x", 3, 4))
-		store.save = func(s Snapshot) error {
+		store.save = func(s indexSnapshot) error {
 			count := 0
 			for id, v := range s.AddedVectors() {
 				count++
-				if id != 1 || !reflect.DeepEqual(v, idx.pending.additions[0].vector) {
+				if id != 1 || !reflect.DeepEqual(v, idx.state.pending.additions[0].vector) {
 					t.Fatal("expected the original prepared row")
 				}
 			}

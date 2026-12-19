@@ -10,7 +10,7 @@ It provides:
 - optional pipelines, stemming, and language presets via `pkg/textproc` and `pkg/ftspreset`
 - mutable snapshots and sealed read-only segments via `pkg/fts/persistence`
 - chunk-aware dense-vector search via `pkg/vector` and `pkg/semantic/index`
-- immutable semantic generations via `pkg/semantic/persistence`
+- immutable semantic generations via `index.Store`
 - per-request diagnostics and aggregated search stats via `pkg/ftsstats`
 
 ## Public API Surface
@@ -36,34 +36,34 @@ For external integrations, prefer these public packages:
 - `pkg/vector/hnsw` - deterministic HNSW construction and immutable approximate search
 - `pkg/embedding` - provider-neutral embedding clients and transformations
 - `pkg/embedding/ollama` - Ollama `/api/embed` transport
-- `pkg/semantic/index` - in-memory, chunk-aware semantic index
+- `pkg/semantic/index` - chunk-aware semantic index and generation-based Store
 - `pkg/semantic/service` - document encoding and model-backed semantic search
-- `pkg/semantic/persistence` - generation-based persistence for committed semantic index states
 
 ## Architecture
 
-Key imports (paths relative to `pkg/`):
+Key imports (paths relative to `pkg/`, except for root `internal/` packages):
 
 ```text
 fts/persistence      → fts → document, posting
-semantic/service     → semantic/persistence, semantic/encoding, semantic/index, document, embedding
-semantic/persistence → semantic/encoding, semantic/index, embedding, vector/hnsw, vector
+semantic/service     → semantic/encoding, semantic/index, document, embedding
 semantic/encoding    → document, embedding, chunk, semantic/index
-semantic/index       → document, vector, vector/hnsw
+semantic/index       → document, chunk, embedding, vector, vector/hnsw, internal/fsio, internal/binio
 vector/hnsw          → vector, vector/hnsw/internal/graphcodec
 ```
 
-Neither engine imports the other. `semantic/index` pairs each segment's rows and visibility mask with an immutable HNSW index. Separate codecs own the limits and wire formats for row metadata (SSTA), the generation manifest (SMAN) and the `CURRENT` pointer (SCUR). `internal/fsio` owns filesystem primitives and knows nothing about either engine.
+Neither engine imports the other. `semantic/index` pairs each segment's rows and visibility mask with an immutable HNSW index. Separate codecs own the limits and wire formats for [row metadata (SSTA)](pkg/semantic/index/internal/statecodec), the [generation manifest (SMAN)](pkg/semantic/index/internal/manifestcodec) and the [`CURRENT` pointer (SCUR)](pkg/semantic/index/internal/currentcodec).
+
+The [storage package](pkg/semantic/index/internal/storage) owns the semantic directory layout, file I/O and lock acquisition. `semantic/index` controls the lock lifetime, generation selection and publication of `CURRENT`. Both use the shared filesystem primitives in `internal/fsio`.
 
 **Follow a semantic operation:**
 
 - **Commit:** [`mutation.go`](pkg/semantic/index/mutation.go) stages changes. [`commit.go`](pkg/semantic/index/commit.go) builds a candidate from the pending batch and enforces capacity. [`publication.go`](pkg/semantic/index/publication.go) validates it, saves through the bound store if present, then switches the immutable view. Searches already using the previous view can finish on it.
 - **Search:** A model-backed service encodes text or a structured document; a raw index accepts query vectors directly. On one committed view, HNSW retrieves live chunks under the query budget, then the index groups them by document. The HNSW result heap keeps only the best accepted candidates, separate from the traversal frontier; batched distance evaluation scores up to four neighbors together.
-- **Durable writes:** [`save.go`](pkg/semantic/persistence/save.go) checks the generation ID and manifest hash under the root lock. [`segment_write.go`](pkg/semantic/persistence/segment_write.go) writes new objects or verifies reusable ones. After installing metadata and the manifest, the store atomically replaces `CURRENT` and syncs the root.
-- **Open:** [`store.go`](pkg/semantic/persistence/store.go) follows `CURRENT` and checks the requested model before [`load.go`](pkg/semantic/persistence/load.go) reads vectors and bound graphs. The restored segments reside in RAM.
-- **Compact:** [`index/compaction.go`](pkg/semantic/index/compaction.go) rebuilds contiguous segments from live rows, preserving vector IDs. It uses the same write protocol as commit. [`Prune`](pkg/semantic/persistence/prune.go) separately removes obsolete generations and unreferenced objects.
+- **Durable writes:** [`save.go`](pkg/semantic/index/save.go) checks the generation ID and manifest hash under the root lock. [`segment_write.go`](pkg/semantic/index/segment_write.go) writes new objects or verifies reusable ones. After installing metadata and the manifest, the store atomically replaces `CURRENT` and syncs the root.
+- **Open:** [`store.go`](pkg/semantic/index/store.go) follows `CURRENT` and checks the requested model before [`load.go`](pkg/semantic/index/load.go) reads vectors and bound graphs. The restored segments reside in RAM.
+- **Compact:** [`index/compaction.go`](pkg/semantic/index/compaction.go) rebuilds contiguous segments from live rows, preserving vector IDs. It uses the same write protocol as commit. [`Prune`](pkg/semantic/index/prune.go) separately removes obsolete generations and unreferenced objects.
 
-Search entry points are in [`search.go`](pkg/semantic/index/search.go); [`view.go`](pkg/semantic/index/view.go) owns the immutable view, and [`snapshot.go`](pkg/semantic/index/snapshot.go) handles snapshot creation and restore. For generation publication and rollback, follow [`current.go`](pkg/semantic/persistence/current.go).
+Search entry points are in [`search.go`](pkg/semantic/index/search.go); [`view.go`](pkg/semantic/index/view.go) owns the immutable view, and [`snapshot.go`](pkg/semantic/index/snapshot.go) handles snapshot creation and restore. For generation publication and rollback, follow [`current.go`](pkg/semantic/index/current.go).
 
 ## Requirements
 
@@ -312,7 +312,13 @@ cannot exceed the frozen ceilings in `index.Config.Operational.Search`.
 
 `Index.Config()` returns the immutable effective configuration,
 `Index.Statistics()` reports current logical and physical counts, and
-`Index.View()` returns the current committed immutable view. Pending mutations
+`index.Index` and `index.Store` are copyable handles. Copies share state, including
+pending writes. Reassigning a handle only changes that variable; it cannot rebind
+the index owned by a store. Use `index.New`, `index.Create` or `index.Open` to
+obtain initialized handles.
+
+`Index.View()` returns an independent read-only handle for `Search` and `DocumentIDs`.
+Physical snapshots and restoration are internal to the engine. Pending mutations
 are absent from search until the candidate is applied (see indeterminate writes below).
 `Compact` rebuilds segments from live vectors without changing semantic IDs.
 
@@ -689,7 +695,7 @@ and the applied field and query type weights.
 ## Persistence
 
 Lexical and semantic search use separate persistence APIs. Use `pkg/fts/persistence`
-for `pkg/fts` snapshots and sealed segments, and `pkg/semantic/persistence` for
+for `pkg/fts` snapshots and sealed segments, and `pkg/semantic/index` for
 immutable semantic generations.
 
 ### Lexical Persistence
@@ -787,7 +793,7 @@ if err := svc.Commit(ctx); err != nil {
 ```
 
 Creation writes an empty first generation and refuses to overwrite an existing
-`CURRENT` (`persistence.ErrGenerationExists`). On restart, open the saved
+`CURRENT` (`index.ErrGenerationExists`). On restart, open the saved
 pipeline with a matching client. A model mismatch fails before segment loading.
 
 ```go
@@ -805,12 +811,12 @@ fmt.Println(result.Hits)
 ```
 
 For [precomputed embeddings](examples/client-library/semantic/persist-precomputed-embeddings/main.go),
-use `persistence.Create(ctx, root, indexConfig, persistence.CreateOptions{})`
-or `persistence.Open(ctx, root, persistence.OpenOptions{})`. On success, use
+use `index.Create(ctx, root, indexConfig, index.CreateOptions{})`
+or `index.Open(ctx, root, index.OpenOptions{})`. On success, use
 `store.Index()` for mutations, `Commit(ctx)`, `Compact(ctx, opts)` and search.
 A raw root has no model pipeline and cannot be opened as a service. Supplying
 `CreateOptions.Pipeline` asserts the provenance of every row; raw writers must
-honor that contract. `persistence.Inspect(ctx, root, persistence.Limits{})`
+honor that contract. `index.Inspect(ctx, root, index.Limits{})`
 checks metadata without loading segments or confirming durability.
 
 #### Writes and recovery

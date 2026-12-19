@@ -6,13 +6,10 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 )
 
@@ -51,7 +48,7 @@ func main() {
 	generation = semanticService.Statistics().Storage.Generation
 	fmt.Printf("updated generation=%d\n", generation.ID)
 
-	info, err := semanticpersist.Inspect(ctx, root, semanticpersist.Limits{})
+	info, err := index.Inspect(ctx, root, index.Limits{})
 	must(err)
 	fmt.Printf(
 		"stored generation=%d dimensions=%d model=%s\n",
@@ -60,7 +57,7 @@ func main() {
 		info.Pipeline.Model.ID,
 	)
 
-	if _, err := service.New(ctx, embedder, config); !errors.Is(err, semanticpersist.ErrGenerationExists) {
+	if _, err := service.New(ctx, embedder, config); !errors.Is(err, index.ErrGenerationExists) {
 		panic("existing root not protected")
 	}
 	opts := service.OpenOptions{Path: root}
@@ -90,11 +87,11 @@ func main() {
 	if skip.Changed {
 		panic("expected policy skip")
 	}
-	_, err = semanticpersist.Prune(ctx, root, semanticpersist.PruneOptions{RetainGenerations: 2})
+	_, err = index.Prune(ctx, root, index.PruneOptions{RetainGenerations: 2})
 	must(err)
 	// An operator can roll back to the retained generation with writers stopped.
 	loaded = nil
-	must(semanticpersist.RestoreGeneration(ctx, root, semanticpersist.RestoreGenerationOptions{Generation: previous}))
+	must(index.RestoreGeneration(ctx, root, index.RestoreGenerationOptions{Generation: previous}))
 	loaded, err = service.Open(ctx, embedder, opts)
 	must(err)
 	if loaded.Statistics().Storage.Generation != previous {

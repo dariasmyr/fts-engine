@@ -11,25 +11,25 @@ import (
 
 func TestCommitAtSegmentLimitPreservesOtherGraphs(t *testing.T) {
 	store := &testPersistence{}
-	i := compactionTestIndex(t, 16, WithPersistence(store))
+	i := compactionTestIndex(t, 16, store)
 	ctx := t.Context()
-	old := i.View()
-	next := i.nextSegmentID
+	old := i.currentView()
+	next := i.state.nextSegmentID
 	addTestDocument(t, i, "new", testChunk("new", "a", 20, 1))
-	i.nextSegmentID = math.MaxUint64 - 1 // enough for pending but not the replacement
-	if err := i.Commit(ctx); !errors.Is(err, ErrSegmentIDExhausted) || i.View() != old || i.nextSegmentID != math.MaxUint64-1 {
+	i.state.nextSegmentID = math.MaxUint64 - 1 // enough for pending but not the replacement
+	if err := i.Commit(ctx); !errors.Is(err, ErrSegmentIDExhausted) || i.currentView() != old || i.state.nextSegmentID != math.MaxUint64-1 {
 		t.Fatalf("exhaustion: %v", err)
 	}
-	i.nextSegmentID = next
+	i.state.nextSegmentID = next
 	if store.calls != 16 {
 		t.Fatal("capacity failure attempted to save")
 	}
-	store.save = func(s Snapshot) error {
-		if len(s.Segments) != 16 || s.Revision.NextSegmentID != next+2 || s.Segments[0].ID != next+1 || s.Segments[15].ID != next || i.View() != old {
+	store.save = func(s indexSnapshot) error {
+		if len(s.Segments) != 16 || s.Revision.NextSegmentID != next+2 || s.Segments[0].ID != next+1 || s.Segments[15].ID != next || i.currentView() != old {
 			t.Fatal("wrong candidate topology or ID cursor")
 		}
 		for j := 1; j < 15; j++ {
-			if s.Segments[j].Index != old.segments[j+1].segment.index {
+			if s.Segments[j].Index.Identity() != old.segments[j+1].segment.index.Identity() {
 				t.Fatalf("rebuilt unchanged graph %d", j)
 			}
 		}
@@ -63,7 +63,7 @@ func TestCommitCombinedPressurePrefersStalePair(t *testing.T) {
 		}
 	}
 	addTestDocument(t, i, "new", testChunk("new", "a", 7, 1))
-	base := i.View()
+	base := i.currentView()
 	mustCommit(t, i)
 	if got := i.Statistics(); got.Segments != 3 || got.StaleVectors != 0 || got.LiveVectors != 7 || i.View().segments[0].segment != base.segments[0].segment {
 		t.Fatalf("combined pressure: %+v", got)
@@ -87,15 +87,15 @@ func TestCommitStalePressurePassLimit(t *testing.T) {
 				}
 				mustCommit(t, i)
 			}
-			next := i.nextSegmentID
+			next := i.state.nextSegmentID
 			for j := range tc.count {
 				if err := i.DeleteDocument(ctx, document.ID(fmt.Sprintf("%d/0", j))); err != nil {
 					t.Fatal(err)
 				}
 			}
 			mustCommit(t, i)
-			if s := i.Statistics(); s.Segments != tc.wantSegments || s.StaleVectors > 1 || s.LiveVectors != tc.count || i.nextSegmentID != next+SegmentID(tc.wantIDs) {
-				t.Fatalf("stats=%+v next=%d", s, i.nextSegmentID)
+			if s := i.Statistics(); s.Segments != tc.wantSegments || s.StaleVectors > 1 || s.LiveVectors != tc.count || i.state.nextSegmentID != next+SegmentID(tc.wantIDs) {
+				t.Fatalf("stats=%+v next=%d", s, i.state.nextSegmentID)
 			}
 		})
 	}

@@ -12,8 +12,7 @@ import (
 	"github.com/dariasmyr/fts-engine/demo/internal/config"
 	"github.com/dariasmyr/fts-engine/demo/internal/domain/models"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-
-	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 )
 
@@ -128,7 +127,7 @@ func TestPopulateSemanticDocumentsCheckpointsAndResumes(t *testing.T) {
 		t.Fatalf("generation = %d, want 3", checkpoint.ID)
 	}
 	cfg.Persistence.LoadOnStart = false
-	if _, err := newSemanticRuntime(t.Context(), log, cfg, client); !errors.Is(err, semanticpersist.ErrGenerationExists) {
+	if _, err := newSemanticRuntime(t.Context(), log, cfg, client); !errors.Is(err, index.ErrGenerationExists) {
 		t.Fatalf("create over existing root: %v", err)
 	}
 	cfg.Persistence.LoadOnStart = true
@@ -163,7 +162,7 @@ func TestPopulateSemanticDocumentsCheckpointsAndResumes(t *testing.T) {
 	}
 	// The first runtime still expects generation 3; generation 4 is on disk.
 	err = populateSemanticDocuments(t.Context(), log, runtimeState, documents)
-	if !errors.Is(err, semanticpersist.ErrStaleGeneration) {
+	if !errors.Is(err, index.ErrStaleGeneration) {
 		t.Fatalf("stale checkpoint: %v", err)
 	}
 	ids, err := runtimeState.service.DocumentIDs(t.Context())
@@ -173,7 +172,7 @@ func TestPopulateSemanticDocumentsCheckpointsAndResumes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "CURRENT"), []byte("broken"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := newSemanticRuntime(t.Context(), log, cfg, client); !errors.Is(err, semanticpersist.ErrCorrupt) {
+	if _, err := newSemanticRuntime(t.Context(), log, cfg, client); !errors.Is(err, index.ErrCorrupt) {
 		t.Fatalf("corrupt CURRENT: %v", err)
 	}
 }

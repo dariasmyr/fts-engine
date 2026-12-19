@@ -5,30 +5,28 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-
 	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
 	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
-
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
-// ValidateMetadata validates committed domain state without physical indexes.
+// validateMetadata validates committed domain state without physical indexes.
 // It reads but does not retain or modify the supplied metadata.
-func ValidateMetadata(ctx context.Context, metadata IndexMetadata) error {
-	_, err := scanSegments(ctx, metadata.Revision, len(metadata.Segments), func(i int) SegmentMetadata {
+func validateMetadata(ctx context.Context, metadata indexMetadata) error {
+	_, err := scanSegments(ctx, metadata.indexRevision, len(metadata.Segments), func(i int) segmentMetadata {
 		return metadata.Segments[i]
 	}, nil)
 	return err
 }
 
-// ValidateMetadataHeader checks committed metadata fields that do not require
+// validateMetadataHeader checks committed metadata fields that do not require
 // inspecting rows. It does not establish that the metadata can be restored.
-func ValidateMetadataHeader(metadata IndexMetadata) error {
-	return validateHeader(metadata.Revision, len(metadata.Segments))
+func validateMetadataHeader(metadata indexMetadata) error {
+	return validateHeader(metadata.indexRevision, len(metadata.Segments))
 }
 
-func validateHeader(header Revision, segments int) error {
+func validateHeader(header indexRevision, segments int) error {
 	if err := header.Config.ValidateCanonical(); err != nil {
 		return ErrInvalidConfig
 	}
@@ -41,9 +39,9 @@ func validateHeader(header Revision, segments int) error {
 	return nil
 }
 
-// segmentAt is called once per segment, outside the row scan. Restore can
+// segmentAt is called once per segment, outside the row scan. restore can
 // validate its paired segments directly without materializing another table.
-func scanSegments(ctx context.Context, metadata Revision, count int, segmentAt func(int) SegmentMetadata, locations *locationTable) (map[document.ID]documentVectors, error) {
+func scanSegments(ctx context.Context, metadata indexRevision, count int, segmentAt func(int) segmentMetadata, locations *locationTable) (map[document.ID]documentVectors, error) {
 	if ctx == nil {
 		return nil, vector.ErrNilContext
 	}

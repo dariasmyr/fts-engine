@@ -8,7 +8,6 @@ import (
 	"testing/synctest"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
@@ -22,25 +21,25 @@ func TestSnapshotRestoreRoundTripPreservesCommittedIndex(t *testing.T) {
 	addTestDocument(t, index, "doc-b", testChunk("doc-b", "b-1", 10, 1))
 	mustCommit(t, index)
 
-	snapshot, err := index.Snapshot(ctx)
+	snapshot, err := capture(ctx, index)
 	if err != nil {
-		t.Fatalf("Snapshot() error = %v", err)
+		t.Fatalf("indexSnapshot() error = %v", err)
 	}
 	if snapshot.Revision.IndexVersion != 2 || snapshot.Revision.MaxAllocatedVectorID != 3 || snapshot.Revision.NextSegmentID != 2 {
-		t.Fatalf("Snapshot() metadata = revision %d, max vector %d, next segment %d; want 2, 3, 2",
+		t.Fatalf("indexSnapshot() metadata = revision %d, max vector %d, next segment %d; want 2, 3, 2",
 			snapshot.Revision.IndexVersion, snapshot.Revision.MaxAllocatedVectorID, snapshot.Revision.NextSegmentID)
 	}
 	if snapshot.Revision.ID == (IndexID{}) {
-		t.Fatal("Snapshot() index ID is zero")
+		t.Fatal("indexSnapshot() index ID is zero")
 	}
 	if len(snapshot.Segments) != 1 || len(snapshot.Segments[0].Rows) != 3 {
-		t.Fatalf("Snapshot() segments = %d with rows %d, want 1 with 3 rows",
+		t.Fatalf("indexSnapshot() segments = %d with rows %d, want 1 with 3 rows",
 			len(snapshot.Segments), len(snapshot.Segments[0].Rows))
 	}
 
-	restored, err := Restore(ctx, snapshot)
+	restored, err := restore(ctx, snapshot)
 	if err != nil {
-		t.Fatalf("Restore() error = %v", err)
+		t.Fatalf("restore() error = %v", err)
 	}
 	assertStatistics(t, restored.Statistics(), Statistics{
 		Documents:            2,
@@ -54,9 +53,9 @@ func TestSnapshotRestoreRoundTripPreservesCommittedIndex(t *testing.T) {
 	addTestDocument(t, restored, "doc-c", testChunk("doc-c", "c-1", 20, 1))
 	mustCommit(t, restored)
 
-	continued, err := restored.Snapshot(ctx)
+	continued, err := capture(ctx, restored)
 	if err != nil {
-		t.Fatalf("Snapshot() after restore error = %v", err)
+		t.Fatalf("indexSnapshot() after restore error = %v", err)
 	}
 	if continued.Revision.IndexVersion != 3 || continued.Revision.MaxAllocatedVectorID != 4 || continued.Revision.NextSegmentID != 3 {
 		t.Fatalf("continued metadata = revision %d, max vector %d, next segment %d; want 3, 4, 3",
@@ -76,12 +75,12 @@ func TestSnapshotRestoreRoundTripPreservesCommittedIndex(t *testing.T) {
 func TestSnapshotMetadataProjectsSegmentsInOrder(t *testing.T) {
 	t.Parallel()
 	idx := compactionTestIndex(t, 3)
-	snapshot, err := idx.Snapshot(t.Context())
+	snapshot, err := capture(t.Context(), idx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	metadata := snapshot.Metadata()
-	if metadata.Revision != snapshot.Revision || len(metadata.Segments) != len(snapshot.Segments) {
+	if metadata.indexRevision != snapshot.Revision || len(metadata.Segments) != len(snapshot.Segments) {
 		t.Fatal("metadata projection changed the header or segment count")
 	}
 	for i, segment := range snapshot.Segments {
@@ -102,7 +101,7 @@ func TestSnapshotVersionAdvancesWithoutChangingSegment(t *testing.T) {
 	addTestDocument(t, idx, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 	addTestDocument(t, idx, "doc-b", testChunk("doc-b", "b-1", 1, 1))
 	mustCommit(t, idx)
-	before, err := idx.Snapshot(ctx)
+	before, err := capture(ctx, idx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +109,7 @@ func TestSnapshotVersionAdvancesWithoutChangingSegment(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustCommit(t, idx)
-	after, err := idx.Snapshot(ctx)
+	after, err := capture(ctx, idx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,11 +117,32 @@ func TestSnapshotVersionAdvancesWithoutChangingSegment(t *testing.T) {
 		t.Fatalf("index version after deletion = %d, want %d", after.Revision.IndexVersion, before.Revision.IndexVersion+1)
 	}
 	if len(after.Segments) != 1 || after.Segments[0].ID != before.Segments[0].ID ||
-		after.Segments[0].Index != before.Segments[0].Index {
+		after.Segments[0].Index.Identity() != before.Segments[0].Index.Identity() {
 		t.Fatal("deletion changed the physical segment")
 	}
 	if slices.Equal(after.Segments[0].LivenessWords, before.Segments[0].LivenessWords) {
 		t.Fatal("deletion did not change liveness")
+	}
+}
+
+func TestSnapshotAndRestoreOwnGraphHandles(t *testing.T) {
+	ctx := t.Context()
+	idx := compactionTestIndex(t, 2)
+	snapshot, err := capture(ctx, idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := restore(ctx, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := snapshot.Segments[0].Index.Identity()
+	*snapshot.Segments[0].Index = *snapshot.Segments[1].Index
+	for _, current := range []Index{idx, restored} {
+		got, err := capture(ctx, current)
+		if err != nil || got.Segments[0].Index.Identity() != first {
+			t.Errorf("replacing snapshot graph changed live segment: %v", err)
+		}
 	}
 }
 
@@ -133,11 +153,11 @@ func TestRestoreOwnsRowsAndLiveness(t *testing.T) {
 	index := newTestIndex(t)
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 	mustCommit(t, index)
-	snapshot, err := index.Snapshot(ctx)
+	snapshot, err := capture(ctx, index)
 	if err != nil {
 		t.Fatal(err)
 	}
-	restored, err := Restore(ctx, snapshot)
+	restored, err := restore(ctx, snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,11 +180,11 @@ func TestIndexSnapshotReturnsIndependentRowsAndLiveness(t *testing.T) {
 	mustCommit(t, index)
 	oldView := index.View()
 
-	first, err := index.Snapshot(ctx)
+	first, err := capture(ctx, index)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := index.Snapshot(ctx)
+	second, err := capture(ctx, index)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +216,7 @@ func TestIndexSnapshotReturnsIndependentRowsAndLiveness(t *testing.T) {
 		t.Fatalf("old view after next commit = %v, want [doc-a]", oldIDs)
 	}
 
-	next, err := index.Snapshot(ctx)
+	next, err := capture(ctx, index)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,8 +235,8 @@ func TestIndexSnapshotRejectsPendingMutations(t *testing.T) {
 	index := newTestIndex(t)
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 
-	if _, err := index.Snapshot(ctx); !errors.Is(err, ErrPendingMutations) {
-		t.Fatalf("Snapshot() error = %v, want %v", err, ErrPendingMutations)
+	if _, err := capture(ctx, index); !errors.Is(err, ErrPendingMutations) {
+		t.Fatalf("indexSnapshot() error = %v, want %v", err, ErrPendingMutations)
 	}
 	if _, err := index.Compact(ctx, CompactOptions{}); !errors.Is(err, ErrPendingMutations) {
 		t.Fatalf("Compact() error = %v, want %v", err, ErrPendingMutations)
@@ -231,12 +251,12 @@ func TestIndexSnapshotRejectsPendingMutations(t *testing.T) {
 	}
 
 	mustCommit(t, index)
-	snapshot, err := index.Snapshot(ctx)
+	snapshot, err := capture(ctx, index)
 	if err != nil {
-		t.Fatalf("Snapshot() after Commit error = %v", err)
+		t.Fatalf("indexSnapshot() after Commit error = %v", err)
 	}
 	if snapshot.Revision.IndexVersion != 1 || len(snapshot.Segments) != 1 {
-		t.Fatalf("Snapshot() after Commit = revision %d, segments %d; want 1, 1",
+		t.Fatalf("indexSnapshot() after Commit = revision %d, segments %d; want 1, 1",
 			snapshot.Revision.IndexVersion, len(snapshot.Segments))
 	}
 }
@@ -245,12 +265,12 @@ func TestCommitPassesPreparedRevisionToPersistence(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	var snapshot Snapshot
-	store := &testPersistence{save: func(metadata Snapshot) error {
+	var snapshot indexSnapshot
+	store := &testPersistence{save: func(metadata indexSnapshot) error {
 		snapshot = metadata
 		return nil
 	}}
-	index := newTestIndex(t, WithPersistence(store))
+	index := newTestIndex(t, store)
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 	err := index.Commit(ctx)
 	if err != nil {
@@ -266,8 +286,8 @@ func TestCommitPassesPreparedRevisionToPersistence(t *testing.T) {
 	if got := snapshot.Segments[0].Rows[0].Chunk.DocID; got != "doc-a" {
 		t.Fatalf("committed document = %q, want doc-a", got)
 	}
-	if _, err := index.Snapshot(ctx); err != nil {
-		t.Fatalf("Snapshot() after Commit error = %v", err)
+	if _, err := capture(ctx, index); err != nil {
+		t.Fatalf("indexSnapshot() after Commit error = %v", err)
 	}
 }
 
@@ -276,13 +296,13 @@ func TestCommitRejectedPreservesPending(t *testing.T) {
 
 	ctx := context.Background()
 	store := &testPersistence{}
-	index := newTestIndex(t, WithPersistence(store))
+	index := newTestIndex(t, store)
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 	rejected := errors.New("reject candidate")
-	old := index.View()
-	var revision Revision
+	old := index.currentView()
+	var revision indexRevision
 
-	store.save = func(snapshot Snapshot) error {
+	store.save = func(snapshot indexSnapshot) error {
 		revision = snapshot.Revision
 		if snapshot.Revision.IndexVersion != 1 || snapshot.Revision.MaxAllocatedVectorID != 1 ||
 			snapshot.Revision.NextSegmentID != 2 || len(snapshot.Segments) != 1 {
@@ -311,14 +331,14 @@ func TestCommitRejectedPreservesPending(t *testing.T) {
 	if err := index.Commit(ctx); !errors.Is(err, rejected) {
 		t.Fatalf("Commit() error = %v, want rejected candidate", err)
 	}
-	if _, err := index.Snapshot(ctx); !errors.Is(err, ErrPendingMutations) {
-		t.Fatalf("Snapshot() after rejection error = %v, want ErrPendingMutations", err)
+	if _, err := capture(ctx, index); !errors.Is(err, ErrPendingMutations) {
+		t.Fatalf("indexSnapshot() after rejection error = %v, want ErrPendingMutations", err)
 	}
 
-	if index.View() != old {
+	if index.currentView() != old {
 		t.Fatal("rejection replaced the committed view")
 	}
-	store.save = func(s Snapshot) error {
+	store.save = func(s indexSnapshot) error {
 		if s.Revision != revision {
 			t.Fatalf("retry revision = %+v, want %+v", s.Revision, revision)
 		}
@@ -334,12 +354,12 @@ func TestCommitSaveBlocksMutationButAllowsSearch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
 		store := &testPersistence{}
-		i := newTestIndex(t, WithPersistence(store))
+		i := newTestIndex(t, store)
 		addTestDocument(t, i, "old", testChunk("old", "a", 1, 1))
 		mustCommit(t, i)
 		addTestDocument(t, i, "new", testChunk("new", "b", 0, 1))
 		deleted := make(chan error, 1)
-		store.save = func(Snapshot) error {
+		store.save = func(indexSnapshot) error {
 			go func() { deleted <- i.DeleteDocument(ctx, "old") }()
 			synctest.Wait()
 			select {
@@ -365,11 +385,11 @@ func TestCommitSaveReceivesDetachedRowsAndLiveness(t *testing.T) {
 
 	ctx := context.Background()
 	store := &testPersistence{}
-	index := newTestIndex(t, WithPersistence(store))
+	index := newTestIndex(t, store)
 	oldView := index.View()
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 
-	store.save = func(snapshot Snapshot) error {
+	store.save = func(snapshot indexSnapshot) error {
 		snapshot.Segments[0].Rows[0].Chunk.DocID = "changed"
 		snapshot.Segments[0].LivenessWords[0] = 0
 		return nil
@@ -386,7 +406,7 @@ func TestCommitSaveReceivesDetachedRowsAndLiveness(t *testing.T) {
 		t.Fatalf("old view document IDs = %v, want empty", oldIDs)
 	}
 
-	next, err := index.Snapshot(ctx)
+	next, err := capture(ctx, index)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,8 +435,8 @@ func TestApplyCandidateRejectsBeforeSave(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &testPersistence{}
-			i := newTestIndex(t, WithPersistence(store))
-			old := i.View()
+			i := newTestIndex(t, store)
+			old := i.currentView()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			if err := i.acquireWriter(ctx); err != nil {
@@ -433,7 +453,7 @@ func TestApplyCandidateRejectsBeforeSave(t *testing.T) {
 				candidate.preconditions.segmentID++
 			}
 			err = i.applyCandidate(ctx, candidate)
-			if !errors.Is(err, tc.want) || i.View() != old || store.calls != 0 {
+			if !errors.Is(err, tc.want) || i.currentView() != old || store.calls != 0 {
 				t.Fatalf("publish error = %v, want %v and unchanged view", err, tc.want)
 			}
 		})
@@ -444,11 +464,11 @@ func TestCommitPublishesAfterAcceptedContextCancellation(t *testing.T) {
 	t.Parallel()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	store := &testPersistence{save: func(Snapshot) error {
+	store := &testPersistence{save: func(indexSnapshot) error {
 		cancel()
 		return nil
 	}}
-	index := newTestIndex(t, WithPersistence(store))
+	index := newTestIndex(t, store)
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 	err := index.Commit(ctx)
 	if err != nil {
@@ -462,7 +482,7 @@ func TestRestoreValidatesReferenceMetadata(t *testing.T) {
 	index := newTestIndex(t)
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 	mustCommit(t, index)
-	valid, err := index.Snapshot(ctx)
+	valid, err := capture(ctx, index)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -483,8 +503,8 @@ func TestRestoreValidatesReferenceMetadata(t *testing.T) {
 				snapshot := cloneTestSnapshot(valid)
 				snapshot.Segments[0].LivenessWords[0] = word
 				tc.edit(&snapshot.Segments[0].Rows[0].Chunk)
-				if _, err := Restore(ctx, snapshot); !errors.Is(err, tc.want) {
-					t.Errorf("Restore(liveness=%d) = %v, want %v", word, err, tc.want)
+				if _, err := restore(ctx, snapshot); !errors.Is(err, tc.want) {
+					t.Errorf("restore(liveness=%d) = %v, want %v", word, err, tc.want)
 				}
 			}
 		})
@@ -495,7 +515,7 @@ func TestRestoreValidatesBuildIdentity(t *testing.T) {
 	index := newTestIndex(t)
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 	mustCommit(t, index)
-	valid, err := index.Snapshot(t.Context())
+	valid, err := capture(t.Context(), index)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -519,8 +539,8 @@ func TestRestoreValidatesBuildIdentity(t *testing.T) {
 			if err := snapshot.Revision.Config.ValidateCanonical(); err != nil {
 				t.Fatalf("fixture config: %v", err)
 			}
-			if _, err := Restore(t.Context(), snapshot); !errors.Is(err, ErrInvalidSegment) {
-				t.Fatalf("Restore() = %v, want ErrInvalidSegment", err)
+			if _, err := restore(t.Context(), snapshot); !errors.Is(err, ErrInvalidSegment) {
+				t.Fatalf("restore() = %v, want ErrInvalidSegment", err)
 			}
 		})
 	}
@@ -532,60 +552,60 @@ func TestRestoreRejectsInvalidInputs(t *testing.T) {
 	index := newTestIndex(t)
 	addTestDocument(t, index, "doc-a", testChunk("doc-a", "a-1", 0, 1))
 	mustCommit(t, index)
-	valid, err := index.Snapshot(context.Background())
+	valid, err := capture(context.Background(), index)
 	if err != nil {
-		t.Fatalf("Snapshot() error = %v", err)
+		t.Fatalf("indexSnapshot() error = %v", err)
 	}
 
 	tests := []struct {
 		name    string
-		mutate  func(*Snapshot)
+		mutate  func(*indexSnapshot)
 		wantErr error
 	}{
 		{
 			name: "zero index ID",
-			mutate: func(snapshot *Snapshot) {
+			mutate: func(snapshot *indexSnapshot) {
 				snapshot.Revision.ID = IndexID{}
 			},
 			wantErr: ErrInternalState,
 		},
 		{
 			name: "zero next segment ID",
-			mutate: func(snapshot *Snapshot) {
+			mutate: func(snapshot *indexSnapshot) {
 				snapshot.Revision.NextSegmentID = 0
 			},
 			wantErr: ErrInternalState,
 		},
 		{
 			name: "allocated watermark below stored vector",
-			mutate: func(snapshot *Snapshot) {
+			mutate: func(snapshot *indexSnapshot) {
 				snapshot.Revision.MaxAllocatedVectorID = 0
 			},
 			wantErr: ErrInternalState,
 		},
 		{
 			name: "invalid liveness word count",
-			mutate: func(snapshot *Snapshot) {
+			mutate: func(snapshot *indexSnapshot) {
 				snapshot.Segments[0].LivenessWords = nil
 			},
 			wantErr: ErrInvalidSegment,
 		},
 		{
 			name: "missing graph",
-			mutate: func(snapshot *Snapshot) {
+			mutate: func(snapshot *indexSnapshot) {
 				snapshot.Segments[0].Index = nil
 			},
 			wantErr: ErrInvalidSegment,
 		},
 		{
 			name:    "empty segment pair",
-			mutate:  func(snapshot *Snapshot) { snapshot.Segments[0] = SegmentSnapshot{} },
+			mutate:  func(snapshot *indexSnapshot) { snapshot.Segments[0] = segmentSnapshot{} },
 			wantErr: ErrInvalidSegment,
 		},
 		{
 			name: "extra graph without metadata",
-			mutate: func(snapshot *Snapshot) {
-				snapshot.Segments = append(snapshot.Segments, SegmentSnapshot{Index: snapshot.Segments[0].Index})
+			mutate: func(snapshot *indexSnapshot) {
+				snapshot.Segments = append(snapshot.Segments, segmentSnapshot{Index: snapshot.Segments[0].Index})
 			},
 			wantErr: ErrInvalidSegment,
 		},
@@ -597,8 +617,8 @@ func TestRestoreRejectsInvalidInputs(t *testing.T) {
 
 			snapshot := cloneTestSnapshot(valid)
 			tt.mutate(&snapshot)
-			if _, err := Restore(context.Background(), snapshot); !errors.Is(err, tt.wantErr) {
-				t.Fatalf("Restore() error = %v, want %v", err, tt.wantErr)
+			if _, err := restore(context.Background(), snapshot); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("restore() error = %v, want %v", err, tt.wantErr)
 			}
 		})
 	}
@@ -612,7 +632,7 @@ func TestRestoreRejectsCrossSegmentInvariantViolations(t *testing.T) {
 	mustCommit(t, multiSegment)
 	addTestDocument(t, multiSegment, "doc-b", testChunk("doc-b", "b-1", 1, 1))
 	mustCommit(t, multiSegment)
-	multiSegmentSnapshot, err := multiSegment.Snapshot(context.Background())
+	multiSegmentSnapshot, err := capture(context.Background(), multiSegment)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -626,7 +646,7 @@ func TestRestoreRejectsCrossSegmentInvariantViolations(t *testing.T) {
 		testChunk("doc-a", "a-2", 1, 1),
 	)
 	mustCommit(t, multiChunk)
-	multiChunkSnapshot, err := multiChunk.Snapshot(context.Background())
+	multiChunkSnapshot, err := capture(context.Background(), multiChunk)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -642,23 +662,23 @@ func TestRestoreRejectsCrossSegmentInvariantViolations(t *testing.T) {
 	mustCommit(t, staleRows)
 	replaceTestDocument(t, staleRows, "doc-a", testChunk("doc-a", "new-1", 2, 1))
 	mustCommit(t, staleRows)
-	staleSnapshot, err := staleRows.Snapshot(context.Background())
+	staleSnapshot, err := capture(context.Background(), staleRows)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	tests := []struct {
 		name string
-		base Snapshot
+		base indexSnapshot
 
-		mutate func(*Snapshot)
+		mutate func(*indexSnapshot)
 		want   error
 	}{
 		{
 			name: "duplicate segment ID",
 			base: multiSegmentSnapshot,
 
-			mutate: func(snapshot *Snapshot) {
+			mutate: func(snapshot *indexSnapshot) {
 				snapshot.Segments[1].ID = snapshot.Segments[0].ID
 			},
 			want: ErrInvalidSegment,
@@ -667,7 +687,7 @@ func TestRestoreRejectsCrossSegmentInvariantViolations(t *testing.T) {
 			name: "global vector order includes stale rows",
 			base: staleSnapshot,
 
-			mutate: func(snapshot *Snapshot) {
+			mutate: func(snapshot *indexSnapshot) {
 				snapshot.Segments[1].Rows[0].VectorID = snapshot.Segments[0].Rows[1].VectorID
 			},
 			want: ErrInvalidSegment,
@@ -676,7 +696,7 @@ func TestRestoreRejectsCrossSegmentInvariantViolations(t *testing.T) {
 			name: "local vector order within segment",
 			base: multiChunkSnapshot,
 
-			mutate: func(snapshot *Snapshot) {
+			mutate: func(snapshot *indexSnapshot) {
 				snapshot.Segments[0].Rows[1].VectorID = snapshot.Segments[0].Rows[0].VectorID
 			},
 			want: ErrInvalidSegment,
@@ -685,7 +705,7 @@ func TestRestoreRejectsCrossSegmentInvariantViolations(t *testing.T) {
 			name: "physical row count differs from index",
 			base: multiChunkSnapshot,
 
-			mutate: func(snapshot *Snapshot) {
+			mutate: func(snapshot *indexSnapshot) {
 				snapshot.Segments[0].Rows = snapshot.Segments[0].Rows[:1]
 			},
 			want: ErrInvalidSegment,
@@ -694,7 +714,7 @@ func TestRestoreRejectsCrossSegmentInvariantViolations(t *testing.T) {
 			name: "live document spans segments",
 			base: multiSegmentSnapshot,
 
-			mutate: func(snapshot *Snapshot) {
+			mutate: func(snapshot *indexSnapshot) {
 				snapshot.Segments[1].Rows[0].Chunk.DocID = snapshot.Segments[0].Rows[0].Chunk.DocID
 			},
 			want: ErrInvalidSegment,
@@ -703,7 +723,7 @@ func TestRestoreRejectsCrossSegmentInvariantViolations(t *testing.T) {
 			name: "duplicate live chunk across segments",
 			base: multiSegmentSnapshot,
 
-			mutate: func(snapshot *Snapshot) {
+			mutate: func(snapshot *indexSnapshot) {
 				snapshot.Segments[1].Rows[0].Chunk = snapshot.Segments[0].Rows[0].Chunk
 			},
 			want: ErrInvalidSegment,
@@ -712,7 +732,7 @@ func TestRestoreRejectsCrossSegmentInvariantViolations(t *testing.T) {
 			name: "non-contiguous document vector IDs",
 			base: multiChunkSnapshot,
 
-			mutate: func(snapshot *Snapshot) {
+			mutate: func(snapshot *indexSnapshot) {
 				snapshot.Segments[0].Rows[1].VectorID++
 				snapshot.Revision.MaxAllocatedVectorID++
 			},
@@ -722,7 +742,7 @@ func TestRestoreRejectsCrossSegmentInvariantViolations(t *testing.T) {
 			name: "next segment watermark not above stored ID",
 			base: multiSegmentSnapshot,
 
-			mutate: func(snapshot *Snapshot) {
+			mutate: func(snapshot *indexSnapshot) {
 				snapshot.Revision.NextSegmentID = snapshot.Segments[1].ID
 			},
 			want: ErrInternalState,
@@ -731,7 +751,7 @@ func TestRestoreRejectsCrossSegmentInvariantViolations(t *testing.T) {
 			name: "invalid stale row metadata",
 			base: staleSnapshot,
 
-			mutate: func(snapshot *Snapshot) {
+			mutate: func(snapshot *indexSnapshot) {
 				snapshot.Segments[0].Rows[0].Chunk.ID = ""
 			},
 			want: ErrInvalidSegment,
@@ -740,7 +760,7 @@ func TestRestoreRejectsCrossSegmentInvariantViolations(t *testing.T) {
 			name: "duplicate stale chunks within segment",
 			base: staleSnapshot,
 
-			mutate: func(snapshot *Snapshot) {
+			mutate: func(snapshot *indexSnapshot) {
 				snapshot.Segments[0].Rows[1].Chunk.ID = snapshot.Segments[0].Rows[0].Chunk.ID
 			},
 			want: ErrInvalidSegment,
@@ -751,14 +771,14 @@ func TestRestoreRejectsCrossSegmentInvariantViolations(t *testing.T) {
 			t.Parallel()
 			snapshot := cloneTestSnapshot(tt.base)
 			tt.mutate(&snapshot)
-			if _, err := Restore(context.Background(), snapshot); !errors.Is(err, tt.want) {
-				t.Fatalf("Restore() error = %v, want %v", err, tt.want)
+			if _, err := restore(context.Background(), snapshot); !errors.Is(err, tt.want) {
+				t.Fatalf("restore() error = %v, want %v", err, tt.want)
 			}
 		})
 	}
 }
 
-func cloneTestSnapshot(snapshot Snapshot) Snapshot {
+func cloneTestSnapshot(snapshot indexSnapshot) indexSnapshot {
 	snapshot.Segments = slices.Clone(snapshot.Segments)
 	for i := range snapshot.Segments {
 		segment := &snapshot.Segments[i]
@@ -768,7 +788,7 @@ func cloneTestSnapshot(snapshot Snapshot) Snapshot {
 	return snapshot
 }
 
-func newTestIndex(t *testing.T, opts ...Option) *Index {
+func newTestIndex(t *testing.T, writers ...storageWriter) Index {
 	t.Helper()
 
 	index, err := New(Config{
@@ -781,9 +801,12 @@ func newTestIndex(t *testing.T, opts ...Option) *Index {
 			Search:         SearchLimits{MaxResults: 4, MaxCandidateChunks: 16, MaxChunksPerResult: 2},
 			SearchDefaults: hnsw.SearchConfig{EfSearch: 8, VisitLimit: 32},
 		},
-	}, opts...)
+	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
+	}
+	if len(writers) != 0 {
+		index.state.persistence = writers[0]
 	}
 	return index
 }
@@ -801,21 +824,21 @@ func testChunk(docID document.ID, chunkID ChunkID, values ...float32) ChunkEmbed
 	}
 }
 
-func addTestDocument(t *testing.T, index *Index, docID document.ID, chunks ...ChunkEmbedding) {
+func addTestDocument(t *testing.T, index Index, docID document.ID, chunks ...ChunkEmbedding) {
 	t.Helper()
 	if err := index.AddDocument(context.Background(), docID, chunks); err != nil {
 		t.Fatalf("Add(%q) error = %v", docID, err)
 	}
 }
 
-func replaceTestDocument(t *testing.T, index *Index, docID document.ID, chunks ...ChunkEmbedding) {
+func replaceTestDocument(t *testing.T, index Index, docID document.ID, chunks ...ChunkEmbedding) {
 	t.Helper()
 	if err := index.ReplaceDocument(context.Background(), docID, chunks); err != nil {
 		t.Fatalf("Replace(%q) error = %v", docID, err)
 	}
 }
 
-func mustCommit(t *testing.T, index *Index) {
+func mustCommit(t *testing.T, index Index) {
 	t.Helper()
 	if err := index.Commit(context.Background()); err != nil {
 		t.Fatalf("Commit() error = %v", err)
@@ -829,7 +852,7 @@ func assertStatistics(t *testing.T, got, expected Statistics) {
 	}
 }
 
-func assertNearestDocument(t *testing.T, index *Index, query []float32, expected document.ID) {
+func assertNearestDocument(t *testing.T, index Index, query []float32, expected document.ID) {
 	t.Helper()
 	result, err := index.Search(
 		context.Background(),

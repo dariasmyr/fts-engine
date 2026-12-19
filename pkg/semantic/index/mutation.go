@@ -27,7 +27,7 @@ func (p *pendingBatch) reset() {
 }
 
 type pendingVector struct {
-	row    VectorRow
+	row    vectorRow
 	vector vector.Vector
 }
 
@@ -50,7 +50,7 @@ func (v documentVectors) vectorID(index int) VectorID {
 // AddDocument validates, copies, prepares, and stages one document's raw chunk
 // embeddings in memory. It never retains caller-owned embedding buffers and is
 // invisible to search until Commit. It performs no persistence I/O.
-func (i *Index) AddDocument(ctx context.Context, docID document.ID, batch []ChunkEmbedding) error {
+func (i Index) AddDocument(ctx context.Context, docID document.ID, batch []ChunkEmbedding) error {
 	chunks, err := i.prepareBatch(ctx, docID, batch)
 	if err != nil {
 		return err
@@ -66,7 +66,7 @@ func (i *Index) AddDocument(ctx context.Context, docID document.ID, batch []Chun
 
 // ReplaceDocument stages an in-memory replacement for the current document
 // version. It performs no persistence I/O.
-func (i *Index) ReplaceDocument(ctx context.Context, docID document.ID, batch []ChunkEmbedding) error {
+func (i Index) ReplaceDocument(ctx context.Context, docID document.ID, batch []ChunkEmbedding) error {
 	chunks, err := i.prepareBatch(ctx, docID, batch)
 	if err != nil {
 		return err
@@ -82,7 +82,7 @@ func (i *Index) ReplaceDocument(ctx context.Context, docID document.ID, batch []
 
 // DeleteDocument stages an in-memory deletion. The committed view is unchanged
 // until Commit. It performs no persistence I/O.
-func (i *Index) DeleteDocument(ctx context.Context, docID document.ID) error {
+func (i Index) DeleteDocument(ctx context.Context, docID document.ID) error {
 	if ctx == nil {
 		return vector.ErrNilContext
 	}
@@ -106,14 +106,17 @@ type chunkValue struct {
 	vector vector.Vector
 }
 
-func (i *Index) prepareBatch(ctx context.Context, docID document.ID, batch []ChunkEmbedding) ([]chunkValue, error) {
+func (i Index) prepareBatch(ctx context.Context, docID document.ID, batch []ChunkEmbedding) ([]chunkValue, error) {
+	if i.state == nil {
+		return nil, ErrInvalidConfig
+	}
 	if ctx == nil {
 		return nil, vector.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if len(batch) == 0 || len(batch) > i.config.Operational.Ingestion.MaxChunksPerDocument {
+	if len(batch) == 0 || len(batch) > i.state.config.Operational.Ingestion.MaxChunksPerDocument {
 		return nil, ErrInvalidBatch
 	}
 	if docID == "" {
@@ -138,7 +141,7 @@ func (i *Index) prepareBatch(ctx context.Context, docID document.ID, batch []Chu
 			return nil, ErrInvalidBatch
 		}
 		seenChunks[item.Ref.ID] = struct{}{}
-		value, err := i.spec.Prepare(item.Embedding)
+		value, err := i.state.spec.Prepare(item.Embedding)
 		if err != nil {
 			return nil, err
 		}
@@ -149,7 +152,7 @@ func (i *Index) prepareBatch(ctx context.Context, docID document.ID, batch []Chu
 
 // applyMutation serializes a document mutation with commits and compaction.
 // It runs apply with indexFieldsMu held.
-func (i *Index) applyMutation(ctx context.Context, apply func() error) error {
+func (i Index) applyMutation(ctx context.Context, apply func() error) error {
 	if err := i.acquireWriter(ctx); err != nil {
 		return err
 	}
@@ -157,32 +160,32 @@ func (i *Index) applyMutation(ctx context.Context, apply func() error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	i.indexFieldsMu.Lock()
-	defer i.indexFieldsMu.Unlock()
+	i.state.indexFieldsMu.Lock()
+	defer i.state.indexFieldsMu.Unlock()
 	return apply()
 }
 
-func (i *Index) addDocument(docID document.ID, chunks []chunkValue) error {
-	if _, exists := i.documents[docID]; exists {
+func (i Index) addDocument(docID document.ID, chunks []chunkValue) error {
+	if _, exists := i.state.documents[docID]; exists {
 		return ErrDocumentExists
 	}
 	return i.replaceVersion(docID, chunks, documentVectors{})
 }
 
-func (i *Index) replaceDocument(docID document.ID, chunks []chunkValue) error {
-	old, exists := i.documents[docID]
+func (i Index) replaceDocument(docID document.ID, chunks []chunkValue) error {
+	old, exists := i.state.documents[docID]
 	if !exists {
 		return ErrDocumentNotFound
 	}
 	return i.replaceVersion(docID, chunks, old)
 }
 
-func (i *Index) deleteDocument(docID document.ID) error {
-	current, exists := i.documents[docID]
+func (i Index) deleteDocument(docID document.ID) error {
+	current, exists := i.state.documents[docID]
 	if !exists {
 		return ErrDocumentNotFound
 	}
-	if i.version == IndexVersion(math.MaxUint64) {
+	if i.state.version == IndexVersion(math.MaxUint64) {
 		return ErrRevisionExhausted
 	}
 
@@ -190,19 +193,19 @@ func (i *Index) deleteDocument(docID document.ID) error {
 	if err != nil {
 		return err
 	}
-	delete(i.documents, docID)
-	i.liveVectorCount -= current.count
-	i.pending.removals = append(i.pending.removals, publishedIDs...)
-	i.version++
+	delete(i.state.documents, docID)
+	i.state.liveVectorCount -= current.count
+	i.state.pending.removals = append(i.state.pending.removals, publishedIDs...)
+	i.state.version++
 	return nil
 }
 
-func (i *Index) replaceVersion(docID document.ID, chunks []chunkValue, old documentVectors) error {
-	nextLiveCount := i.liveVectorCount - old.count + len(chunks)
-	if nextLiveCount > i.config.Operational.Capacity.MaxLiveVectors {
+func (i Index) replaceVersion(docID document.ID, chunks []chunkValue, old documentVectors) error {
+	nextLiveCount := i.state.liveVectorCount - old.count + len(chunks)
+	if nextLiveCount > i.state.config.Operational.Capacity.MaxLiveVectors {
 		return ErrCapacityExceeded
 	}
-	if i.version == IndexVersion(math.MaxUint64) {
+	if i.state.version == IndexVersion(math.MaxUint64) {
 		return ErrRevisionExhausted
 	}
 
@@ -217,30 +220,30 @@ func (i *Index) replaceVersion(docID document.ID, chunks []chunkValue, old docum
 
 	for n, item := range chunks {
 		id := version.vectorID(n)
-		i.pending.additions = append(i.pending.additions, pendingVector{
-			row:    VectorRow{VectorID: id, Chunk: item.ref},
+		i.state.pending.additions = append(i.state.pending.additions, pendingVector{
+			row:    vectorRow{VectorID: id, Chunk: item.ref},
 			vector: item.vector,
 		})
 	}
 
-	i.documents[docID] = version
-	i.pending.removals = append(i.pending.removals, publishedOldIDs...)
-	i.liveVectorCount = nextLiveCount
-	i.maxAllocatedVectorID = version.vectorID(version.count - 1)
-	i.version++
+	i.state.documents[docID] = version
+	i.state.pending.removals = append(i.state.pending.removals, publishedOldIDs...)
+	i.state.liveVectorCount = nextLiveCount
+	i.state.maxAllocatedVectorID = version.vectorID(version.count - 1)
+	i.state.version++
 	return nil
 }
 
 // supersede removes an unpublished document version from pending additions.
 // For a committed version it returns IDs that must be marked stale on Commit.
-func (i *Index) supersede(version documentVectors) ([]VectorID, error) {
+func (i Index) supersede(version documentVectors) ([]VectorID, error) {
 	if version.count == 0 {
 		return nil, nil
 	}
 
-	_, published := i.locations.get(version.first)
+	_, published := i.state.locations.get(version.first)
 	for n := 1; n < version.count; n++ {
-		_, currentPublished := i.locations.get(version.vectorID(n))
+		_, currentPublished := i.state.locations.get(version.vectorID(n))
 		if currentPublished != published {
 			return nil, ErrInternalState
 		}
@@ -253,7 +256,7 @@ func (i *Index) supersede(version documentVectors) ([]VectorID, error) {
 		return ids, nil
 	}
 
-	additions := i.pending.additions
+	additions := i.state.pending.additions
 	start := sort.Search(len(additions), func(n int) bool {
 		return additions[n].row.VectorID >= version.first
 	})
@@ -268,15 +271,15 @@ func (i *Index) supersede(version documentVectors) ([]VectorID, error) {
 	}
 	copy(additions[start:], additions[end:])
 	clear(additions[len(additions)-version.count:])
-	i.pending.additions = additions[:len(additions)-version.count]
+	i.state.pending.additions = additions[:len(additions)-version.count]
 	return nil, nil
 }
 
-func (i *Index) allocateDocumentVectors(count int) (documentVectors, error) {
-	if count <= 0 || uint64(count) > math.MaxUint64-uint64(i.maxAllocatedVectorID) {
+func (i Index) allocateDocumentVectors(count int) (documentVectors, error) {
+	if count <= 0 || uint64(count) > math.MaxUint64-uint64(i.state.maxAllocatedVectorID) {
 		return documentVectors{}, ErrVectorIDExhausted
 	}
-	first := i.maxAllocatedVectorID + 1
+	first := i.state.maxAllocatedVectorID + 1
 	if first == 0 {
 		return documentVectors{}, ErrVectorIDExhausted
 	}

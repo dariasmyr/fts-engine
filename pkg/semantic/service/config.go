@@ -5,9 +5,7 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
 )
 
 const (
@@ -21,7 +19,7 @@ const (
 // Config combines an Index contract with its model-backed pipeline contract.
 type Config struct {
 	Index    index.Config
-	Pipeline encoding.PipelineContract
+	Pipeline index.PipelineContract
 	// Persistence is nil for a memory-only service.
 	Persistence *PersistenceConfig
 }
@@ -29,7 +27,7 @@ type Config struct {
 // PersistenceConfig controls creation of a new storage root. Neither field is persisted.
 type PersistenceConfig struct {
 	Path   string
-	Limits persistence.Limits
+	Limits index.Limits
 }
 
 // DefaultConfig returns the canonical defaults for model.
@@ -53,14 +51,14 @@ func DefaultConfig(model embedding.Model) (Config, error) {
 				},
 			},
 		},
-		Pipeline: encoding.PipelineContract{
+		Pipeline: index.PipelineContract{
 			Model: model,
 			Chunking: chunk.Config{
 				TargetBytes:  targetBytes,
 				MaxBytes:     maxChunkBytes,
 				OverlapBytes: min(targetBytes-1, maxChunkBytes/8),
 			},
-			EncodingBehaviorVersion: encoding.CurrentEncodingBehaviorVersion,
+			EncodingBehaviorVersion: index.CurrentEncodingBehaviorVersion,
 		},
 	}
 	return c.normalized()
@@ -79,7 +77,7 @@ func (c Config) normalized() (Config, error) {
 	}
 	c.Index = indexConfig
 	pipeline, err := c.Pipeline.NormalizeForNew(indexConfig)
-	if errors.Is(err, encoding.ErrUnsupportedEncodingBehavior) {
+	if errors.Is(err, index.ErrUnsupportedEncodingBehavior) {
 		return Config{}, ErrUnsupportedEncodingBehavior
 	}
 	if err != nil {

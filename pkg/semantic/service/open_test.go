@@ -8,13 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
@@ -29,7 +26,7 @@ func TestServiceOpenRejectsInvalidArguments(t *testing.T) {
 		want   error
 	}{
 		{name: "nil context", root: t.TempDir(), client: client, want: vector.ErrNilContext},
-		{name: "empty root", ctx: t.Context(), client: client, want: semanticpersist.ErrCorrupt},
+		{name: "empty root", ctx: t.Context(), client: client, want: index.ErrCorrupt},
 
 		{name: "invalid client model", ctx: t.Context(), root: t.TempDir(), client: invalidPersistenceClient{}, want: service.ErrModelServiceUnavailable},
 	}
@@ -60,7 +57,7 @@ func TestServiceCompactRestoresModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var gen semanticpersist.Generation
+	var gen index.Generation
 	for _, id := range []string{"alpha", "beta"} {
 		if err := svc.AddDocument(ctx, testDocument(id, id)); err != nil {
 			t.Fatal(err)
@@ -130,7 +127,7 @@ func TestServiceOpenRestoresSavedConfig(t *testing.T) {
 	if loaded == nil {
 		t.Fatal("Open() returned nil service")
 	}
-	loadedConfig, err := semanticpersist.Inspect(ctx, root, semanticpersist.Limits{})
+	loadedConfig, err := index.Inspect(ctx, root, index.Limits{})
 	if err != nil || loadedConfig.Pipeline != config.Pipeline || loadedConfig.IndexConfig != config.Index {
 		t.Fatalf("loaded config = %+v, want saved %+v", loadedConfig, config)
 	}
@@ -168,21 +165,18 @@ func TestServiceOpenRoundTripsUnicodeMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := semanticpersist.Open(ctx, root, semanticpersist.OpenOptions{})
+	raw, err := index.Open(ctx, root, index.OpenOptions{})
 	if err != nil || raw.Status().Generation != loaded.Statistics().Storage.Generation {
 		t.Fatal(err)
 	}
-	indexMetadata, err := raw.Index().Snapshot(ctx)
-	if err != nil {
-		t.Fatal(err)
+	if stats := raw.Index().Statistics(); stats.Segments != 1 || stats.PhysicalVectors != 1 {
+		t.Fatalf("unexpected stored state: %+v", stats)
 	}
-	if len(indexMetadata.Segments) != 1 {
-		t.Fatalf("loaded segments = %d, want 1", len(indexMetadata.Segments))
+	got, err := loaded.Search(ctx, "привет", service.SearchOptions{MaxResults: 1})
+	if err != nil || len(got.Hits) != 1 || len(got.Hits[0].Chunks) != 1 {
+		t.Fatalf("search after open: %+v, %v", got, err)
 	}
-	if len(indexMetadata.Segments[0].Rows) != 1 {
-		t.Fatalf("loaded rows = %d, want 1", len(indexMetadata.Segments[0].Rows))
-	}
-	ref := indexMetadata.Segments[0].Rows[0].Chunk
+	ref := got.Hits[0].Chunks[0].Ref
 	if ref.DocID != doc.ID || ref.Field != "заголовок" || ref.ID != "заголовок/chunk-000000" {
 		t.Fatalf("loaded ref = %+v", ref)
 	}
@@ -230,7 +224,7 @@ func TestServiceOpenChecksModelBeforeSegmentObjects(t *testing.T) {
 	if _, err := service.Open(ctx, persistentTestClient(t, "v2"), service.OpenOptions{Path: root}); !errors.Is(err, service.ErrModelServiceUnavailable) {
 		t.Fatalf("Open() mismatch error = %v, want service.ErrModelServiceUnavailable", err)
 	}
-	if _, err := service.Open(ctx, client, service.OpenOptions{Path: root}); !errors.Is(err, semanticpersist.ErrCorrupt) {
+	if _, err := service.Open(ctx, client, service.OpenOptions{Path: root}); !errors.Is(err, index.ErrCorrupt) {
 		t.Fatalf("Open() segment error = %v, want ErrCorrupt", err)
 	}
 }
@@ -271,7 +265,7 @@ func TestServiceOpenChecksMetadataBeforeModel(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := service.Open(ctx, persistentTestClient(t, "v2"), service.OpenOptions{Path: root}); !errors.Is(err, semanticpersist.ErrCorrupt) {
+	if _, err := service.Open(ctx, persistentTestClient(t, "v2"), service.OpenOptions{Path: root}); !errors.Is(err, index.ErrCorrupt) {
 		t.Fatalf("Open() error = %v, want ErrCorrupt", err)
 	}
 }
@@ -279,7 +273,7 @@ func TestServiceOpenChecksMetadataBeforeModel(t *testing.T) {
 func TestServiceOpenRejectsRawIndexGeneration(t *testing.T) {
 	client := persistentTestClient(t, "v1")
 	root := t.TempDir()
-	if _, err := semanticpersist.Create(t.Context(), root, persistentTestConfig(t, client).Index, semanticpersist.CreateOptions{}); err != nil {
+	if _, err := index.Create(t.Context(), root, persistentTestConfig(t, client).Index, index.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := service.Open(t.Context(), client, service.OpenOptions{Path: root}); !errors.Is(err, service.ErrModelServiceUnavailable) {
@@ -305,10 +299,10 @@ func TestServiceOpenPreservesCancellationAndPersistenceLimits(t *testing.T) {
 	if err := semanticService.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	limits := semanticpersist.DefaultLimits()
+	limits := index.DefaultLimits()
 	limits.MaxDimensions = 1
 	_, err = service.Open(t.Context(), client, service.OpenOptions{Path: root, Limits: limits})
-	if !errors.Is(err, semanticpersist.ErrLimitExceeded) {
+	if !errors.Is(err, index.ErrLimitExceeded) {
 		t.Fatalf("Open() limit error = %v, want ErrLimitExceeded", err)
 	}
 }

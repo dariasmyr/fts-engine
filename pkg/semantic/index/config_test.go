@@ -67,11 +67,11 @@ func TestIndexConfigNormalizeForNewProducesCanonicalFrozenPolicy(t *testing.T) {
 			want.Operational.SearchDefaults,
 		)
 	}
-	snapshot, err := index.Snapshot(context.Background())
+	snapshot, err := capture(context.Background(), index)
 	if err != nil {
 		t.Fatal(err)
 	}
-	restored, err := Restore(context.Background(), snapshot)
+	restored, err := restore(context.Background(), snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestRestoreRejectsNonCanonicalConfigBeforeSegmentData(t *testing.T) {
 	index := newTestIndex(t)
 	addTestDocument(t, index, "doc", testChunk("doc", "chunk", 1, 1))
 	mustCommit(t, index)
-	snapshot, err := index.Snapshot(context.Background())
+	snapshot, err := capture(context.Background(), index)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,8 +206,8 @@ func TestRestoreRejectsNonCanonicalConfigBeforeSegmentData(t *testing.T) {
 			candidate := cloneTestSnapshot(snapshot)
 			tt.mutate(&candidate.Revision.Config)
 			candidate.Segments[0].Index = nil
-			if _, err := Restore(context.Background(), candidate); !errors.Is(err, ErrInvalidConfig) {
-				t.Fatalf("Restore() error = %v, want ErrInvalidConfig before segment validation", err)
+			if _, err := restore(context.Background(), candidate); !errors.Is(err, ErrInvalidConfig) {
+				t.Fatalf("restore() error = %v, want ErrInvalidConfig before segment validation", err)
 			}
 		})
 	}

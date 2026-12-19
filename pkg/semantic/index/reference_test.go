@@ -27,10 +27,10 @@ func TestRefValidateMetadata(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			err := tt.ref.ValidateMetadata()
 			if tt.want == nil && err != nil {
-				t.Fatalf("ValidateMetadata() error = %v", err)
+				t.Fatalf("validateMetadata() error = %v", err)
 			}
 			if tt.want != nil && !errors.Is(err, tt.want) {
-				t.Fatalf("ValidateMetadata() error = %v, want %v", err, tt.want)
+				t.Fatalf("validateMetadata() error = %v, want %v", err, tt.want)
 			}
 		})
 	}

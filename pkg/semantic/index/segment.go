@@ -13,7 +13,7 @@ import (
 // segment binds the search graph to semantic rows in the same ordinal order.
 type segment struct {
 	id    SegmentID
-	rows  []VectorRow
+	rows  []vectorRow
 	index *hnsw.Index
 }
 
@@ -25,7 +25,7 @@ func buildSegment(
 	id SegmentID,
 	spec vector.Spec,
 	source vector.Matrix,
-	rows []VectorRow,
+	rows []vectorRow,
 	config hnsw.Config,
 ) (*segment, error) {
 	if ctx == nil {
@@ -56,9 +56,9 @@ func buildSegment(
 	}, nil
 }
 
-func (s *segment) rowAt(index int) (VectorRow, bool) {
+func (s *segment) rowAt(index int) (vectorRow, bool) {
 	if s == nil || index < 0 || index >= len(s.rows) {
-		return VectorRow{}, false
+		return vectorRow{}, false
 	}
 	return s.rows[index], true
 }
@@ -70,9 +70,9 @@ func (s *segment) len() int {
 	return s.index.Len()
 }
 
-// ValidateSegmentCompatibility checks the relationship between a physical
+// validateSegmentCompatibility checks the relationship between a physical
 // index and its semantic configuration and row count, without traversing either.
-func ValidateSegmentCompatibility(index *hnsw.Index, config Config, rowCount int) error {
+func validateSegmentCompatibility(index *hnsw.Index, config Config, rowCount int) error {
 	spec, err := vector.NewSpec(config.Dimensions)
 	if err != nil {
 		return ErrInvalidConfig

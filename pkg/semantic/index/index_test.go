@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-
 	"math"
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -95,7 +93,7 @@ func TestIndexRejectsMalformedUTF8MetadataWithoutMutation(t *testing.T) {
 			if after := index.Statistics(); after != before {
 				t.Fatalf("Statistics() changed from %+v to %+v", before, after)
 			}
-			if !index.pending.empty() {
+			if !index.state.pending.empty() {
 				t.Fatal("invalid metadata changed pending state")
 			}
 		})
@@ -162,9 +160,9 @@ func TestIndexDocumentLifecycleAndCompaction(t *testing.T) {
 	})
 	assertNearestDocument(t, index, []float32{20, 1}, "doc-a")
 
-	snapshot, err := index.Snapshot(ctx)
+	snapshot, err := capture(ctx, index)
 	if err != nil {
-		t.Fatalf("Snapshot() error = %v", err)
+		t.Fatalf("indexSnapshot() error = %v", err)
 	}
 	if len(snapshot.Segments) != 1 || len(snapshot.Segments[0].Rows) != 1 {
 		t.Fatalf("compacted state has %d segments and %d rows, want 1 and 1",

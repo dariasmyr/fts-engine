@@ -27,7 +27,7 @@ type ChunkEmbedding struct {
 	Embedding []float32
 }
 
-// ValidateMetadata verifies metadata that does not require source text.
+// validateMetadata verifies metadata that does not require source text.
 func (r Ref) ValidateMetadata() error {
 	if r.DocID == "" {
 		return ErrInvalidDocID

@@ -6,9 +6,7 @@ import (
 	"os"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
 )
 
 // This example persists a raw index.Index. The caller owns chunking and
@@ -19,7 +17,7 @@ func main() {
 	must(err)
 	defer os.RemoveAll(root)
 
-	store, err := semanticpersist.Create(ctx, root, index.Config{
+	store, err := index.Create(ctx, root, index.Config{
 		Dimensions: 2,
 
 		Operational: index.OperationalLimits{
@@ -27,7 +25,7 @@ func main() {
 			Ingestion: index.IngestionLimits{MaxChunksPerDocument: 10},
 			Search:    index.SearchLimits{MaxResults: 10, MaxCandidateChunks: 100, MaxChunksPerResult: 3},
 		},
-	}, semanticpersist.CreateOptions{})
+	}, index.CreateOptions{})
 	must(err)
 	idx := store.Index()
 	must(idx.AddDocument(ctx, "hotel", []index.ChunkEmbedding{
@@ -48,7 +46,7 @@ func main() {
 	must(err)
 	_, err = idx.Compact(ctx, index.CompactOptions{})
 	must(err)
-	loaded, err := semanticpersist.Open(ctx, root, semanticpersist.OpenOptions{})
+	loaded, err := index.Open(ctx, root, index.OpenOptions{})
 	must(err)
 	fmt.Printf("loaded generation=%d\n", loaded.Status().Generation.ID)
 

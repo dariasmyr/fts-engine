@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
@@ -125,8 +124,8 @@ func BenchmarkCompactionSelection(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
-	view, locations := idx.View(), idx.locations
-	nextID, config := idx.nextSegmentID, idx.config.hnswConfig()
+	view, locations := idx.currentView(), idx.state.locations
+	nextID, config := idx.state.nextSegmentID, idx.state.config.hnswConfig()
 	for _, tt := range []struct {
 		name string
 		ids  []SegmentID
@@ -152,7 +151,7 @@ func BenchmarkCompactionSelection(b *testing.B) {
 	}
 }
 
-func newBenchmarkIndex(tb testing.TB, maxLive, maxStale, maxSegments int) *Index {
+func newBenchmarkIndex(tb testing.TB, maxLive, maxStale, maxSegments int) Index {
 	tb.Helper()
 	index, err := New(benchmarkConfig(maxLive, maxStale, maxSegments))
 	if err != nil {
@@ -175,7 +174,7 @@ func benchmarkConfig(maxLive, maxStale, maxSegments int) Config {
 	}
 }
 
-func addBenchmarkDocuments(tb testing.TB, index *Index, start, count int) {
+func addBenchmarkDocuments(tb testing.TB, index Index, start, count int) {
 	tb.Helper()
 	for offset := range count {
 		n := start + offset

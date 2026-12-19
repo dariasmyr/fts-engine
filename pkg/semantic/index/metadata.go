@@ -14,25 +14,25 @@ type SegmentID uint64
 // IndexVersion identifies one logical content version of the entire index.
 type IndexVersion uint64
 
-// VectorRow connects an internal vector identity with the source chunk it
+// vectorRow connects an internal vector identity with the source chunk it
 // represents. Segments store these rows by local ordinal, so the ordinal
 // may change when segments are compacted while VectorID and Chunk remain the
 // same. For example, VectorID 42 can move from ordinal 5 to ordinal 0 without
 // changing which document chunk it represents.
-type VectorRow struct {
+type vectorRow struct {
 	VectorID VectorID
 	Chunk    Ref
 }
 
-// SegmentMetadata describes rows and liveness independently of the physical index.
-type SegmentMetadata struct {
+// segmentMetadata describes rows and liveness independently of the physical index.
+type segmentMetadata struct {
 	ID            SegmentID
-	Rows          []VectorRow
+	Rows          []vectorRow
 	LivenessWords []uint64
 }
 
-// Revision identifies a revision and its frozen configuration and ID watermarks.
-type Revision struct {
+// indexRevision identifies a revision and its frozen configuration and ID watermarks.
+type indexRevision struct {
 	ID                   IndexID
 	Config               Config
 	IndexVersion         IndexVersion
@@ -40,8 +40,8 @@ type Revision struct {
 	NextSegmentID        SegmentID
 }
 
-// IndexMetadata describes a revision without its physical indexes.
-type IndexMetadata struct {
-	Revision
-	Segments []SegmentMetadata
+// indexMetadata describes a revision without its physical indexes.
+type indexMetadata struct {
+	indexRevision
+	Segments []segmentMetadata
 }

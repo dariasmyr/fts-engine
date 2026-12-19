@@ -47,14 +47,17 @@ const (
 
 // SelectCompaction previews one maintenance pass on the current committed view.
 // Pending changes are ignored. Compact selects again under the mutation gate.
-func (i *Index) SelectCompaction(ctx context.Context, policy CompactionPolicy) (CompactionSelection, error) {
+func (i Index) SelectCompaction(ctx context.Context, policy CompactionPolicy) (CompactionSelection, error) {
+	if i.state == nil {
+		return CompactionSelection{}, ErrInvalidConfig
+	}
 	if ctx == nil {
 		return CompactionSelection{}, vector.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
 		return CompactionSelection{}, err
 	}
-	plan, err := selectCompaction(ctx, i.View(), policy)
+	plan, err := selectCompaction(ctx, i.currentView(), policy)
 	if err != nil {
 		return CompactionSelection{}, err
 	}

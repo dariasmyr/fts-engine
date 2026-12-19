@@ -61,7 +61,7 @@ If your application supplies its own embeddings or encoders:
 set. With a path it creates an empty first generation and refuses to overwrite
 an existing index. Resume with `service.Open` and the matching model. Custom
 `service.NewWithEncoders` is memory-only; store precomputed vectors through
-`persistence.Create` and `store.Index()` instead. Both paths use `Commit(ctx)`
+`index.Create` and `store.Index()` instead. Both paths use `Commit(ctx)`
 and `Compact(ctx, opts)`; no-op calls create no generation.
 
 The rollback example keeps two generations, stops using the old handles,

@@ -66,7 +66,7 @@ type searchRequest struct{ k, efSearch, candidateChunks, visitLimit int }
 
 // Search queries the current in-memory committed view. It performs no
 // persistence I/O.
-func (i *Index) Search(
+func (i Index) Search(
 	ctx context.Context,
 	queries [][]float32,
 	k int,
@@ -79,12 +79,15 @@ func (i *Index) Search(
 	if err := ctx.Err(); err != nil {
 		return DocumentSearchResult{}, err
 	}
-	return i.View().Search(ctx, queries, k, config)
+	return i.currentView().Search(ctx, queries, k, config)
 }
 
 // ValidateSearchRequest checks request-local search budgets without executing a search.
-func (i *Index) ValidateSearchRequest(ctx context.Context, k int, config QueryConfig) error {
-	_, err := resolveSearchRequest(ctx, k, config, i.config.Operational.Search, i.config.Operational.SearchDefaults)
+func (i Index) ValidateSearchRequest(ctx context.Context, k int, config QueryConfig) error {
+	if i.state == nil {
+		return ErrInvalidConfig
+	}
+	_, err := resolveSearchRequest(ctx, k, config, i.state.config.Operational.Search, i.state.config.Operational.SearchDefaults)
 	return err
 }
 
@@ -96,7 +99,7 @@ func (s *IndexView) Search(
 	k int,
 	config QueryConfig,
 ) (DocumentSearchResult, error) {
-	if s == nil {
+	if s == nil || s.spec.Dimensions() == 0 {
 		return DocumentSearchResult{}, ErrInvalidSegment
 	}
 	request, err := resolveSearchRequest(ctx, k, config, s.searchLimits, s.searchConfig)

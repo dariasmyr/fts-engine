@@ -10,11 +10,16 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
-// Index owns in-memory staged document mutations and one immutable committed view.
+// Index is a copyable handle. Copies share pending mutations, the committed
+// view and the binding to the same Store, if any. The zero value is invalid.
 // AddDocument, ReplaceDocument, and DeleteDocument only stage changes. Commit
 // builds an HNSW segment and makes all staged changes searchable atomically.
-// Search always uses RAM, including when a Persistence is bound.
+// Search always uses RAM, including when a Store is bound.
 type Index struct {
+	state *indexState
+}
+
+type indexState struct {
 	// writerGate serializes staging, commit, and compaction. It is a channel
 	// rather than sync.Mutex so callers can stop waiting through context.
 	writerGate    chan struct{}
@@ -23,7 +28,7 @@ type Index struct {
 	id          IndexID
 	config      Config
 	spec        vector.Spec
-	persistence Persistence
+	persistence storageWriter
 
 	// Mutable fields below are guarded by indexFieldsMu.
 	version IndexVersion
@@ -40,62 +45,58 @@ type Index struct {
 	nextSegmentID        SegmentID
 }
 
-// New constructs an empty semantic index, in memory by default.
-func New(config Config, opts ...Option) (*Index, error) {
-	persistence, err := resolvePersistence(opts)
+// New constructs an empty in-memory index. Use [Create] or [Open] for durable writes.
+func New(config Config) (Index, error) {
+	config, err := config.NormalizeForNew()
 	if err != nil {
-		return nil, err
-	}
-	config, err = config.NormalizeForNew()
-	if err != nil {
-		return nil, err
+		return Index{}, err
 	}
 	spec, err := vector.NewSpec(config.Dimensions)
 	if err != nil {
-		return nil, ErrInvalidConfig
-	}
-	hnswConfig := config.hnswConfig()
-
-	view, err := newIndexView(
-		context.Background(),
-		0,
-		nil,
-		spec,
-		config.Operational.Search,
-		hnswConfig.Search,
-	)
-	if err != nil {
-		return nil, err
+		return Index{}, ErrInvalidConfig
 	}
 	var id IndexID
 	if _, err := rand.Read(id[:]); err != nil {
-		return nil, fmt.Errorf("semantic: generate index ID: %w", err)
+		return Index{}, fmt.Errorf("semantic: generate index ID: %w", err)
 	}
-	return &Index{
-		persistence:   persistence,
-		writerGate:    make(chan struct{}, 1),
-		id:            id,
-		config:        config,
-		spec:          spec,
-		view:          view,
-		nextSegmentID: 1,
-		documents:     make(map[document.ID]documentVectors),
-		locations:     make(locationTable),
-	}, nil
+	return newCommittedIndex(context.Background(), indexRevision{ID: id, Config: config, NextSegmentID: 1},
+		spec, nil, make(map[document.ID]documentVectors), make(locationTable))
 }
 
 // Config returns the static vector index configuration.
-func (i *Index) Config() Config { return i.config }
+func (i Index) Config() Config {
+	if i.state == nil {
+		return Config{}
+	}
+	return i.state.config
+}
 
 // ID returns the immutable identity of the index lineage.
-func (i *Index) ID() IndexID { return i.id }
+func (i Index) ID() IndexID {
+	if i.state == nil {
+		return IndexID{}
+	}
+	return i.state.id
+}
 
-// View returns the current in-memory committed immutable view. Pending
-// mutations are intentionally not included.
-func (i *Index) View() *IndexView {
-	i.indexFieldsMu.RLock()
-	view := i.view
-	i.indexFieldsMu.RUnlock()
+// View returns a new handle to the current committed state, excluding pending mutations.
+func (i Index) View() *IndexView {
+	// Share immutable segments, but never expose the published view pointer.
+	current := i.currentView()
+	if current == nil {
+		return nil
+	}
+	view := *current
+	return &view
+}
+
+func (i Index) currentView() *IndexView {
+	if i.state == nil {
+		return nil
+	}
+	i.state.indexFieldsMu.RLock()
+	view := i.state.view
+	i.state.indexFieldsMu.RUnlock()
 	return view
 }
 
@@ -110,35 +111,41 @@ type Statistics struct {
 	MaxAllocatedVectorID VectorID
 }
 
-func (i *Index) committedPhysicalVectorCountLocked() int {
+func (i Index) committedPhysicalVectorCountLocked() int {
 	count := 0
-	if i.view != nil {
-		for _, view := range i.view.segments {
+	if i.state.view != nil {
+		for _, view := range i.state.view.segments {
 			count += view.segment.len()
 		}
 	}
 	return count
 }
 
-func (i *Index) Statistics() Statistics {
-	i.indexFieldsMu.RLock()
-	defer i.indexFieldsMu.RUnlock()
-	physical := i.committedPhysicalVectorCountLocked() + len(i.pending.additions)
+func (i Index) Statistics() Statistics {
+	if i.state == nil {
+		return Statistics{}
+	}
+	i.state.indexFieldsMu.RLock()
+	defer i.state.indexFieldsMu.RUnlock()
+	physical := i.committedPhysicalVectorCountLocked() + len(i.state.pending.additions)
 	segmentCount := 0
-	if i.view != nil {
-		segmentCount = len(i.view.segments)
+	if i.state.view != nil {
+		segmentCount = len(i.state.view.segments)
 	}
 	return Statistics{
-		Documents:            len(i.documents),
+		Documents:            len(i.state.documents),
 		Segments:             segmentCount,
 		PhysicalVectors:      physical,
-		LiveVectors:          i.liveVectorCount,
-		StaleVectors:         physical - i.liveVectorCount,
-		MaxAllocatedVectorID: i.maxAllocatedVectorID,
+		LiveVectors:          i.state.liveVectorCount,
+		StaleVectors:         physical - i.state.liveVectorCount,
+		MaxAllocatedVectorID: i.state.maxAllocatedVectorID,
 	}
 }
 
-func (i *Index) acquireWriter(ctx context.Context) error {
+func (i Index) acquireWriter(ctx context.Context) error {
+	if i.state == nil {
+		return ErrInvalidConfig
+	}
 	if ctx == nil {
 		return vector.ErrNilContext
 	}
@@ -146,13 +153,13 @@ func (i *Index) acquireWriter(ctx context.Context) error {
 		return err
 	}
 	select {
-	case i.writerGate <- struct{}{}:
+	case i.state.writerGate <- struct{}{}:
 		if err := ctx.Err(); err != nil {
 			i.releaseWriter()
 			return err
 		}
-		if i.persistence != nil {
-			if err := i.persistence.CheckWritable(); err != nil {
+		if i.state.persistence != nil {
+			if err := i.state.persistence.checkWritable(); err != nil {
 				i.releaseWriter()
 				return err
 			}
@@ -163,25 +170,28 @@ func (i *Index) acquireWriter(ctx context.Context) error {
 	}
 }
 
-func (i *Index) releaseWriter() { <-i.writerGate }
+func (i Index) releaseWriter() { <-i.state.writerGate }
 
 // CommittedStatistics returns searchable counts and whether a commit is
 // pending, including allocation-only changes. Both describe the same view.
-func (i *Index) CommittedStatistics() (Statistics, bool) {
-	i.indexFieldsMu.RLock()
-	defer i.indexFieldsMu.RUnlock()
+func (i Index) CommittedStatistics() (Statistics, bool) {
+	if i.state == nil {
+		return Statistics{}, false
+	}
+	i.state.indexFieldsMu.RLock()
+	defer i.state.indexFieldsMu.RUnlock()
 	physical := i.committedPhysicalVectorCountLocked()
 	return Statistics{
-		Documents:            i.committedDocuments,
-		Segments:             len(i.view.segments),
+		Documents:            i.state.committedDocuments,
+		Segments:             len(i.state.view.segments),
 		PhysicalVectors:      physical,
-		LiveVectors:          i.view.liveCount,
-		StaleVectors:         physical - i.view.liveCount,
-		MaxAllocatedVectorID: i.committedMaxVectorID,
+		LiveVectors:          i.state.view.liveCount,
+		StaleVectors:         physical - i.state.view.liveCount,
+		MaxAllocatedVectorID: i.state.committedMaxVectorID,
 	}, i.hasPendingChanges()
 }
 
 // The caller holds indexFieldsMu or the writer gate.
-func (i *Index) hasPendingChanges() bool {
-	return i.version != i.view.version || !i.pending.empty() || i.maxAllocatedVectorID != i.committedMaxVectorID
+func (i Index) hasPendingChanges() bool {
+	return i.state.version != i.state.view.version || !i.state.pending.empty() || i.state.maxAllocatedVectorID != i.state.committedMaxVectorID
 }

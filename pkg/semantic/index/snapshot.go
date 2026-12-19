@@ -6,27 +6,28 @@ import (
 	"slices"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
-// SegmentSnapshot pairs detached row and liveness metadata with its immutable physical index.
-type SegmentSnapshot struct {
-	SegmentMetadata
+// segmentSnapshot pairs detached metadata with a private handle to immutable graph and row data.
+type segmentSnapshot struct {
+	segmentMetadata
 	Index *hnsw.Index
 }
 
-// Snapshot represents a committed revision or a candidate awaiting publication.
-type Snapshot struct {
-	Revision  Revision
-	Segments  []SegmentSnapshot
+// indexSnapshot represents a committed revision or a candidate awaiting publication.
+type indexSnapshot struct {
+	Revision  indexRevision
+	Segments  []segmentSnapshot
 	additions []pendingVector
 }
 
 // AddedVectors yields canonical prepared vectors in increasing VectorID order, before any
 // quantization. Borrow them only during Save. Standalone snapshots and
 // compaction-only candidates have no additions.
-func (s Snapshot) AddedVectors() iter.Seq2[VectorID, vector.Vector] {
+func (s indexSnapshot) AddedVectors() iter.Seq2[VectorID, vector.Vector] {
 	return func(yield func(VectorID, vector.Vector) bool) {
 		for _, p := range s.additions {
 			if !yield(p.row.VectorID, p.vector) {
@@ -38,135 +39,141 @@ func (s Snapshot) AddedVectors() iter.Seq2[VectorID, vector.Vector] {
 
 // Metadata projects the snapshot for metadata-only codecs. The projection
 // shares row and liveness slices with the snapshot, never with the live index.
-func (s Snapshot) Metadata() IndexMetadata {
-	segments := make([]SegmentMetadata, len(s.Segments))
+func (s indexSnapshot) Metadata() indexMetadata {
+	segments := make([]segmentMetadata, len(s.Segments))
 	for i := range s.Segments {
-		segments[i] = s.Segments[i].SegmentMetadata
+		segments[i] = s.Segments[i].segmentMetadata
 	}
-	return IndexMetadata{Revision: s.Revision, Segments: segments}
+	return indexMetadata{indexRevision: s.Revision, Segments: segments}
 }
 
-func (i *Index) snapshotCandidate(
+func (i Index) snapshotCandidate(
 	ctx context.Context,
 	candidate stateCandidate,
-) (Snapshot, error) {
+) (indexSnapshot, error) {
 	preconditions := candidate.preconditions
-	revision := Revision{ID: i.id, Config: i.config, IndexVersion: preconditions.version,
+	revision := indexRevision{ID: i.state.id, Config: i.state.config, IndexVersion: preconditions.version,
 		MaxAllocatedVectorID: preconditions.maxAllocatedVectorID, NextSegmentID: candidate.nextSegmentID}
 	s, err := snapshotRevision(ctx, revision, candidate.view)
 	if err == nil && candidate.resetPending {
-		s.additions = i.pending.additions
+		s.additions = i.state.pending.additions
 	}
 	return s, err
 }
 
-// Snapshot returns the committed state, rejecting pending mutations. Physical
-// indexes are shared; rows and liveness are detached from the searchable view.
-func (i *Index) Snapshot(ctx context.Context) (Snapshot, error) {
+// capture returns the committed state, rejecting pending mutations. Only the
+// underlying graph and vector data are shared with the searchable view.
+func capture(ctx context.Context, i Index) (indexSnapshot, error) {
 	if ctx == nil {
-		return Snapshot{}, vector.ErrNilContext
+		return indexSnapshot{}, vector.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
-		return Snapshot{}, err
+		return indexSnapshot{}, err
 	}
-	i.indexFieldsMu.RLock()
+	i.state.indexFieldsMu.RLock()
 	if i.hasPendingChanges() {
-		i.indexFieldsMu.RUnlock()
-		return Snapshot{}, ErrPendingMutations
+		i.state.indexFieldsMu.RUnlock()
+		return indexSnapshot{}, ErrPendingMutations
 	}
 
-	view := i.view
-	revision := Revision{ID: i.id, Config: i.config, IndexVersion: i.version, MaxAllocatedVectorID: i.maxAllocatedVectorID, NextSegmentID: i.nextSegmentID}
-	i.indexFieldsMu.RUnlock()
+	view := i.state.view
+	revision := indexRevision{ID: i.state.id, Config: i.state.config, IndexVersion: i.state.version, MaxAllocatedVectorID: i.state.maxAllocatedVectorID, NextSegmentID: i.state.nextSegmentID}
+	i.state.indexFieldsMu.RUnlock()
 	return snapshotRevision(ctx, revision, view)
 }
 
 func snapshotRevision(
 	ctx context.Context,
-	revision Revision,
+	revision indexRevision,
 	view *IndexView,
-) (Snapshot, error) {
-	segments := make([]SegmentSnapshot, len(view.segments))
+) (indexSnapshot, error) {
+	segments := make([]segmentSnapshot, len(view.segments))
 	for n, item := range view.segments {
 		if n%16 == 0 {
 			if err := ctx.Err(); err != nil {
-				return Snapshot{}, err
+				return indexSnapshot{}, err
 			}
 		}
-		segments[n] = SegmentSnapshot{Index: item.segment.index, SegmentMetadata: SegmentMetadata{
+		handle := *item.segment.index
+		segments[n] = segmentSnapshot{Index: &handle, segmentMetadata: segmentMetadata{
 			ID:            item.segment.id,
-			Rows:          append([]VectorRow(nil), item.segment.rows...),
+			Rows:          append([]vectorRow(nil), item.segment.rows...),
 			LivenessWords: item.liveness.SnapshotWords(),
 		}}
 	}
 
-	return Snapshot{Revision: revision, Segments: segments}, nil
+	return indexSnapshot{Revision: revision, Segments: segments}, nil
 }
 
-// Restore reconstructs a writable index from a snapshot. It validates the
-// untrusted state, copies rows and liveness, and shares the immutable indexes.
-func Restore(ctx context.Context, snapshot Snapshot, opts ...Option) (*Index, error) {
+// restore reconstructs a writable index from a snapshot. It validates the
+// untrusted state and takes its own handles to the immutable graph and vector data.
+func restore(ctx context.Context, snapshot indexSnapshot) (Index, error) {
 	if ctx == nil {
-		return nil, vector.ErrNilContext
+		return Index{}, vector.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	persistence, err := resolvePersistence(opts)
-	if err != nil {
-		return nil, err
+		return Index{}, err
 	}
 	metadata := snapshot.Revision
 	locations := make(locationTable)
-	documents, err := scanSegments(ctx, metadata, len(snapshot.Segments), func(i int) SegmentMetadata {
-		return snapshot.Segments[i].SegmentMetadata
+	documents, err := scanSegments(ctx, metadata, len(snapshot.Segments), func(i int) segmentMetadata {
+		return snapshot.Segments[i].segmentMetadata
 	}, &locations)
 	if err != nil {
-		return nil, err
+		return Index{}, err
 	}
 	config := metadata.Config
 	spec, err := vector.NewSpec(config.Dimensions)
 	if err != nil {
-		return nil, ErrInvalidConfig
+		return Index{}, ErrInvalidConfig
 	}
 	views := make([]segmentView, len(snapshot.Segments))
 	for i, persisted := range snapshot.Segments {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return Index{}, err
 		}
-		index := persisted.Index
-		if err := ValidateSegmentCompatibility(index, config, len(persisted.Rows)); err != nil {
-			return nil, err
+		if err := validateSegmentCompatibility(persisted.Index, config, len(persisted.Rows)); err != nil {
+			return Index{}, err
 		}
 		liveness, err := ordinalset.FromWords(uint32(len(persisted.Rows)), persisted.LivenessWords)
 		if err != nil {
-			return nil, ErrInvalidSegment
+			return Index{}, ErrInvalidSegment
 		}
+		handle := *persisted.Index
 		views[i] = segmentView{
-			segment:  &segment{id: persisted.ID, rows: slices.Clone(persisted.Rows), index: index},
+			segment:  &segment{id: persisted.ID, rows: slices.Clone(persisted.Rows), index: &handle},
 			liveness: liveness,
 		}
 	}
 
-	hnswConfig := config.hnswConfig()
+	return newCommittedIndex(ctx, metadata, spec, views, documents, locations)
+}
 
+func newCommittedIndex(
+	ctx context.Context,
+	metadata indexRevision,
+	spec vector.Spec,
+	views []segmentView,
+	documents map[document.ID]documentVectors,
+	locations locationTable,
+) (Index, error) {
+	config := metadata.Config
 	view, err := newIndexView(
 		ctx,
 		metadata.IndexVersion,
 		views,
 		spec,
 		config.Operational.Search,
-		hnswConfig.Search,
+		config.hnswConfig().Search,
 	)
 	if err != nil {
-		return nil, err
+		return Index{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return Index{}, err
 	}
 
-	return &Index{
-		persistence:          persistence,
+	return Index{state: &indexState{
 		committedMaxVectorID: metadata.MaxAllocatedVectorID,
 		writerGate:           make(chan struct{}, 1),
 		id:                   metadata.ID,
@@ -180,5 +187,5 @@ func Restore(ctx context.Context, snapshot Snapshot, opts ...Option) (*Index, er
 		liveVectorCount:      view.liveCount,
 		maxAllocatedVectorID: metadata.MaxAllocatedVectorID,
 		nextSegmentID:        metadata.NextSegmentID,
-	}, nil
+	}}, nil
 }

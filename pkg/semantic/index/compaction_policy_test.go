@@ -80,21 +80,21 @@ func TestPolicyRemovesLastFullyStaleSegment(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustCommit(t, i)
-	nextID := i.nextSegmentID
+	nextID := i.state.nextSegmentID
 	p := CompactionPolicy{MergeSegmentThreshold: 2, StaleRowThreshold: 1, MaxRebuildRows: 1}
 	s, err := i.Compact(ctx, CompactOptions{Policy: &p})
-	if err != nil || !s.Changed || !slices.Equal(s.Selection.SegmentIDs, []SegmentID{1}) || s.Selection.LiveRows != 0 || s.Selection.StaleRows != 1 || i.Statistics().Segments != 0 || i.nextSegmentID != nextID {
-		t.Fatalf("selection %+v, stats %+v, next ID %d: %v", s, i.Statistics(), i.nextSegmentID, err)
+	if err != nil || !s.Changed || !slices.Equal(s.Selection.SegmentIDs, []SegmentID{1}) || s.Selection.LiveRows != 0 || s.Selection.StaleRows != 1 || i.Statistics().Segments != 0 || i.state.nextSegmentID != nextID {
+		t.Fatalf("selection %+v, stats %+v, next ID %d: %v", s, i.Statistics(), i.state.nextSegmentID, err)
 	}
 }
 
 func TestPolicyPublication(t *testing.T) {
 	store := &testPersistence{}
-	i := compactionTestIndex(t, 3, WithPersistence(store))
+	i := compactionTestIndex(t, 3, store)
 	ctx := t.Context()
-	old := i.View()
+	old := i.currentView()
 	injected := errors.New("reject")
-	store.save = func(Snapshot) error { return injected }
+	store.save = func(indexSnapshot) error { return injected }
 	for _, p := range []CompactionPolicy{{MergeSegmentThreshold: 1}, {MergeSegmentThreshold: -1}, {StaleRowThreshold: -1}, {MaxRebuildRows: -1}} {
 		if _, err := i.Compact(ctx, CompactOptions{Policy: &p}); !errors.Is(err, ErrInvalidConfig) {
 			t.Fatal(err)
@@ -110,7 +110,7 @@ func TestPolicyPublication(t *testing.T) {
 		t.Fatalf("manual no-op: %v", err)
 	}
 	p := CompactionPolicy{MergeSegmentThreshold: 2}
-	if _, err := i.Compact(ctx, CompactOptions{Policy: &p}); !errors.Is(err, injected) || i.View() != old {
+	if _, err := i.Compact(ctx, CompactOptions{Policy: &p}); !errors.Is(err, injected) || i.currentView() != old {
 		t.Fatalf("rejected policy changed view: %v", err)
 	}
 	store.save = nil
@@ -129,16 +129,16 @@ func TestPolicyPublication(t *testing.T) {
 func TestCompactionPolicyOnCommittedState(t *testing.T) {
 	idx := compactionTestIndex(t, 3)
 	ctx := t.Context()
-	base := idx.View()
+	base := idx.currentView()
 	for _, p := range []CompactionPolicy{{}, {MergeSegmentThreshold: 4}, {MergeSegmentThreshold: 3, MaxRebuildRows: 1}} {
 		r, err := idx.Compact(ctx, CompactOptions{Policy: &p})
-		if err != nil || r.Changed || r.Selection.SegmentIDs == nil || len(r.Selection.SegmentIDs) != 0 || idx.View() != base {
+		if err != nil || r.Changed || r.Selection.SegmentIDs == nil || len(r.Selection.SegmentIDs) != 0 || idx.currentView() != base {
 			t.Fatalf("unexpected maintenance: %+v %v", r, err)
 		}
 	}
 	p := CompactionPolicy{MergeSegmentThreshold: 3, MaxRebuildRows: 2}
 	r, err := idx.SelectCompaction(ctx, p)
-	if err != nil || !slices.Equal(r.SegmentIDs, []SegmentID{1, 2}) || r.LiveRows != 2 || idx.View() != base {
+	if err != nil || !slices.Equal(r.SegmentIDs, []SegmentID{1, 2}) || r.LiveRows != 2 || idx.currentView() != base {
 		t.Fatalf("unexpected preview: %+v %v", r, err)
 	}
 	if err := idx.DeleteDocument(ctx, "doc-02"); err != nil {

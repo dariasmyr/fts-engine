@@ -7,10 +7,18 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
+
+func TestReplacingViewHandleCannotReplaceCommittedIndex(t *testing.T) {
+	idx := compactionTestIndex(t, 2)
+	other := compactionTestIndex(t, 1)
+	handle := idx.View()
+	*handle = *other.View()
+	assertDocumentIDs(t, idx, []document.ID{"doc-00", "doc-01"})
+	assertNearestDocument(t, idx, []float32{1, 1}, "doc-01")
+}
 
 func TestIndexDocumentIDsReturnsCommittedDocuments(t *testing.T) {
 	t.Parallel()
@@ -110,7 +118,7 @@ func TestIndexDocumentIDsUsesImmutableViewDuringCommit(t *testing.T) {
 	}
 }
 
-func assertDocumentIDs(t *testing.T, index *Index, want []document.ID) {
+func assertDocumentIDs(t *testing.T, index Index, want []document.ID) {
 	t.Helper()
 
 	got, err := index.DocumentIDs(t.Context())

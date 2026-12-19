@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 )
 
 func TestDefaultConfigReturnsEffectiveConfig(t *testing.T) {
@@ -20,7 +20,7 @@ func TestDefaultConfigReturnsEffectiveConfig(t *testing.T) {
 	wantChunking := chunk.Config{TargetBytes: 384, MaxBytes: 512, OverlapBytes: 64}
 	if config.Index.Dimensions != client.Model().Dimensions ||
 		config.Pipeline.Chunking != wantChunking ||
-		config.Pipeline.EncodingBehaviorVersion != encoding.CurrentEncodingBehaviorVersion {
+		config.Pipeline.EncodingBehaviorVersion != index.CurrentEncodingBehaviorVersion {
 		t.Fatalf("default config index/chunking = %+v/%+v", config.Index, config.Pipeline.Chunking)
 	}
 	if config.Index.Operational.Capacity.MaxStaleVectors != defaultMaxLiveVectors || config.Index.Operational.Capacity.MaxSegments != 16 {
@@ -31,7 +31,7 @@ func TestDefaultConfigReturnsEffectiveConfig(t *testing.T) {
 		config.Index.Operational.Search.MaxVisitLimit != defaultMaxLiveVectors {
 		t.Fatalf("default search policy = %+v", config.Index.Operational.Search)
 	}
-	if config.Pipeline.Limits != (encoding.EncodingLimits{
+	if config.Pipeline.Limits != (index.EncodingLimits{
 		MaxFields: 16, MaxSourceBytes: 1 << 20,
 		MaxEmbeddingBytes: uint64(defaultMaxChunksPerDocument * client.Model().Dimensions * 4),
 	}) {

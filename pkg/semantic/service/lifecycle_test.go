@@ -7,7 +7,6 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -27,7 +26,7 @@ func TestServiceLifecycle(t *testing.T) {
 			t.Fatal("storage mode")
 		}
 		if disk {
-			if _, err := New(ctx, client, cfg); !errors.Is(err, persistence.ErrGenerationExists) {
+			if _, err := New(ctx, client, cfg); !errors.Is(err, index.ErrGenerationExists) {
 				t.Fatal(err)
 			}
 			svc, err = Open(ctx, client, OpenOptions{Path: cfg.Persistence.Path, Representation: vector.Int8})

@@ -17,10 +17,10 @@ type commitState struct {
 	locations locationTable
 }
 
-// Commit saves pending changes through the bound Persistence, if any, before
+// Commit saves pending changes through the bound Store, if any, before
 // making them searchable. Rejection preserves the pending batch. On
 // ErrIndeterminate the candidate is visible and the batch has been consumed.
-func (i *Index) Commit(ctx context.Context) error {
+func (i Index) Commit(ctx context.Context) error {
 	if err := i.acquireWriter(ctx); err != nil {
 		return err
 	}
@@ -37,7 +37,7 @@ func (i *Index) Commit(ctx context.Context) error {
 	return i.applyCandidate(ctx, candidate)
 }
 
-func (i *Index) prepareCommitCandidate(ctx context.Context) (stateCandidate, error) {
+func (i Index) prepareCommitCandidate(ctx context.Context) (stateCandidate, error) {
 	state, err := i.captureCommitState(ctx)
 	if err != nil {
 		return stateCandidate{}, err
@@ -54,13 +54,13 @@ func (i *Index) prepareCommitCandidate(ctx context.Context) (stateCandidate, err
 	if len(state.pending.additions) > 0 && state.segmentID == SegmentID(math.MaxUint64) {
 		return stateCandidate{}, ErrSegmentIDExhausted
 	}
-	hnswConfig := i.config.hnswConfig()
+	hnswConfig := i.state.config.hnswConfig()
 	pendingSegment, err := buildPendingSegment(
 		ctx,
 		state.segmentID,
 		state.pending.additions,
-		i.spec,
-		hnswConfig, i.config.Representation,
+		i.state.spec,
+		hnswConfig, i.state.config.Representation,
 	)
 	if err != nil {
 		return stateCandidate{}, err
@@ -80,7 +80,7 @@ func (i *Index) prepareCommitCandidate(ctx context.Context) (stateCandidate, err
 	if pendingSegment != nil {
 		nextSegmentID++
 	}
-	view, locations, nextSegmentID, err = enforceCapacity(ctx, view, locations, nextSegmentID, i.config.Operational.Capacity, hnswConfig)
+	view, locations, nextSegmentID, err = enforceCapacity(ctx, view, locations, nextSegmentID, i.state.config.Operational.Capacity, hnswConfig)
 	if err != nil {
 		return stateCandidate{}, err
 	}
@@ -93,18 +93,18 @@ func (i *Index) prepareCommitCandidate(ctx context.Context) (stateCandidate, err
 	}, nil
 }
 
-func (i *Index) captureCommitState(ctx context.Context) (commitState, error) {
+func (i Index) captureCommitState(ctx context.Context) (commitState, error) {
 	if err := ctx.Err(); err != nil {
 		return commitState{}, err
 	}
-	i.indexFieldsMu.RLock()
-	defer i.indexFieldsMu.RUnlock()
+	i.state.indexFieldsMu.RLock()
+	defer i.state.indexFieldsMu.RUnlock()
 
 	return commitState{
 		candidatePreconditions: i.candidatePreconditionsLocked(),
 		// The writer gate keeps both slices stable until apply or rejection.
-		pending:   i.pending,
-		locations: i.locations,
+		pending:   i.state.pending,
+		locations: i.state.locations,
 	}, nil
 }
 
@@ -161,7 +161,7 @@ func buildPendingSegment(
 	if len(pending) == 0 {
 		return nil, nil
 	}
-	rows := make([]VectorRow, len(pending))
+	rows := make([]vectorRow, len(pending))
 	values := func(yield func(vector.Vector, error) bool) {
 		for n, item := range pending {
 			if err := contextcheck.PeriodicError(ctx, n); err != nil {

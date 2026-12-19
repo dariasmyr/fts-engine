@@ -9,9 +9,8 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
-// IndexView is one immutable committed semantic index view. It owns neither
-// mutable ingest state nor persistence resources, so old views remain usable
-// while the index installs newer views.
+// IndexView is an independent handle to one immutable committed state.
+// Old views remain usable when the index installs newer views.
 type IndexView struct {
 	segments     []segmentView
 	version      IndexVersion
@@ -29,6 +28,9 @@ func (v *IndexView) DocumentIDs(ctx context.Context) ([]document.ID, error) {
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if v == nil || v.spec.Dimensions() == 0 {
+		return nil, ErrInvalidSegment
 	}
 	documentIDs := make([]document.ID, 0, v.liveCount)
 	for segmentIndex, item := range v.segments {
@@ -54,14 +56,14 @@ func (v *IndexView) DocumentIDs(ctx context.Context) ([]document.ID, error) {
 
 // DocumentIDs returns each document in the current committed view exactly once.
 // Pending mutations are intentionally excluded. The order is unspecified.
-func (i *Index) DocumentIDs(ctx context.Context) ([]document.ID, error) {
+func (i Index) DocumentIDs(ctx context.Context) ([]document.ID, error) {
 	if ctx == nil {
 		return nil, vector.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return i.View().DocumentIDs(ctx)
+	return i.currentView().DocumentIDs(ctx)
 }
 
 func newIndexView(

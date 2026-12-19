@@ -13,14 +13,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-
 	"github.com/dariasmyr/fts-engine/demo/internal/config"
 	"github.com/dariasmyr/fts-engine/demo/internal/domain/models"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding/ollama"
-
-	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
@@ -38,7 +36,7 @@ type semanticRuntime struct {
 }
 
 func (s *semanticRuntime) resolveSaveError(ctx context.Context, err error) error {
-	if !errors.Is(err, semanticpersist.ErrIndeterminate) {
+	if !errors.Is(err, index.ErrIndeterminate) {
 		return err
 	}
 	s.service = nil
@@ -89,7 +87,7 @@ func newSemanticRuntime(ctx context.Context, log *slog.Logger, cfg config.Semant
 		checkpointDocs: cfg.CheckpointDocuments,
 		openOptions: service.OpenOptions{
 			Path:   p.Path,
-			Limits: semanticpersist.Limits{MaxFileBytes: p.MaxFileBytes, MaxLoadBytes: p.MaxLoadBytes},
+			Limits: index.Limits{MaxFileBytes: p.MaxFileBytes, MaxLoadBytes: p.MaxLoadBytes},
 		},
 		compaction: cfg.Compaction,
 	}
@@ -185,7 +183,7 @@ func populateSemanticDocuments(
 	durable := initial.Storage != nil
 	if durable {
 		if runtimeState.readOnly {
-			return errors.New("semantic persistence.save_on_build is false: cannot add missing documents to an opened index")
+			return errors.New("semantic index.save_on_build is false: cannot add missing documents to an opened index")
 		}
 		checkpointSize = runtimeState.checkpointDocs
 	}
@@ -211,7 +209,7 @@ func populateSemanticDocuments(
 			checkpointDurableDuration = time.Since(commitStartedAt)
 			durableCommitDuration += checkpointDurableDuration
 			pruneStartedAt := time.Now()
-			if _, pruneErr := semanticpersist.Prune(ctx, runtimeState.openOptions.Path, semanticpersist.PruneOptions{
+			if _, pruneErr := index.Prune(ctx, runtimeState.openOptions.Path, index.PruneOptions{
 				RetainGenerations: max(2, runtimeState.compaction.RetainGenerations),
 				Limits:            runtimeState.openOptions.Limits,
 			}); pruneErr != nil {

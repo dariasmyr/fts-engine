@@ -10,7 +10,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
@@ -18,10 +17,10 @@ import (
 // the standard model-bound preparation pipeline; NewWithEncoders accepts external
 // encoders. Index remains independent from document encoding.
 type Service struct {
-	index           *index.Index
+	index           index.Index
 	documentEncoder DocumentEncoder
 	queryEncoder    QueryEncoder
-	store           *persistence.Store
+	store           index.Store
 }
 
 // DocumentEncoder prepares source documents for indexing.
@@ -57,7 +56,7 @@ func New(ctx context.Context, client embedding.Client, config Config) (*Service,
 		return nil, err
 	}
 	if p := config.Persistence; p != nil {
-		store, err := persistence.Create(ctx, p.Path, config.Index, persistence.CreateOptions{
+		store, err := index.Create(ctx, p.Path, config.Index, index.CreateOptions{
 			Limits: p.Limits, Pipeline: &config.Pipeline,
 		})
 		if err != nil {
@@ -69,17 +68,17 @@ func New(ctx context.Context, client embedding.Client, config Config) (*Service,
 	if err != nil {
 		return nil, err
 	}
-	return modelService(idx, encoder, nil), nil
+	return modelService(idx, encoder, index.Store{}), nil
 }
 
-func modelService(idx *index.Index, encoder *encoding.Pipeline, store *persistence.Store) *Service {
+func modelService(idx index.Index, encoder *encoding.Pipeline, store index.Store) *Service {
 	return &Service{index: idx, documentEncoder: encoder, queryEncoder: encoder, store: store}
 }
 
 // OpenOptions selects local resources without overriding the stored contract.
 type OpenOptions struct {
 	Path           string
-	Limits         persistence.Limits
+	Limits         index.Limits
 	Representation vector.Representation
 }
 
@@ -98,10 +97,10 @@ func Open(ctx context.Context, client embedding.Client, opts OpenOptions) (*Serv
 	if model.Validate() != nil {
 		return nil, ErrModelServiceUnavailable
 	}
-	store, err := persistence.Open(ctx, opts.Path, persistence.OpenOptions{
+	store, err := index.Open(ctx, opts.Path, index.OpenOptions{
 		Limits: opts.Limits, Representation: opts.Representation, ExpectedModel: &model,
 	})
-	if errors.Is(err, persistence.ErrImmutableConfigMismatch) {
+	if errors.Is(err, index.ErrImmutableConfigMismatch) {
 		return nil, fmt.Errorf("%w: %w", ErrModelServiceUnavailable, err)
 	}
 	if err != nil {
@@ -119,11 +118,11 @@ func Open(ctx context.Context, client embedding.Client, opts OpenOptions) (*Serv
 // Encoders are responsible for producing vectors with the dimensions expected
 // by the index; each encoded batch is validated before it is staged or searched.
 func NewWithEncoders(
-	idx *index.Index,
+	idx index.Index,
 	documentEncoder DocumentEncoder,
 	queryEncoder QueryEncoder,
 ) (*Service, error) {
-	if idx == nil || idx.HasPersistence() || documentEncoder == nil || queryEncoder == nil {
+	if idx == (index.Index{}) || idx.HasPersistence() || documentEncoder == nil || queryEncoder == nil {
 		return nil, ErrInvalidConfig
 	}
 	return &Service{
@@ -155,7 +154,7 @@ func newBuiltInPipeline(client embedding.Client, config Config) (*encoding.Pipel
 	})
 }
 
-func inputLimits(limits encoding.EncodingLimits, maxChunks int) encoding.InputLimits {
+func inputLimits(limits index.EncodingLimits, maxChunks int) encoding.InputLimits {
 	return encoding.InputLimits{
 		MaxFields:         limits.MaxFields,
 		MaxSourceBytes:    limits.MaxSourceBytes,
@@ -267,14 +266,14 @@ func (s *Service) Compact(ctx context.Context, options index.CompactOptions) (in
 type Statistics struct {
 	index.Statistics
 	Pending bool
-	Storage *persistence.StoreStatus
+	Storage *index.StoreStatus
 }
 
 // Statistics returns searchable counters and local storage status without I/O.
 func (s *Service) Statistics() Statistics {
 	counts, pending := s.index.CommittedStatistics()
 	stats := Statistics{Statistics: counts, Pending: pending}
-	if s.store != nil {
+	if s.store != (index.Store{}) {
 		status := s.store.Status()
 		stats.Storage = &status
 	}

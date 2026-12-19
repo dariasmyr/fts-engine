@@ -59,7 +59,7 @@ func BenchmarkBlockedMerge(b *testing.B) {
 	if err := i.Commit(ctx); err != nil {
 		b.Fatal(err)
 	}
-	base, err := i.Snapshot(ctx)
+	base, err := capture(ctx, i)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func BenchmarkBlockedMerge(b *testing.B) {
 	b.ResetTimer()
 	for range b.N {
 		b.StopTimer()
-		idx, err := Restore(ctx, base)
+		idx, err := restore(ctx, base)
 		if err != nil {
 			b.Fatal(err)
 		}

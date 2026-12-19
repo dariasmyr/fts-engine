@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 )
 
@@ -44,11 +44,11 @@ func TestServiceStaleWriterRequiresReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err := b.Commit(ctx); !errors.Is(err, semanticpersist.ErrStaleGeneration) {
+		if err := b.Commit(ctx); !errors.Is(err, index.ErrStaleGeneration) {
 			t.Fatal(err)
 		}
 	}
-	if stats := b.Statistics(); stats.Documents != 1 || !stats.Pending || stats.Storage.State != semanticpersist.StoreStale {
+	if stats := b.Statistics(); stats.Documents != 1 || !stats.Pending || stats.Storage.State != index.StoreStale {
 		t.Fatal(stats)
 	}
 	assertSearchHit(t, b, "beta", "alpha")

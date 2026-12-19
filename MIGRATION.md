@@ -33,12 +33,15 @@ The lexical API changes do not require rebuilding v2 snapshots.
 | `CompactionPolicy.MergeAtSegments`, `.ReclaimAtStaleRows` | `MergeSegmentThreshold`, `StaleRowThreshold`. `MaxRebuildRows` still caps the live rows selected by policy. |
 | `service.New(client, cfg)` | `service.New(ctx, client, cfg)` creates a RAM service by default. Set `cfg.Persistence = &service.PersistenceConfig{Path: root}` for a new durable service. |
 | `service.NewService` | `service.NewWithEncoders(idx, documentEncoder, queryEncoder)` accepts an in-memory index only. Use a raw store for durable custom embeddings. |
-| `Load` / `service.Restore` | `service.Open(ctx, client, service.OpenOptions{Path: root})` restores a saved pipeline and checks the model. For raw access use `persistence.Open(ctx, root, persistence.OpenOptions{})` and `store.Index()`. |
+| `Load` / `service.Restore` | `service.Open(ctx, client, service.OpenOptions{Path: root})` restores a saved pipeline and checks the model. For raw access use `index.Open(ctx, root, index.OpenOptions{})` and `store.Index()`. |
 | `Save`, `SaveService`, `CommitAndSave`, `CompactAndSave` and service variants | Bind storage at creation. Use `Commit(ctx)` and `Compact(ctx, opts)` for both RAM and durable writes. There is no standalone export of a RAM index. |
-| `BeforePublish` callbacks | For a custom raw backend, bind `index.WithPersistence` at `index.New` or `index.Restore`. The built-in `persistence.Create(ctx, root, cfg, opts)` binds a Store automatically. |
+| `pkg/semantic/persistence` | Import `pkg/semantic/index` for `Store`, `Create`, `Open`, `Inspect`, `Prune`, `RestoreGeneration`, storage options and errors. The saved pipeline contract and limits are `index.PipelineContract` and `index.EncodingLimits`. |
+| `*index.Index`, `*index.Store` | Use `index.Index` and `index.Store` values, including for `service.NewWithEncoders`. Copies share state. Check constructor errors before use; compare optional handles with `(index.Index{})` or `(index.Store{})` instead of `nil`. |
+| `BeforePublish`, `index.WithPersistence`, `index.Persistence` | `index.New(cfg)` creates an in-memory index. For durable writes use `index.Create` or `index.Open`, then `store.Index()`. Custom storage callbacks are no longer public. |
 | `ExpectedCurrentGeneration`, `ReuseCache`, `Int8Workspace` | Remove caller-managed state. Store checks the generation and manifest hash and owns segment reuse. Choose `vector.Int8` in the index config or open options for RAM only. |
-| `svc.Index`, `svc.Config`, `svc.Snapshot` | Use `svc.Statistics()` and `svc.DocumentIDs(ctx)` for committed data. Use `persistence.Inspect` for stored metadata; `Snapshot` remains on raw indexes. |
-| `ReadCurrentMetadata`, `SetCurrentGeneration` | Use `persistence.Inspect` and `persistence.RestoreGeneration`. Stop writers and discard handles before rollback; open again afterwards. |
+| `idx.Snapshot`, `index.Restore`, `svc.Index`, `svc.Config`, `svc.Snapshot` | Use `Statistics()` and `DocumentIDs(ctx)` for committed data, `index.Inspect` for stored metadata and `index.Open` to reopen an index. Physical snapshots are internal. |
+| `idx.View() == old` | Keep the returned view for consistent reads. Each call returns an independent handle, so pointer equality no longer identifies a publication. |
+| `ReadCurrentMetadata`, `SetCurrentGeneration` | Use `index.Inspect` and `index.RestoreGeneration`. Stop writers and discard handles before rollback; open again afterwards. |
 
 **Vector search.** Use `vector.NewSpec(dimensions)` and
 `vector.NewFloat32MatrixFromVectors(spec, count, rows)` for prepared rows. Remove distance
@@ -65,7 +68,7 @@ now use the `semantic/persistence:` prefix.
 Rebuild pre-v7 SMAN roots in a fresh path. There is no automatic conversion.
 Creation installs empty generation 1 and refuses an existing `CURRENT`.
 Raw stores do not infer a model from vectors. Passing `CreateOptions.Pipeline`
-asserts a matching `encoding.PipelineContract` for all writes. An unbound raw
+asserts a matching `index.PipelineContract` for all writes. An unbound raw
 root cannot be opened through `service.Open`.
 
 SVEC v3 stores prepared Float32 rows even for Int8 search. Reopening switches

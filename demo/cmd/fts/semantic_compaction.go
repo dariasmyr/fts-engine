@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	semanticpersist "github.com/dariasmyr/fts-engine/v2/pkg/semantic/persistence"
 )
 
 type semanticCompactionMetrics struct {
@@ -37,8 +36,8 @@ type semanticCompactionReport struct {
 	totalDuration  time.Duration
 	bytesBefore    int64
 	bytesAfter     int64
-	generation     semanticpersist.Generation
-	pruneResult    semanticpersist.PruneResult
+	generation     index.Generation
+	pruneResult    index.PruneResult
 }
 
 func runSemanticCompaction(
@@ -150,7 +149,7 @@ func verifyAndPruneSemanticGenerations(
 		runtimeState.openOptions.Path,
 		report.generation,
 		wantStats,
-		semanticpersist.OpenOptions{Limits: runtimeState.openOptions.Limits, Representation: runtimeState.openOptions.Representation},
+		index.OpenOptions{Limits: runtimeState.openOptions.Limits, Representation: runtimeState.openOptions.Representation},
 	)
 	report.verifyDuration = time.Since(verifyStartedAt)
 	if verifyErr != nil {
@@ -158,10 +157,10 @@ func verifyAndPruneSemanticGenerations(
 	}
 
 	pruneStartedAt := time.Now()
-	pruneResult, pruneErr := semanticpersist.Prune(
+	pruneResult, pruneErr := index.Prune(
 		ctx,
 		runtimeState.openOptions.Path,
-		semanticpersist.PruneOptions{
+		index.PruneOptions{
 			RetainGenerations: max(1, runtimeState.compaction.RetainGenerations),
 			Limits:            runtimeState.openOptions.Limits,
 		},
@@ -177,11 +176,11 @@ func verifyAndPruneSemanticGenerations(
 func verifySemanticGeneration(
 	ctx context.Context,
 	path string,
-	wantGeneration semanticpersist.Generation,
+	wantGeneration index.Generation,
 	wantStats index.Statistics,
-	options semanticpersist.OpenOptions,
+	options index.OpenOptions,
 ) error {
-	loaded, err := semanticpersist.Open(ctx, path, options)
+	loaded, err := index.Open(ctx, path, options)
 	if err != nil {
 		return err
 	}

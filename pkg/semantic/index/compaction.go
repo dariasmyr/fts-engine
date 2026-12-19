@@ -55,7 +55,7 @@ func (p compactionPlan) noChange() bool {
 // Compact combines the live vectors from the selected segments into one segment.
 // If none of their vectors are live, it removes those segments instead.
 // An unchanged selection skips Save. Pending mutations must be committed first.
-func (i *Index) Compact(ctx context.Context, opts CompactOptions) (CompactionResult, error) {
+func (i Index) Compact(ctx context.Context, opts CompactOptions) (CompactionResult, error) {
 	if err := i.acquireWriter(ctx); err != nil {
 		return CompactionResult{}, err
 	}
@@ -76,33 +76,33 @@ func (i *Index) Compact(ctx context.Context, opts CompactOptions) (CompactionRes
 		return result, err
 	}
 	err = i.applyCandidate(ctx, candidate)
-	result.Changed = i.view != plan.base
+	result.Changed = i.state.view != plan.base
 	return result, err
 }
 
 // The caller holds the mutation gate from planning through publication.
-func (i *Index) planCommittedCompaction(ctx context.Context, opts CompactOptions) (compactionPlan, error) {
+func (i Index) planCommittedCompaction(ctx context.Context, opts CompactOptions) (compactionPlan, error) {
 	if opts.Policy != nil && opts.SegmentIDs != nil {
 		return compactionPlan{}, ErrInvalidConfig
 	}
 	if i.hasPendingChanges() {
 		return compactionPlan{}, ErrPendingMutations
 	}
-	view := i.View()
+	view := i.currentView()
 	if opts.Policy != nil {
 		return selectCompaction(ctx, view, *opts.Policy)
 	}
 	return planCompaction(ctx, view, opts.SegmentIDs)
 }
 
-func (i *Index) prepareCompactCandidate(ctx context.Context, plan compactionPlan) (stateCandidate, error) {
-	i.indexFieldsMu.RLock()
+func (i Index) prepareCompactCandidate(ctx context.Context, plan compactionPlan) (stateCandidate, error) {
+	i.state.indexFieldsMu.RLock()
 	preconditions := i.candidatePreconditionsLocked()
-	locations := i.locations
-	i.indexFieldsMu.RUnlock()
+	locations := i.state.locations
+	i.state.indexFieldsMu.RUnlock()
 	view := preconditions.base
 	compactedView, locations, nextSegmentID, err := compactView(
-		ctx, view, locations, plan, preconditions.segmentID, i.config.hnswConfig(),
+		ctx, view, locations, plan, preconditions.segmentID, i.state.config.hnswConfig(),
 	)
 	if err != nil {
 		return stateCandidate{}, err
@@ -264,7 +264,7 @@ func materializeLiveRows(ctx context.Context, plan compactionPlan, id SegmentID,
 	default:
 		return nil, ErrInvalidSegment
 	}
-	rows := make([]VectorRow, 0, plan.liveVectors)
+	rows := make([]vectorRow, 0, plan.liveVectors)
 	matrix, err := vector.CopyRows(plan.base.spec, plan.liveVectors, rep, func(yield func(vector.RowRef, error) bool) {
 		for _, item := range selected {
 			source := item.segment.index.Vectors()

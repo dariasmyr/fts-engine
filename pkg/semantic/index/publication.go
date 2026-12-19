@@ -22,7 +22,7 @@ type stateCandidate struct {
 
 // applyCandidate runs under the writer gate, without holding indexFieldsMu
 // across I/O. Readers keep using the old view until the final swap.
-func (i *Index) applyCandidate(ctx context.Context, candidate stateCandidate) error {
+func (i Index) applyCandidate(ctx context.Context, candidate stateCandidate) error {
 	if err := i.validateCandidate(candidate); err != nil {
 		return err
 	}
@@ -30,7 +30,7 @@ func (i *Index) applyCandidate(ctx context.Context, candidate stateCandidate) er
 		return err
 	}
 	var saveErr error
-	if i.persistence != nil {
+	if i.state.persistence != nil {
 		next, err := i.snapshotCandidate(ctx, candidate)
 		if err != nil {
 			return err
@@ -38,13 +38,13 @@ func (i *Index) applyCandidate(ctx context.Context, candidate stateCandidate) er
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		base := Revision{
-			ID: i.id, Config: i.config,
+		base := indexRevision{
+			ID: i.state.id, Config: i.state.config,
 			IndexVersion:         candidate.preconditions.base.version,
-			MaxAllocatedVectorID: i.committedMaxVectorID,
+			MaxAllocatedVectorID: i.state.committedMaxVectorID,
 			NextSegmentID:        candidate.preconditions.segmentID,
 		}
-		saveErr = i.persistence.Save(ctx, base, next)
+		saveErr = i.state.persistence.saveCandidate(ctx, base, next)
 		if saveErr != nil && !errors.Is(saveErr, ErrIndeterminate) {
 			return saveErr
 		}
@@ -56,25 +56,25 @@ func (i *Index) applyCandidate(ctx context.Context, candidate stateCandidate) er
 
 // candidatePreconditionsLocked captures the mutable state that must still
 // match when a prepared view is published. The caller must hold indexFieldsMu.
-func (i *Index) candidatePreconditionsLocked() candidatePreconditions {
+func (i Index) candidatePreconditionsLocked() candidatePreconditions {
 	return candidatePreconditions{
-		version:              i.version,
-		segmentID:            i.nextSegmentID,
-		maxAllocatedVectorID: i.maxAllocatedVectorID,
-		base:                 i.view,
+		version:              i.state.version,
+		segmentID:            i.state.nextSegmentID,
+		maxAllocatedVectorID: i.state.maxAllocatedVectorID,
+		base:                 i.state.view,
 	}
 }
 
-func (i *Index) validateCandidate(candidate stateCandidate) error {
+func (i Index) validateCandidate(candidate stateCandidate) error {
 	if candidate.view == nil || candidate.locations == nil || len(candidate.locations) != candidate.view.liveCount {
 		return ErrInternalState
 	}
-	i.indexFieldsMu.RLock()
-	defer i.indexFieldsMu.RUnlock()
-	if candidate.preconditions.version != i.version ||
-		candidate.preconditions.segmentID != i.nextSegmentID ||
-		candidate.preconditions.maxAllocatedVectorID != i.maxAllocatedVectorID ||
-		candidate.preconditions.base != i.view {
+	i.state.indexFieldsMu.RLock()
+	defer i.state.indexFieldsMu.RUnlock()
+	if candidate.preconditions.version != i.state.version ||
+		candidate.preconditions.segmentID != i.state.nextSegmentID ||
+		candidate.preconditions.maxAllocatedVectorID != i.state.maxAllocatedVectorID ||
+		candidate.preconditions.base != i.state.view {
 		return ErrInternalState
 	}
 	return nil
@@ -82,15 +82,15 @@ func (i *Index) validateCandidate(candidate stateCandidate) error {
 
 // applyToMemory is non-failing after validation while the caller continues
 // to hold the mutation gate.
-func (i *Index) applyToMemory(candidate stateCandidate) {
-	i.indexFieldsMu.Lock()
-	defer i.indexFieldsMu.Unlock()
-	i.view = candidate.view
-	i.committedDocuments = len(i.documents)
-	i.locations = candidate.locations
-	i.committedMaxVectorID = candidate.preconditions.maxAllocatedVectorID
+func (i Index) applyToMemory(candidate stateCandidate) {
+	i.state.indexFieldsMu.Lock()
+	defer i.state.indexFieldsMu.Unlock()
+	i.state.view = candidate.view
+	i.state.committedDocuments = len(i.state.documents)
+	i.state.locations = candidate.locations
+	i.state.committedMaxVectorID = candidate.preconditions.maxAllocatedVectorID
 	if candidate.resetPending {
-		i.pending.reset()
+		i.state.pending.reset()
 	}
-	i.nextSegmentID = candidate.nextSegmentID
+	i.state.nextSegmentID = candidate.nextSegmentID
 }

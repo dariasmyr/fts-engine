@@ -3,15 +3,15 @@ package service
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 )
@@ -141,7 +141,7 @@ func TestServiceValidatesSearchBeforeEncoding(t *testing.T) {
 	}
 }
 
-func TestCustomEncoderIndexSnapshotIsDetached(t *testing.T) {
+func TestCustomEncoderSearchResultsAreDetached(t *testing.T) {
 	encoder := &serviceTestEncoder{value: []float32{1, 0}}
 	idx, err := index.New(serviceTestConfig())
 	if err != nil {
@@ -160,21 +160,13 @@ func TestCustomEncoderIndexSnapshotIsDetached(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	saved, err := idx.Snapshot(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	saved.Segments[0].Rows[0].Chunk.DocID = "changed"
-	saved.Segments[0].LivenessWords[0] = 0
-	saved.Segments = nil
-
-	again, err := idx.Snapshot(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(again.Segments) != 1 || again.Segments[0].Rows[0].Chunk.DocID != "doc" ||
-		again.Segments[0].LivenessWords[0] == 0 {
-		t.Fatalf("mutating saved state changed Service state: %+v", again.Segments)
+	for range 2 {
+		got, err := service.Search(t.Context(), "query", SearchOptions{MaxResults: 1})
+		if err != nil || len(got.Hits) != 1 || got.Hits[0].DocID != "doc" || len(got.Hits[0].Chunks) != 1 || got.Hits[0].Chunks[0].Ref.DocID != "doc" {
+			t.Fatalf("detached result: %+v, %v", got, err)
+		}
+		got.Hits[0].DocID = "changed"
+		got.Hits[0].Chunks[0].Ref.DocID = "changed"
 	}
 }
 
@@ -213,43 +205,34 @@ func TestServiceDocumentIDsUsesCommittedView(t *testing.T) {
 	}
 }
 
-type testPersistence struct {
-	save func(index.Snapshot) error
-}
-
-func (*testPersistence) CheckWritable() error { return nil }
-func (p *testPersistence) Save(_ context.Context, _ index.Revision, s index.Snapshot) error {
-	return p.save(s)
-}
-
 func TestServiceCommitPreservesPendingOnSaveFailure(t *testing.T) {
 	encoder := &serviceTestEncoder{value: []float32{1, 0}}
-	store := &testPersistence{}
-	idx, err := index.New(serviceTestConfig(), index.WithPersistence(store))
+	root := t.TempDir()
+	store, err := index.Create(t.Context(), root, serviceTestConfig(), index.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	idx := store.Index()
 	if _, err := NewWithEncoders(idx, encoder, encoder); !errors.Is(err, ErrInvalidConfig) {
 		t.Fatalf("bound encoder index: %v", err)
 	}
-	service := &Service{index: idx, documentEncoder: encoder, queryEncoder: encoder}
+	service := &Service{index: idx, store: store, documentEncoder: encoder, queryEncoder: encoder}
 	if err := service.AddDocument(t.Context(), document.Document{
 		ID: "doc", Fields: map[string]document.FieldData{document.DefaultField: {Text: "x"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	want := errors.New("reject candidate")
-	store.save = func(snapshot index.Snapshot) error {
-		if snapshot.Revision.Config != idx.Config() || snapshot.Revision.IndexVersion != 1 {
-			t.Fatalf("candidate = config %+v, revision %d", snapshot.Revision.Config, snapshot.Revision.IndexVersion)
-		}
-		return want
+	// A conflicting lock path must reject publication before CURRENT changes.
+	lock := filepath.Join(root, "LOCK")
+	if err := os.Remove(lock); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
 	}
-	if err := service.Commit(t.Context()); !errors.Is(err, want) {
-		t.Fatalf("Commit() error = %v, want callback error", err)
+	if err := os.Mkdir(lock, 0700); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := idx.Snapshot(t.Context()); !errors.Is(err, index.ErrPendingMutations) {
-		t.Fatalf("Snapshot() error = %v, want ErrPendingMutations", err)
+	before := store.Status()
+	if err := service.Commit(t.Context()); err == nil || !service.Statistics().Pending || store.Status() != before {
+		t.Fatalf("failed commit: %v, stats: %+v", err, service.Statistics())
 	}
 	result, err := service.Search(t.Context(), "query", SearchOptions{MaxResults: 1})
 	if err != nil {
@@ -259,9 +242,8 @@ func TestServiceCommitPreservesPendingOnSaveFailure(t *testing.T) {
 		t.Fatalf("failed candidate became searchable: %+v", result.Hits)
 	}
 
-	store.save = func(snapshot index.Snapshot) error {
-		snapshot.Segments[0].Rows[0].Chunk.DocID = "changed"
-		return nil
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
 	}
 	if err := service.Commit(t.Context()); err != nil {
 		t.Fatal(err)
@@ -356,7 +338,7 @@ func TestNewNormalizesPipelineLimits(t *testing.T) {
 
 	client, _ := modelServiceTestClient(t, 512)
 	config := defaultModelConfig(t, client)
-	config.Pipeline.Limits = encoding.EncodingLimits{}
+	config.Pipeline.Limits = index.EncodingLimits{}
 
 	config.Persistence = &PersistenceConfig{Path: t.TempDir()}
 	semanticService, err := New(t.Context(), client, config)
@@ -586,7 +568,7 @@ func TestNewUsesIndependentDocumentAndQueryChunkLimits(t *testing.T) {
 func TestNewUsesConfiguredEncodingLimits(t *testing.T) {
 	client, _ := modelServiceTestClient(t, 512)
 	config := defaultModelConfig(t, client)
-	config.Pipeline.Limits = encoding.EncodingLimits{
+	config.Pipeline.Limits = index.EncodingLimits{
 		MaxFields: 2, MaxSourceBytes: 128, MaxEmbeddingBytes: 16,
 	}
 	service, err := New(t.Context(), client, config)
