@@ -189,7 +189,7 @@ func TestStoreCompactCleanupWhenMergeExceedsCap(t *testing.T) {
 		for _, view := range []*IndexView{old, idx.View(), loaded.Index.View()} {
 			for _, id := range []document.ID{"b", "d"} {
 				r, err := view.Search(ctx, [][]float32{{float32(id[0] - 'a'), 1}}, 1, QueryConfig{})
-				if err != nil || len(r.Hits) != 1 || r.Hits[0].DocID != id {
+				if err != nil || len(r.Hits) != 1 || r.Hits[0].BestChunk.DocID != id {
 					t.Fatalf("query %s: %+v, %v", id, r, err)
 				}
 			}

@@ -62,7 +62,7 @@ func newPersistenceBenchmarkIndex(tb testing.TB) Index {
 		Operational: OperationalLimits{
 			Capacity:  CapacityLimits{MaxLiveVectors: persistenceBenchmarkDocuments},
 			Ingestion: IngestionLimits{MaxChunksPerDocument: 1},
-			Search:    SearchLimits{MaxResults: 10, MaxCandidateChunks: 64, MaxChunksPerResult: 1},
+			Search:    SearchLimits{MaxResults: 10, MaxCandidateChunks: 64},
 		},
 	})
 	if err != nil {

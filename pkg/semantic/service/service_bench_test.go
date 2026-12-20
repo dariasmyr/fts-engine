@@ -22,7 +22,7 @@ func BenchmarkServiceCommit(b *testing.B) {
 			Operational: index.OperationalLimits{
 				Capacity:  index.CapacityLimits{MaxLiveVectors: documents},
 				Ingestion: index.IngestionLimits{MaxChunksPerDocument: 1},
-				Search:    index.SearchLimits{MaxResults: 10, MaxCandidateChunks: 64, MaxChunksPerResult: 1},
+				Search:    index.SearchLimits{MaxResults: 10, MaxCandidateChunks: 64},
 			},
 		})
 		if err != nil {

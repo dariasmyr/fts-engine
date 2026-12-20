@@ -37,7 +37,7 @@ func TestServiceLifecycle(t *testing.T) {
 				t.Fatal("wrong restored binding")
 			}
 		}
-		for _, opts := range []SearchOptions{{MaxResults: -1}, {MaxResults: 21}, {EfSearch: -1}, {VisitLimit: -1}, {CandidateChunks: 201}} {
+		for _, opts := range []SearchOptions{{MaxResults: -1}, {MaxResults: 21}, {EfSearch: -1}, {VisitLimit: -1}, {EfSearch: 201}} {
 			if _, err := svc.Search(ctx, "query", opts); !errors.Is(err, index.ErrInvalidQueryConfig) {
 				t.Fatalf("accepted %+v", opts)
 			}

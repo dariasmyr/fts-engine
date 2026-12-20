@@ -32,7 +32,7 @@ func encodeIndexConfig(e *record.Output, c Config) {
 		c.MaxChunksPerDocument,
 		c.MaxResults,
 		c.MaxCandidateChunks,
-		c.MaxChunksPerResult,
+		1, // Legacy MaxChunksPerResult slot; search returns one best chunk.
 		c.MaxQueryChunks,
 		c.MaxNeighbors,
 		c.EfConstruction,
@@ -58,7 +58,11 @@ func decodeIndexConfig(d *record.Input) Config {
 	c.MaxChunksPerDocument = int(d.ReadUint32())
 	c.MaxResults = int(d.ReadUint32())
 	c.MaxCandidateChunks = int(d.ReadUint32())
-	c.MaxChunksPerResult = int(d.ReadUint32())
+	// Older indices allowed multiple chunks per result. Validate the stored
+	// limit before discarding it so corrupt headers are still rejected.
+	if n := int(d.ReadUint32()); n < 1 || n > c.MaxChunksPerDocument {
+		d.RejectCorrupt()
+	}
 	c.MaxQueryChunks = int(d.ReadUint32())
 	c.MaxNeighbors = int(d.ReadUint32())
 	c.EfConstruction = int(d.ReadUint32())

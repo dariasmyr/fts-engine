@@ -59,7 +59,7 @@ func TestServiceAdapterSearchSemantic(t *testing.T) {
 
 	adapter := &serviceAdapter{
 		semanticService: semanticService,
-		semanticSearch:  service.SearchOptions{EfSearch: 1, CandidateChunks: 2},
+		semanticSearch:  service.SearchOptions{EfSearch: 1},
 	}
 	result, err := adapter.SearchSemantic(t.Context(), "river hotel", 2)
 	if err != nil {

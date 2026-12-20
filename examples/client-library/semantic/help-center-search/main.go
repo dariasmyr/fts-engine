@@ -47,7 +47,8 @@ func main() {
 	result, err := semanticService.Search(ctx, query, service.SearchOptions{MaxResults: 2})
 	must(err)
 	for _, hit := range result.Hits {
-		fmt.Printf("%s: %s (distance %.4f)\n", hit.DocID, articles[hit.DocID], hit.Distance)
+		id := hit.BestChunk.DocID
+		fmt.Printf("%s: %s (distance %.4f)\n", id, articles[id], hit.BestChunkDistance)
 	}
 }
 

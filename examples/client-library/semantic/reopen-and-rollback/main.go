@@ -30,7 +30,6 @@ func main() {
 	config.Index.Operational.Ingestion.MaxChunksPerDocument = 10
 	config.Index.Operational.Search.MaxResults = 10
 	config.Index.Operational.Search.MaxCandidateChunks = 100
-	config.Index.Operational.Search.MaxChunksPerResult = 3
 
 	config.Persistence = &service.PersistenceConfig{Path: root}
 	semanticService, err := service.New(ctx, embedder, config)
@@ -117,9 +116,8 @@ func search(
 	label string,
 ) {
 	result, err := semanticService.Search(ctx, query, service.SearchOptions{MaxResults: 1,
-		EfSearch:        8,
-		VisitLimit:      100,
-		CandidateChunks: 10,
+		EfSearch:   8,
+		VisitLimit: 100,
 	})
 	must(err)
 	if len(result.Hits) == 0 {
@@ -129,8 +127,8 @@ func search(
 	fmt.Printf(
 		"%s: doc=%s distance=%.0f\n",
 		label,
-		result.Hits[0].DocID,
-		result.Hits[0].Distance,
+		result.Hits[0].BestChunk.DocID,
+		result.Hits[0].BestChunkDistance,
 	)
 }
 

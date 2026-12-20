@@ -80,7 +80,7 @@ func TestServiceUsesSeparateDocumentAndQueryEncoders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(committed.Hits) != 1 || committed.Hits[0].DocID != "doc" {
+	if len(committed.Hits) != 1 || committed.Hits[0].BestChunk.DocID != "doc" {
 		t.Fatalf("Search() after Commit hits = %+v, want doc", committed.Hits)
 	}
 	if documents.documentCalls != 1 || queries.queryCalls != 2 || queries.queryDocumentCalls != 1 {
@@ -112,7 +112,7 @@ func TestSearchSeesCommitDuringEncoding(t *testing.T) {
 		}
 	}
 	got, err := svc.Search(t.Context(), "query", SearchOptions{MaxResults: 1})
-	if err != nil || len(got.Hits) != 1 || got.Hits[0].DocID != "new" {
+	if err != nil || len(got.Hits) != 1 || got.Hits[0].BestChunk.DocID != "new" {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 }
@@ -133,8 +133,8 @@ func TestServiceValidatesSearchBeforeEncoding(t *testing.T) {
 	if _, err := service.Search(t.Context(), "query", SearchOptions{MaxResults: 3}); err == nil {
 		t.Fatal("Search() with excessive result count returned nil error")
 	}
-	if _, err := service.Search(t.Context(), "query", SearchOptions{MaxResults: 1, CandidateChunks: 9}); err == nil {
-		t.Fatal("Search() with excessive candidate budget returned nil error")
+	if _, err := service.Search(t.Context(), "query", SearchOptions{MaxResults: 1, EfSearch: 9}); err == nil {
+		t.Fatal("Search() with excessive ef search returned nil error")
 	}
 	if encoder.queryCalls != 0 {
 		t.Fatalf("query encoder calls = %d, want 0", encoder.queryCalls)
@@ -162,11 +162,10 @@ func TestCustomEncoderSearchResultsAreDetached(t *testing.T) {
 
 	for range 2 {
 		got, err := service.Search(t.Context(), "query", SearchOptions{MaxResults: 1})
-		if err != nil || len(got.Hits) != 1 || got.Hits[0].DocID != "doc" || len(got.Hits[0].Chunks) != 1 || got.Hits[0].Chunks[0].Ref.DocID != "doc" {
+		if err != nil || len(got.Hits) != 1 || got.Hits[0].BestChunk.DocID != "doc" {
 			t.Fatalf("detached result: %+v, %v", got, err)
 		}
-		got.Hits[0].DocID = "changed"
-		got.Hits[0].Chunks[0].Ref.DocID = "changed"
+		got.Hits[0].BestChunk.DocID = "changed"
 	}
 }
 
@@ -252,7 +251,7 @@ func TestServiceCommitPreservesPendingOnSaveFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Hits) != 1 || result.Hits[0].DocID != "doc" {
+	if len(result.Hits) != 1 || result.Hits[0].BestChunk.DocID != "doc" {
 		t.Fatalf("Search() hits = %+v, want detached original doc", result.Hits)
 	}
 }
@@ -264,7 +263,7 @@ func serviceTestConfig() index.Config {
 		Operational: index.OperationalLimits{
 			Capacity:  index.CapacityLimits{MaxLiveVectors: 8},
 			Ingestion: index.IngestionLimits{MaxChunksPerDocument: 2},
-			Search:    index.SearchLimits{MaxResults: 2, MaxCandidateChunks: 8, MaxChunksPerResult: 1},
+			Search:    index.SearchLimits{MaxResults: 2, MaxCandidateChunks: 8},
 		},
 	}
 }
@@ -294,7 +293,7 @@ func TestNewIndexesCommitsAndSearchesText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Hits) != 1 || result.Hits[0].DocID != "doc" {
+	if len(result.Hits) != 1 || result.Hits[0].BestChunk.DocID != "doc" {
 		t.Fatalf("Search() hits = %+v", result.Hits)
 	}
 	if !slices.Equal(*received, []string{
@@ -318,7 +317,7 @@ func TestNewAcceptsCompleteConfig(t *testing.T) {
 	config.Index.Operational.Ingestion.MaxChunksPerDocument = 128
 	config.Pipeline.Limits.MaxEmbeddingBytes = uint64(128 * client.Model().Dimensions * 4)
 	config.Index.Operational.Search = index.SearchLimits{
-		MaxResults: 12, MaxCandidateChunks: 128, MaxChunksPerResult: 6,
+		MaxResults: 12, MaxCandidateChunks: 128,
 		MaxQueryChunks: 128, MaxEfSearch: 128, MaxVisitLimit: config.Index.Operational.SearchDefaults.VisitLimit,
 	}
 
@@ -401,7 +400,9 @@ func TestQueryConfigIsRequestLocal(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := service.index.Config()
-	_, _ = service.Search(t.Context(), "query", SearchOptions{MaxResults: 1, CandidateChunks: 10})
+	if _, err := service.Search(t.Context(), "query", SearchOptions{MaxResults: 1, EfSearch: 10}); err != nil {
+		t.Fatal(err)
+	}
 	after := service.index.Config()
 	if after != before {
 		t.Fatal("request-local query config changed static semantic config")
@@ -414,7 +415,6 @@ func TestNewBoundsAutomaticallySplitQueries(t *testing.T) {
 	config.Pipeline.Chunking = chunk.Config{TargetBytes: 4, MaxBytes: 6, OverlapBytes: 1}
 	config.Index.Operational.Ingestion.MaxChunksPerDocument = 2
 	config.Index.Operational.Search.MaxQueryChunks = 2
-	config.Index.Operational.Search.MaxChunksPerResult = 2
 	service, err := New(t.Context(), client, config)
 	if err != nil {
 		t.Fatal(err)
@@ -516,7 +516,7 @@ func TestNewRejectsInvalidConfig(t *testing.T) {
 		{name: "search candidates exceed capacity", mutate: func(c *Config) {
 			c.Index.Operational.Capacity.MaxLiveVectors = 10
 			c.Index.Operational.Capacity.MaxStaleVectors = 10
-			c.Index.Operational.Search = index.SearchLimits{MaxResults: 5, MaxCandidateChunks: 11, MaxChunksPerResult: 1}
+			c.Index.Operational.Search = index.SearchLimits{MaxResults: 5, MaxCandidateChunks: 11}
 		}},
 		{name: "invalid built-in chunking", mutate: func(c *Config) { c.Pipeline.Chunking = chunk.Config{} }},
 	}
@@ -539,7 +539,6 @@ func TestNewUsesIndependentDocumentAndQueryChunkLimits(t *testing.T) {
 	config.Index.Operational.Search = index.SearchLimits{
 		MaxResults:         5,
 		MaxCandidateChunks: 10,
-		MaxChunksPerResult: 2,
 		MaxQueryChunks:     3,
 	}
 	service, err := New(t.Context(), client, config)

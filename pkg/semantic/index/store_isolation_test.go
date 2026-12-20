@@ -17,7 +17,7 @@ func TestDetachedRestoreCannotReplaceStoreSegment(t *testing.T) {
 		Operational: OperationalLimits{
 			Capacity:  CapacityLimits{MaxLiveVectors: 16},
 			Ingestion: IngestionLimits{MaxChunksPerDocument: 2},
-			Search:    SearchLimits{MaxResults: 4, MaxCandidateChunks: 16, MaxChunksPerResult: 2},
+			Search:    SearchLimits{MaxResults: 4, MaxCandidateChunks: 16},
 		},
 	}
 	store, err := Create(ctx, root, config, CreateOptions{})

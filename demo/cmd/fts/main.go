@@ -121,7 +121,6 @@ func main() {
 	if semanticEngine != nil {
 		ftsEngine.semanticService = semanticEngine.service
 		ftsEngine.semanticSearch.EfSearch = cfg.Semantic.Search.EfSearch
-		ftsEngine.semanticSearch.CandidateChunks = cfg.Semantic.Search.CandidateChunks
 	}
 
 	log.Info("FTS engine initialised")

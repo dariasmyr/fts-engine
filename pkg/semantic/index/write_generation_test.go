@@ -68,7 +68,8 @@ func TestSegmentReuseAcrossDivergedStorageCopies(t *testing.T) {
 		t.Fatalf("branch B: %+v, %v", want, err)
 	}
 	hits, err := loaded.Index.Search(ctx, query, 1, QueryConfig{})
-	if err != nil || loaded.Generation != otherNext || len(hits.Hits) != 1 || hits.Hits[0].DocID != "branch-b" || hits.Hits[0].Distance != want.Hits[0].Distance {
+	if err != nil || loaded.Generation != otherNext || len(hits.Hits) != 1 ||
+		hits.Hits[0].BestChunk.DocID != "branch-b" || hits.Hits[0].BestChunkDistance != want.Hits[0].BestChunkDistance {
 		t.Fatalf("copied root did not preserve branch B: %+v, %v", hits, err)
 	}
 }

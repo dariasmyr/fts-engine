@@ -29,7 +29,7 @@ func TestStoreOpenRestoresHNSWSearch(t *testing.T) {
 		Operational: OperationalLimits{
 			Capacity:  CapacityLimits{MaxLiveVectors: 16},
 			Ingestion: IngestionLimits{MaxChunksPerDocument: 2},
-			Search:    SearchLimits{MaxResults: 4, MaxCandidateChunks: 16, MaxChunksPerResult: 2},
+			Search:    SearchLimits{MaxResults: 4, MaxCandidateChunks: 16},
 		},
 	}
 	root := t.TempDir()
@@ -105,7 +105,6 @@ func TestStoreReopenAfterCompactionContinuesWriting(t *testing.T) {
 			Search: SearchLimits{
 				MaxResults:         4,
 				MaxCandidateChunks: 16,
-				MaxChunksPerResult: 2,
 			},
 		},
 	}
@@ -171,7 +170,7 @@ func TestStoreReopenAfterCompactionContinuesWriting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Hits) != 1 || result.Hits[0].DocID != "replace" {
+	if len(result.Hits) != 1 || result.Hits[0].BestChunk.DocID != "replace" {
 		t.Fatalf("loaded compacted hits = %+v, want replace", result.Hits)
 	}
 
@@ -194,7 +193,7 @@ func TestStoreReopenAfterCompactionContinuesWriting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Hits) != 1 || result.Hits[0].DocID != "continued" {
+	if len(result.Hits) != 1 || result.Hits[0].BestChunk.DocID != "continued" {
 		t.Fatalf("continued hits = %+v, want continued", result.Hits)
 	}
 }

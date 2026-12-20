@@ -101,7 +101,7 @@ func TestDocumentPipelineFromProviderToSearch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Hits) != 1 || result.Hits[0].DocID != "hotel" {
+	if len(result.Hits) != 1 || result.Hits[0].BestChunk.DocID != "hotel" {
 		t.Fatalf("search hits = %+v, want hotel", result.Hits)
 	}
 

@@ -798,7 +798,7 @@ func newTestIndex(t *testing.T, writers ...storageWriter) Index {
 		Operational: OperationalLimits{
 			Capacity:       CapacityLimits{MaxLiveVectors: 32, MaxStaleVectors: 32, MaxSegments: 8},
 			Ingestion:      IngestionLimits{MaxChunksPerDocument: 4},
-			Search:         SearchLimits{MaxResults: 4, MaxCandidateChunks: 16, MaxChunksPerResult: 2},
+			Search:         SearchLimits{MaxResults: 4, MaxCandidateChunks: 16},
 			SearchDefaults: hnsw.SearchConfig{EfSearch: 8, VisitLimit: 32},
 		},
 	})
@@ -863,7 +863,7 @@ func assertNearestDocument(t *testing.T, index Index, query []float32, expected 
 	if err != nil {
 		t.Fatalf("Search() error = %v", err)
 	}
-	if len(result.Hits) != 1 || result.Hits[0].DocID != expected {
+	if len(result.Hits) != 1 || result.Hits[0].BestChunk.DocID != expected {
 		t.Fatalf("Search() hits = %+v, want nearest document %q", result.Hits, expected)
 	}
 }

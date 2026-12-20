@@ -21,7 +21,6 @@ type Config struct {
 	MaxChunksPerDocument int
 	MaxResults           int
 	MaxCandidateChunks   int
-	MaxChunksPerResult   int
 	MaxQueryChunks       int
 	MaxNeighbors         int
 	EfConstruction       int

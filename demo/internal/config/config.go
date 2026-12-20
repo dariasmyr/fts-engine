@@ -36,8 +36,7 @@ type SemanticBuildConfig struct {
 }
 
 type SemanticSearchConfig struct {
-	EfSearch        int `yaml:"ef_search"`
-	CandidateChunks int `yaml:"candidate_chunks"`
+	EfSearch int `yaml:"ef_search"`
 }
 
 type SemanticOllamaConfig struct {
@@ -242,8 +241,7 @@ func defaultConfig() Config {
 			MaxLiveVectors:      1_000_000,
 			Build:               SemanticBuildConfig{MaxNeighbors: 16, EfConstruction: 128},
 			Search: SemanticSearchConfig{
-				EfSearch:        96,
-				CandidateChunks: 20,
+				EfSearch: 96,
 			},
 			Ollama: SemanticOllamaConfig{
 				BaseURL:        "http://localhost:11434",
@@ -353,12 +351,6 @@ func validateConfig(cfg *Config) error {
 	}
 	if cfg.Semantic.Search.EfSearch == 0 {
 		cfg.Semantic.Search.EfSearch = defaults.Semantic.Search.EfSearch
-	}
-	if cfg.Semantic.Search.CandidateChunks < 0 {
-		return fmt.Errorf("semantic search candidate_chunks must be >= 0")
-	}
-	if cfg.Semantic.Search.CandidateChunks == 0 {
-		cfg.Semantic.Search.CandidateChunks = defaults.Semantic.Search.CandidateChunks
 	}
 	if cfg.Semantic.Ollama.BaseURL == "" {
 		cfg.Semantic.Ollama.BaseURL = defaults.Semantic.Ollama.BaseURL

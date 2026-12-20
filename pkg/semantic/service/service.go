@@ -218,10 +218,9 @@ func (s *Service) DeleteDocument(
 // SearchOptions sets request-local budgets. Zero MaxResults selects up to
 // ten hits within the index limit. Other zero fields use index defaults.
 type SearchOptions struct {
-	MaxResults      int
-	EfSearch        int
-	VisitLimit      int
-	CandidateChunks int
+	MaxResults int
+	EfSearch   int
+	VisitLimit int
 }
 
 func (s *Service) search(ctx context.Context, opts SearchOptions, encode func() ([][]float32, error)) (index.DocumentSearchResult, error) {
@@ -229,7 +228,7 @@ func (s *Service) search(ctx context.Context, opts SearchOptions, encode func() 
 	if k == 0 {
 		k = min(10, s.index.Config().Operational.Search.MaxResults)
 	}
-	q := index.QueryConfig{EfSearch: opts.EfSearch, VisitLimit: opts.VisitLimit, CandidateChunks: opts.CandidateChunks}
+	q := index.QueryConfig{EfSearch: opts.EfSearch, VisitLimit: opts.VisitLimit}
 	if err := s.index.ValidateSearchRequest(ctx, k, q); err != nil {
 		return index.DocumentSearchResult{}, err
 	}

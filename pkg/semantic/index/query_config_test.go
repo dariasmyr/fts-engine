@@ -12,7 +12,6 @@ func TestQueryConfigDelegatesHNSWValidation(t *testing.T) {
 	}{
 		{name: "negative ef search", config: QueryConfig{EfSearch: -1}},
 		{name: "negative visit limit", config: QueryConfig{VisitLimit: -1}},
-		{name: "negative candidate chunks", config: QueryConfig{CandidateChunks: -1}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

@@ -156,7 +156,6 @@ config.Index.Operational.Ingestion.MaxChunksPerDocument = 96
 config.Index.Operational.Search = index.SearchLimits{
 	MaxResults:         50,
 	MaxCandidateChunks: 500,
-	MaxChunksPerResult: 3,
 	MaxQueryChunks:     96,
 	MaxEfSearch:        500,
 	MaxVisitLimit:      2_000_000,
@@ -194,16 +193,15 @@ if err := semanticService.Commit(ctx); err != nil {
 }
 
 result, err := semanticService.Search(ctx, "French hotel", service.SearchOptions{
-	MaxResults:      10,
-	EfSearch:        64,
-	VisitLimit:      10_000,
-	CandidateChunks: 200,
+	MaxResults: 10,
+	EfSearch:   64,
+	VisitLimit: 10_000,
 })
 if err != nil {
 	return err
 }
 for _, hit := range result.Hits {
-	fmt.Printf("doc=%s distance=%.4f\n", hit.DocID, hit.Distance)
+	fmt.Printf("doc=%s distance=%.4f\n", hit.BestChunk.DocID, hit.BestChunkDistance)
 }
 ```
 
@@ -233,9 +231,23 @@ not run this soft policy: if its candidate exceeds `MaxSegments` or
 `MaxStaleVectors`, it tries at most two partial rebuilds before a full rebuild
 if necessary. The soft cap does not override those hard limits.
 
-The runtime is HNSW-first. It does not run an exact fallback when recall is
-low. Increase `EfSearch`, `VisitLimit`, or `CandidateChunks` for a more
-expensive search, and compact when stale-row accumulation becomes significant.
+`MaxResults` counts documents. `BestChunk` identifies the matching document,
+field and byte range. `BestChunkDistance` is the smallest distance found
+between that chunk and any query vector.
+Read the source text from your own document store. The semantic search
+asks each segment for the beam's worth of chunks, starting at the larger of
+`EfSearch` and the requested document count, subject to `MaxCandidateChunks`.
+If too few distinct documents match, it can double the width up to
+`MaxEfSearch` and the candidate ceiling. Attempts reuse the query embeddings
+and share one `VisitLimit` across all segments and query vectors. The search
+can return fewer documents than requested; it never falls back to exact search.
+
+`result.Stats.ConfiguredEfSearch` is the initial setting and
+`result.Stats.AppliedEfSearch` the largest beam actually used.
+`result.Stats.VisitedNodes` sums visits, including repeat visits across
+`result.HNSWSearches` traversals. `result.CandidateChunks` counts unique
+chunks passed to grouping after merging and applying `MaxCandidateChunks`.
+That ceiling is not a memory limit: merging can temporarily hold more chunks.
 
 ### Low-level semantic API
 
@@ -257,7 +269,6 @@ idx, err := index.New(index.Config{
 		Search: index.SearchLimits{
 			MaxResults:         20,
 			MaxCandidateChunks: 200,
-			MaxChunksPerResult: 3,
 			MaxQueryChunks:     64,
 			MaxEfSearch:        200,
 			MaxVisitLimit:      1_000_000,
@@ -289,16 +300,15 @@ result, err := idx.Search(
 	[][]float32{queryVector},
 	10,
 	index.QueryConfig{
-		EfSearch:        64,
-		VisitLimit:      10_000,
-		CandidateChunks: 200,
+		EfSearch:   64,
+		VisitLimit: 10_000,
 	},
 )
 if err != nil {
 	return err
 }
 for _, hit := range result.Hits {
-	fmt.Printf("doc=%s distance=%.4f\n", hit.DocID, hit.Distance)
+	fmt.Printf("doc=%s distance=%.4f\n", hit.BestChunk.DocID, hit.BestChunkDistance)
 }
 ```
 

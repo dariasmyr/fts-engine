@@ -22,7 +22,6 @@ func main() {
 	config.Index.Operational.Ingestion.MaxChunksPerDocument = 10
 	config.Index.Operational.Search.MaxResults = 10
 	config.Index.Operational.Search.MaxCandidateChunks = 100
-	config.Index.Operational.Search.MaxChunksPerResult = 3
 	semanticService, err := service.New(ctx, embedder, config)
 	must(err)
 
@@ -55,7 +54,7 @@ func search(ctx context.Context, svc *service.Service, label string) {
 		fmt.Printf("%s: no hits\n", label)
 		return
 	}
-	fmt.Printf("%s: doc=%s\n", label, result.Hits[0].DocID)
+	fmt.Printf("%s: doc=%s\n", label, result.Hits[0].BestChunk.DocID)
 }
 
 type exampleEmbedder struct{}

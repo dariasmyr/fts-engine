@@ -121,7 +121,6 @@ func validateConfigWireAndSize(
 		{name: "max chunks per document", value: c.MaxChunksPerDocument},
 		{name: "max documents per search", value: c.MaxResults},
 		{name: "max chunk candidates", value: c.MaxCandidateChunks},
-		{name: "max chunks per document hit", value: c.MaxChunksPerResult},
 		{name: "max query chunks", value: c.MaxQueryChunks},
 		{name: "HNSW max neighbors", value: c.MaxNeighbors},
 		{name: "HNSW ef construction", value: c.EfConstruction},

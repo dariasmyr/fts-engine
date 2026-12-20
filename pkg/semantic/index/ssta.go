@@ -28,7 +28,6 @@ func (s *storedState) Header() statecodec.Header {
 			MaxChunksPerDocument: c.Operational.Ingestion.MaxChunksPerDocument,
 			MaxResults:           c.Operational.Search.MaxResults,
 			MaxCandidateChunks:   c.Operational.Search.MaxCandidateChunks,
-			MaxChunksPerResult:   c.Operational.Search.MaxChunksPerResult,
 			MaxQueryChunks:       c.Operational.Search.MaxQueryChunks,
 			MaxNeighbors:         c.Build.MaxNeighbors,
 			EfConstruction:       c.Build.EfConstruction,
@@ -87,7 +86,6 @@ func (s *storedState) Init(h statecodec.Header) {
 	s.Config.Operational.Ingestion.MaxChunksPerDocument = h.Config.MaxChunksPerDocument
 	s.Config.Operational.Search.MaxResults = h.Config.MaxResults
 	s.Config.Operational.Search.MaxCandidateChunks = h.Config.MaxCandidateChunks
-	s.Config.Operational.Search.MaxChunksPerResult = h.Config.MaxChunksPerResult
 	s.Config.Operational.Search.MaxQueryChunks = h.Config.MaxQueryChunks
 	s.Config.Build.MaxNeighbors = h.Config.MaxNeighbors
 	s.Config.Build.EfConstruction = h.Config.EfConstruction

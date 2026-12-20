@@ -98,7 +98,7 @@ func TestStoreViewCannotReplaceSearchRows(t *testing.T) {
 					}
 					for _, current := range []Store{store, reopenTestStore(t, store)} {
 						result, err := current.Index().Search(ctx, [][]float32{{-1, 0}}, 2, QueryConfig{})
-						if err != nil || len(result.Hits) != 2 || result.Hits[0].DocID != "two" || result.Hits[1].DocID != "one" {
+						if err != nil || len(result.Hits) != 2 || result.Hits[0].BestChunk.DocID != "two" || result.Hits[1].BestChunk.DocID != "one" {
 							t.Fatalf("view replacement affected search: %+v, %v", result, err)
 						}
 					}

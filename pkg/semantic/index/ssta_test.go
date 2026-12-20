@@ -59,6 +59,29 @@ func TestStateWireCompatibility(t *testing.T) {
 	}
 }
 
+func TestStateReadsLegacyChunksPerResult(t *testing.T) {
+	want := testIndexState(t)
+	wire, _, err := encodeState(want, testStateLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// After the index ID, dimensions, metric block and six uint32 limits.
+	offset := record.HeaderSize + len(want.ID) + 8*record.Uint32Size
+	body := wire[:len(wire)-binio.CRC32Size]
+	for _, n := range []uint32{2, 0, 3} {
+		binary.LittleEndian.PutUint32(body[offset:], n)
+		binary.LittleEndian.PutUint32(wire[len(body):], binio.CRC32(body))
+		got, err := decodeState(wire, testStateLimits())
+		if n == 2 {
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("legacy limit %d: %+v, %v", n, got, err)
+			}
+		} else if !errors.Is(err, record.ErrCorrupt) {
+			t.Fatalf("invalid legacy limit %d: %v, want record.ErrCorrupt", n, err)
+		}
+	}
+}
+
 func TestWriteStateFailsAfterWritingFirstBlock(t *testing.T) {
 	t.Parallel()
 	value, limits := testIndexState(t), testStateLimits()
@@ -361,7 +384,7 @@ func testIndexState(tb testing.TB) storedState {
 					Operational: OperationalLimits{
 						Capacity:       CapacityLimits{MaxLiveVectors: 8, MaxStaleVectors: 7, MaxSegments: 3},
 						Ingestion:      IngestionLimits{MaxChunksPerDocument: 2},
-						Search:         SearchLimits{MaxResults: 2, MaxCandidateChunks: 8, MaxChunksPerResult: 1, MaxQueryChunks: 3, MaxEfSearch: 8, MaxVisitLimit: 8},
+						Search:         SearchLimits{MaxResults: 2, MaxCandidateChunks: 8, MaxQueryChunks: 3, MaxEfSearch: 8, MaxVisitLimit: 8},
 						SearchDefaults: hnsw.SearchConfig{EfSearch: 4, VisitLimit: 8},
 					},
 				},

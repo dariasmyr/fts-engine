@@ -17,7 +17,7 @@ func BenchmarkPersistenceRead(b *testing.B) {
 				Operational: OperationalLimits{
 					Capacity:  CapacityLimits{MaxLiveVectors: 512, MaxSegments: 8},
 					Ingestion: IngestionLimits{MaxChunksPerDocument: chunks},
-					Search:    SearchLimits{MaxResults: 10, MaxCandidateChunks: 64, MaxChunksPerResult: 1},
+					Search:    SearchLimits{MaxResults: 10, MaxCandidateChunks: 64},
 				},
 			}, CreateOptions{})
 			if err != nil {

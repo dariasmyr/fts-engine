@@ -32,7 +32,7 @@ func TestConcurrentSearchDuringSave(t *testing.T) {
 				searchDone <- err
 				return
 			}
-			if len(result.Hits) != 1 || result.Hits[0].DocID != "doc" {
+			if len(result.Hits) != 1 || result.Hits[0].BestChunk.DocID != "doc" {
 				searchDone <- fmt.Errorf("search hits = %+v, want doc", result.Hits)
 				return
 			}

@@ -13,30 +13,25 @@ import (
 
 // groupDocumentHits consumes the globally budgeted, unique (DocID, ChunkID)
 // hits from collectCandidates in compareChunkHits order. The first chunk for
-// each document is its best; the remaining chunks already arrive in rank order.
-func groupDocumentHits(ctx context.Context, candidates []ChunkHit, k, maxChunksPerDocument int) ([]DocumentHit, int, error) {
+// each document is its best, with ties broken by chunk ID.
+func groupDocumentHits(ctx context.Context, candidates []chunkHit, k int) ([]DocumentHit, int, error) {
 	if ctx == nil {
 		return nil, 0, vector.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
-	positions := make(map[document.ID]int)
+	seen := make(map[document.ID]struct{})
 	hits := make([]DocumentHit, 0, min(k, len(candidates)))
 	for n, hit := range candidates {
 		if err := contextcheck.PeriodicError(ctx, n); err != nil {
 			return nil, 0, err
 		}
-		pos, ok := positions[hit.Ref.DocID]
-		if !ok {
-			pos = len(hits)
-			positions[hit.Ref.DocID] = pos
-			hits = append(hits, DocumentHit{DocID: hit.Ref.DocID, Distance: hit.Distance})
+		if _, ok := seen[hit.Ref.DocID]; ok {
+			continue
 		}
-		doc := &hits[pos]
-		if len(doc.Chunks) < maxChunksPerDocument {
-			doc.Chunks = append(doc.Chunks, hit)
-		}
+		seen[hit.Ref.DocID] = struct{}{}
+		hits = append(hits, DocumentHit{BestChunk: hit.Ref, BestChunkDistance: hit.Distance})
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -49,5 +44,5 @@ func groupDocumentHits(ctx context.Context, candidates []ChunkHit, k, maxChunksP
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
-	return hits, len(positions), nil
+	return hits, len(seen), nil
 }

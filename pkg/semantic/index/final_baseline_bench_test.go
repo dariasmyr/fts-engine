@@ -27,7 +27,7 @@ func BenchmarkSegmentQueryMatrix(b *testing.B) {
 			b.Run(fmt.Sprintf("S=%d/Q=%d", segments, q), func(b *testing.B) {
 				var r DocumentSearchResult
 				for b.Loop() {
-					r, err = idx.Search(b.Context(), queries[:q], 10, QueryConfig{CandidateChunks: 16})
+					r, err = idx.Search(b.Context(), queries[:q], 10, QueryConfig{EfSearch: 16})
 					if err != nil {
 						b.Fatal(err)
 					}
@@ -85,7 +85,7 @@ func BenchmarkBlockedMerge(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			if len(r.Hits) > 0 && r.Hits[0].DocID == document.ID(fmt.Sprintf("doc-%06d", n)) {
+			if len(r.Hits) > 0 && r.Hits[0].BestChunk.DocID == document.ID(fmt.Sprintf("doc-%06d", n)) {
 				hits++
 			}
 		}

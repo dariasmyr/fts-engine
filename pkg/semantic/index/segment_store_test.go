@@ -175,7 +175,7 @@ func TestPersistedVectorIdentityDoesNotDependOnSearchPolicy(t *testing.T) {
 				Capacity:  CapacityLimits{MaxLiveVectors: 16},
 				Ingestion: IngestionLimits{MaxChunksPerDocument: 2},
 				Search: SearchLimits{
-					MaxResults: 4, MaxCandidateChunks: maxCandidates, MaxChunksPerResult: 2,
+					MaxResults: 4, MaxCandidateChunks: maxCandidates,
 				},
 			},
 		})

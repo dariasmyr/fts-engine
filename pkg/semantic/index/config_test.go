@@ -17,7 +17,6 @@ func TestIndexConfigNormalizeForNewProducesCanonicalFrozenPolicy(t *testing.T) {
 			Search: SearchLimits{
 				MaxResults:         5,
 				MaxCandidateChunks: 20,
-				MaxChunksPerResult: 3,
 			},
 		},
 	}
@@ -89,7 +88,6 @@ func TestIndexEnforcesCanonicalOperationalLimits(t *testing.T) {
 	config.Operational.Search = SearchLimits{
 		MaxResults:         2,
 		MaxCandidateChunks: 4,
-		MaxChunksPerResult: 1,
 		MaxQueryChunks:     2,
 		MaxEfSearch:        4,
 		MaxVisitLimit:      4,
@@ -126,9 +124,8 @@ func TestIndexEnforcesCanonicalOperationalLimits(t *testing.T) {
 		t.Fatalf("Search() query chunk limit error = %v, want ErrInvalidQuery", err)
 	}
 	for name, queryConfig := range map[string]QueryConfig{
-		"candidate chunks": {CandidateChunks: 5},
-		"ef search":        {EfSearch: 5},
-		"visit limit":      {VisitLimit: 5},
+		"ef search":   {EfSearch: 5},
+		"visit limit": {VisitLimit: 5},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := index.Search(context.Background(), [][]float32{query}, 1, queryConfig); !errors.Is(err, ErrInvalidQueryConfig) {
@@ -156,11 +153,8 @@ func TestIndexConfigValidateCanonicalOwnsRuntimeInvariants(t *testing.T) {
 		{name: "candidates exceed capacity", mutate: func(c *Config) {
 			c.Operational.Search.MaxCandidateChunks = c.Operational.Capacity.MaxLiveVectors + 1
 		}},
-		{name: "result chunks exceed ingestion", mutate: func(c *Config) {
-			c.Operational.Search.MaxChunksPerResult = c.Operational.Ingestion.MaxChunksPerDocument + 1
-		}},
 		{name: "zero query chunks", mutate: func(c *Config) { c.Operational.Search.MaxQueryChunks = 0 }},
-		{name: "ef ceiling below required candidates", mutate: func(c *Config) { c.Operational.Search.MaxEfSearch = defaultCandidateChunks - 1 }},
+		{name: "zero ef ceiling", mutate: func(c *Config) { c.Operational.Search.MaxEfSearch = 0 }},
 		{name: "default ef exceeds ceiling", mutate: func(c *Config) { c.Operational.SearchDefaults.EfSearch = c.Operational.Search.MaxEfSearch + 1 }},
 		{name: "default visits exceed ceiling", mutate: func(c *Config) { c.Operational.SearchDefaults.VisitLimit = c.Operational.Search.MaxVisitLimit + 1 }},
 		{name: "uint32 wire width exceeded", mutate: func(c *Config) {
@@ -223,7 +217,6 @@ func testCanonicalIndexConfig() Config {
 			Search: SearchLimits{
 				MaxResults:         10,
 				MaxCandidateChunks: 64,
-				MaxChunksPerResult: 4,
 			},
 		},
 	}

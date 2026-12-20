@@ -12,16 +12,15 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
-// collectCandidates is the ANN retrieval layer. It knows nothing about
-// document grouping. It returns at most request.candidateChunks hits, unique
-// by (DocID, ChunkID) and sorted by compareChunkHits.
+// collectCandidates keeps the best distance per chunk across query vectors
+// and attempts. A wider search need not return the same neighbors.
 func collectCandidates(
 	ctx context.Context,
 	segments []segmentView,
 	liveCount int,
 	queryVectors []vector.Vector,
 	request searchRequest,
-) ([]ChunkHit, DocumentSearchResult, error) {
+) ([]chunkHit, DocumentSearchResult, error) {
 	type chunkKey struct {
 		documentID document.ID
 		chunkID    ChunkID
@@ -38,57 +37,77 @@ func collectCandidates(
 			segmentCapacities = append(segmentCapacities, view.segment.len())
 		}
 	}
-	plan, err := planVisitBudget(ctx, len(queryVectors), segmentCapacities, request.visitLimit)
-	if err != nil {
-		return nil, DocumentSearchResult{}, err
-	}
-
+	candidateCount := min(max(request.k, request.efSearch), request.maxCandidates)
+	maxCandidateCount := min(request.maxCandidates, request.maxEfSearch, liveCount)
+	maxUniqueCandidates := min(liveCount, request.visitLimit)
 	mergeCapacity := candidateMergeCapacity(
-		liveCount,
-		request.candidateChunks,
+		maxUniqueCandidates,
+		candidateCount,
 		len(queryVectors),
 		len(active),
 	)
-	merged := make(map[chunkKey]ChunkHit, mergeCapacity)
+	merged := make(map[chunkKey]chunkHit, mergeCapacity)
+	docs := make(map[document.ID]struct{})
 	visitLimited := false
 	mergedHits := 0
-	for queryIndex, queryVector := range queryVectors {
-		for segmentIndex, view := range active {
-			if err := ctx.Err(); err != nil {
-				return nil, DocumentSearchResult{}, err
-			}
-			visitLimit := plan.limitFor(queryIndex, segmentIndex, len(queryVectors), segmentCapacities)
-			if visitLimit == 0 {
-				visitLimited = true
-				continue
-			}
-			partial, err := view.search(
-				ctx,
-				queryVector,
-				min(request.candidateChunks, view.liveness.AllowedOrdinalCount()),
-				hnsw.QueryConfig{EfSearch: request.efSearch, VisitLimit: visitLimit},
-			)
-			if err != nil {
-				return nil, DocumentSearchResult{}, err
-			}
-			result.HNSWSearches++
-			mergeSearchStats(&result.Stats, partial.Stats)
-			visitLimited = visitLimited || partial.Incomplete
-			for _, hit := range partial.Hits {
-				if err := contextcheck.PeriodicError(ctx, mergedHits); err != nil {
+	for {
+		remaining := request.visitLimit - result.Stats.VisitedNodes
+		plan, err := planVisitBudget(ctx, len(queryVectors), segmentCapacities, remaining)
+		if err != nil {
+			return nil, DocumentSearchResult{}, err
+		}
+		for queryIndex, queryVector := range queryVectors {
+			for segmentIndex, view := range active {
+				if err := ctx.Err(); err != nil {
 					return nil, DocumentSearchResult{}, err
 				}
-				mergedHits++
-				key := chunkKey{documentID: hit.Ref.DocID, chunkID: hit.Ref.ID}
-				previous, exists := merged[key]
-				if !exists || compareChunkHits(hit, previous) < 0 {
-					merged[key] = hit
+				visitLimit := plan.limitFor(queryIndex, segmentIndex, len(queryVectors), segmentCapacities)
+				if visitLimit == 0 {
+					visitLimited = true
+					continue
+				}
+				partial, err := view.search(
+					ctx,
+					queryVector,
+					candidateCount,
+					hnsw.QueryConfig{EfSearch: request.efSearch, VisitLimit: visitLimit},
+				)
+				if err != nil {
+					return nil, DocumentSearchResult{}, err
+				}
+				result.HNSWSearches++
+				mergeSearchStats(&result.Stats, partial.Stats)
+				visitLimited = visitLimited || partial.Incomplete
+				for _, hit := range partial.Hits {
+					if err := contextcheck.PeriodicError(ctx, mergedHits); err != nil {
+						return nil, DocumentSearchResult{}, err
+					}
+					mergedHits++
+					key := chunkKey{documentID: hit.Ref.DocID, chunkID: hit.Ref.ID}
+					previous, exists := merged[key]
+					if !exists && candidateCount < maxCandidateCount && len(docs) < request.k {
+						docs[key.documentID] = struct{}{}
+					}
+					if !exists || compareChunkHits(hit, previous) < 0 {
+						merged[key] = hit
+					}
 				}
 			}
 		}
+
+		// Widen only while more chunks can help fill the document request.
+		if visitLimited || candidateCount >= maxCandidateCount || len(docs) == request.k ||
+			len(merged) >= min(liveCount, request.maxCandidates) {
+			break
+		}
+		if result.Stats.VisitedNodes >= request.visitLimit {
+			visitLimited = true
+			break
+		}
+		candidateCount += min(candidateCount, maxCandidateCount-candidateCount)
 	}
 
-	candidates := make([]ChunkHit, 0, len(merged))
+	candidates := make([]chunkHit, 0, len(merged))
 	i := 0
 	for _, hit := range merged {
 		if err := contextcheck.PeriodicError(ctx, i); err != nil {
@@ -104,11 +123,8 @@ func collectCandidates(
 	if err := ctx.Err(); err != nil {
 		return nil, DocumentSearchResult{}, err
 	}
-	candidateLimited := request.candidateChunks < liveCount
-	if len(candidates) > request.candidateChunks {
-		candidates = candidates[:request.candidateChunks]
-		candidateLimited = true
-	}
+	candidates = candidates[:min(len(candidates), request.maxCandidates)]
+	candidateLimited := len(candidates) < liveCount
 	result.CandidateChunks = len(candidates)
 	result.GroupingIncomplete = visitLimited || candidateLimited
 	switch {
@@ -122,17 +138,17 @@ func collectCandidates(
 	return candidates, result, nil
 }
 
-func candidateMergeCapacity(liveCount, candidatesPerSearch, queryCount, segmentCount int) int {
-	if liveCount <= 0 || candidatesPerSearch <= 0 || queryCount <= 0 || segmentCount <= 0 {
+func candidateMergeCapacity(maxUniqueCandidates, candidatesPerSearch, queryCount, segmentCount int) int {
+	if maxUniqueCandidates <= 0 || candidatesPerSearch <= 0 || queryCount <= 0 || segmentCount <= 0 {
 		return 0
 	}
-	capacity := min(liveCount, candidatesPerSearch)
-	if capacity >= liveCount || queryCount > liveCount/capacity {
-		return liveCount
+	capacity := min(maxUniqueCandidates, candidatesPerSearch)
+	if capacity >= maxUniqueCandidates || queryCount > maxUniqueCandidates/capacity {
+		return maxUniqueCandidates
 	}
 	capacity *= queryCount
-	if capacity >= liveCount || segmentCount > liveCount/capacity {
-		return liveCount
+	if capacity >= maxUniqueCandidates || segmentCount > maxUniqueCandidates/capacity {
+		return maxUniqueCandidates
 	}
 	return capacity * segmentCount
 }

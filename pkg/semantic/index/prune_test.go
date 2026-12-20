@@ -303,7 +303,7 @@ func newStoreTestIndex(t *testing.T) Index {
 		Operational: OperationalLimits{
 			Capacity:  CapacityLimits{MaxLiveVectors: 16},
 			Ingestion: IngestionLimits{MaxChunksPerDocument: 2},
-			Search:    SearchLimits{MaxResults: 4, MaxCandidateChunks: 16, MaxChunksPerResult: 2},
+			Search:    SearchLimits{MaxResults: 4, MaxCandidateChunks: 16},
 		},
 	})
 	if err != nil {

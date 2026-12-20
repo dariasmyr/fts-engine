@@ -100,8 +100,6 @@ func validateSegmentCompatibility(index *hnsw.Index, config Config, rowCount int
 	return nil
 }
 
-const defaultCandidateChunks = 20
-
 // segmentView binds an immutable physical segment to an immutable local
 // liveness filter. The filter is view state, not mutable segment state.
 type segmentView struct {
@@ -110,7 +108,7 @@ type segmentView struct {
 }
 
 type chunkSearchResult struct {
-	Hits       []ChunkHit
+	Hits       []chunkHit
 	Stats      hnsw.SearchStats
 	Incomplete bool
 }
@@ -129,16 +127,6 @@ func mergeSearchStats(total *hnsw.SearchStats, partial hnsw.SearchStats) {
 	} else if total.Termination == "" {
 		total.Termination = partial.Termination
 	}
-}
-
-func resolveCandidateBudget(candidateChunks, maxCandidates int) (int, error) {
-	if candidateChunks == 0 {
-		return min(defaultCandidateChunks, maxCandidates), nil
-	}
-	if candidateChunks < 0 || candidateChunks > maxCandidates {
-		return 0, fmt.Errorf("%w: candidate chunks %d, max %d", ErrInvalidQueryConfig, candidateChunks, maxCandidates)
-	}
-	return candidateChunks, nil
 }
 
 func resolveEfSearch(efSearch int, defaults hnsw.SearchConfig) int {
@@ -162,25 +150,25 @@ func (view segmentView) search(ctx context.Context, query vector.Vector, k int, 
 		return chunkSearchResult{}, ErrInvalidSegment
 	}
 	if view.liveness.AllowedOrdinalCount() == 0 {
-		return chunkSearchResult{Hits: []ChunkHit{}}, nil
+		return chunkSearchResult{Hits: []chunkHit{}}, nil
 	}
 	searchOptions.ResultFilter = view.liveness
 	result, err := view.segment.index.SearchVector(ctx, query, k, searchOptions)
 	if err != nil {
 		return chunkSearchResult{}, err
 	}
-	hits := make([]ChunkHit, len(result.Hits))
+	hits := make([]chunkHit, len(result.Hits))
 	for i, hit := range result.Hits {
 		row, ok := view.segment.rowAt(int(hit.Ordinal))
 		if !ok {
 			return chunkSearchResult{}, ErrInternalState
 		}
-		hits[i] = ChunkHit{Ref: row.Chunk, Distance: hit.Distance}
+		hits[i] = chunkHit{Ref: row.Chunk, Distance: hit.Distance}
 	}
 	return chunkSearchResult{Hits: hits, Stats: result.Stats, Incomplete: result.Incomplete}, nil
 }
 
-func compareChunkHits(a, b ChunkHit) int {
+func compareChunkHits(a, b chunkHit) int {
 	if a.Distance < b.Distance {
 		return -1
 	}
@@ -197,17 +185,11 @@ func compareChunkHits(a, b ChunkHit) int {
 }
 
 func compareDocumentHits(a, b DocumentHit) int {
-	if a.Distance < b.Distance {
+	if a.BestChunkDistance < b.BestChunkDistance {
 		return -1
 	}
-	if a.Distance > b.Distance {
+	if a.BestChunkDistance > b.BestChunkDistance {
 		return 1
 	}
-	if a.DocID < b.DocID {
-		return -1
-	}
-	if a.DocID > b.DocID {
-		return 1
-	}
-	return 0
+	return cmp.Compare(a.BestChunk.DocID, b.BestChunk.DocID)
 }

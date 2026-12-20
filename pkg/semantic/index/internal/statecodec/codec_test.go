@@ -13,7 +13,9 @@ import (
 
 type rawSource struct{}
 
-func (rawSource) Header() Header      { return Header{Config: Config{Dimensions: 2}, SegmentCount: 1} }
+func (rawSource) Header() Header {
+	return Header{Config: Config{Dimensions: 2, MaxChunksPerDocument: 2}, SegmentCount: 1}
+}
 func (rawSource) Segment(int) Segment { return Segment{ID: 1, RowCount: 2, LivenessWords: []uint64{3}} }
 func (rawSource) Row(_, i int) Row {
 	return Row{VectorID: uint64(i + 1), DocID: "doc", ChunkID: "chunk", Field: "body", Ordinal: uint32(i)}

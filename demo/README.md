@@ -85,7 +85,6 @@ semantic:
     ef_construction: 128
   search:
     ef_search: 96
-    candidate_chunks: 20
   ollama:
     base_url: "http://localhost:11434"
     model: "nomic-embed-text:latest"
@@ -102,9 +101,10 @@ semantic:
     max_load_bytes: 8589934592 # 8 GiB
 ```
 
-`candidate_chunks` is the per-request candidate budget (the service ceiling is
-200). HNSW requires `max(configured_ef_search, candidate_chunks)` before the
-per-segment index-size cap, so keep both values within the operational limit.
+`ef_search` sets the starting search width. Remove `candidate_chunks` from old
+configs: the engine derives the candidate count from the width and can widen
+the search to find more distinct documents. The `candidate_chunks` diagnostic
+shows how many unique chunks reached document grouping.
 
 ### Choosing how to start
 
@@ -127,7 +127,7 @@ rebuild existing graphs or change the prepared Float32 rows stored on disk.
 
 For higher recall, set `semantic.search.ef_search: 200` in your existing
 configuration, or run `(cd demo && go run ./cmd/fts -config ./config/config_high_recall.yaml)`
-with the demo's default paths. Both profiles return the same candidate budget.
+with the demo's default paths.
 Search settings apply on the next launch, including to a loaded graph.
 `semantic.build` applies only when creating a new index: loading `CURRENT`
 retains its persisted build settings. To use the new construction settings

@@ -82,7 +82,7 @@ func TestStoreCommitFailureBeforeCurrentKeepsMutationPending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Hits) != 1 || result.Hits[0].DocID != "baseline" {
+	if len(result.Hits) != 1 || result.Hits[0].BestChunk.DocID != "baseline" {
 		t.Fatalf("Search() after failure hits = %+v, want only baseline", result.Hits)
 	}
 	loaded, err := readFixture(ctx, root, fixtureReadOptions{})
@@ -160,7 +160,7 @@ func TestStoreCommitIndeterminatePublishesCandidate(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s Search(): %v", view.name, err)
 		}
-		if len(result.Hits) != 1 || result.Hits[0].DocID != "candidate" {
+		if len(result.Hits) != 1 || result.Hits[0].BestChunk.DocID != "candidate" {
 			t.Fatalf("%s Search() hits = %+v, want candidate", view.name, result.Hits)
 		}
 	}
@@ -337,7 +337,7 @@ func TestStoreCommitBlocksMutationUntilPersistenceCompletes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Hits) != 1 || result.Hits[0].DocID != "captured" {
+	if len(result.Hits) != 1 || result.Hits[0].BestChunk.DocID != "captured" {
 		t.Fatalf("Search() after save returned hits %+v, want captured", result.Hits)
 	}
 	if _, err := capture(ctx, idx); !errors.Is(err, ErrPendingMutations) {

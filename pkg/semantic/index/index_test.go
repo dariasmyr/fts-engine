@@ -18,7 +18,7 @@ func TestIndexNormalizesEmbeddings(t *testing.T) {
 		Operational: OperationalLimits{
 			Capacity:  CapacityLimits{MaxLiveVectors: 8},
 			Ingestion: IngestionLimits{MaxChunksPerDocument: 2},
-			Search:    SearchLimits{MaxResults: 2, MaxCandidateChunks: 8, MaxChunksPerResult: 1},
+			Search:    SearchLimits{MaxResults: 2, MaxCandidateChunks: 8},
 		},
 	})
 	if err != nil {
@@ -46,7 +46,7 @@ func TestIndexNormalizesEmbeddings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Hits) != 1 || result.Hits[0].DocID != "doc" {
+	if len(result.Hits) != 1 || result.Hits[0].BestChunk.DocID != "doc" {
 		t.Fatalf("Search() hits = %+v, want doc", result.Hits)
 	}
 }
@@ -198,7 +198,7 @@ func TestIndexSearchDuringCommit(t *testing.T) {
 				searchDone <- err
 				return
 			}
-			if len(result.Hits) != 1 || result.Hits[0].DocID != "published" {
+			if len(result.Hits) != 1 || result.Hits[0].BestChunk.DocID != "published" {
 				searchDone <- fmt.Errorf("search hits = %+v, want published", result.Hits)
 				return
 			}

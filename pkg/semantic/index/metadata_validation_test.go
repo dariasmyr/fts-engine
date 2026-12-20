@@ -110,7 +110,6 @@ func TestPruneDistinguishesHistoricalCorruptionFromBudget(t *testing.T) {
 			rewriteGenerationState(t, root, gens[1], false, func(metadata *storedState) {
 				if tc.want == ErrCorrupt {
 					metadata.Config.Operational.Ingestion.MaxChunksPerDocument = 1
-					metadata.Config.Operational.Search.MaxChunksPerResult = 1
 					if err := metadata.Config.ValidateCanonical(); err != nil {
 						t.Fatal(err)
 					}

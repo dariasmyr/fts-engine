@@ -169,7 +169,7 @@ func checkSearch(t *testing.T, idx Index, queries [][768]float32, truth [][]stri
 	for pass := -1; pass < 3; pass++ {
 		for i := range queries {
 			start := time.Now()
-			res, err := idx.Search(t.Context(), [][]float32{queries[i][:]}, topK, QueryConfig{EfSearch: want.Ef, CandidateChunks: topK})
+			res, err := idx.Search(t.Context(), [][]float32{queries[i][:]}, topK, QueryConfig{EfSearch: want.Ef})
 			elapsed := time.Since(start)
 			if err != nil {
 				t.Fatal(err)
@@ -180,11 +180,24 @@ func checkSearch(t *testing.T, idx Index, queries [][768]float32, truth [][]stri
 			if pass != 0 {
 				continue
 			}
-			if err := encoder.Encode(res.Hits); err != nil {
+			// The frozen single-chunk corpus hashes the original JSON result shape.
+			type baselineHit struct {
+				DocID    string
+				Distance float64
+				Chunks   []chunkHit
+			}
+			baseline := make([]baselineHit, len(res.Hits))
+			for j, hit := range res.Hits {
+				baseline[j] = baselineHit{
+					DocID: string(hit.BestChunk.DocID), Distance: hit.BestChunkDistance,
+					Chunks: []chunkHit{{Ref: hit.BestChunk, Distance: hit.BestChunkDistance}},
+				}
+			}
+			if err := encoder.Encode(baseline); err != nil {
 				t.Fatal(err)
 			}
 			for _, hit := range res.Hits {
-				if slices.Contains(truth[i], string(hit.DocID)) {
+				if slices.Contains(truth[i], string(hit.BestChunk.DocID)) {
 					matches++
 				}
 			}

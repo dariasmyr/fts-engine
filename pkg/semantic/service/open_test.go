@@ -173,10 +173,10 @@ func TestServiceOpenRoundTripsUnicodeMetadata(t *testing.T) {
 		t.Fatalf("unexpected stored state: %+v", stats)
 	}
 	got, err := loaded.Search(ctx, "привет", service.SearchOptions{MaxResults: 1})
-	if err != nil || len(got.Hits) != 1 || len(got.Hits[0].Chunks) != 1 {
+	if err != nil || len(got.Hits) != 1 {
 		t.Fatalf("search after open: %+v, %v", got, err)
 	}
-	ref := got.Hits[0].Chunks[0].Ref
+	ref := got.Hits[0].BestChunk
 	if ref.DocID != doc.ID || ref.Field != "заголовок" || ref.ID != "заголовок/chunk-000000" {
 		t.Fatalf("loaded ref = %+v", ref)
 	}
@@ -355,7 +355,7 @@ func assertSearchHit(t *testing.T, semanticService *service.Service, query strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Hits) != 1 || result.Hits[0].DocID != want {
+	if len(result.Hits) != 1 || result.Hits[0].BestChunk.DocID != want {
 		t.Fatalf("Search(%q) hits = %+v, want %q", query, result.Hits, want)
 	}
 }

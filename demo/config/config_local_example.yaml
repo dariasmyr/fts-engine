@@ -60,7 +60,6 @@ semantic:
     ef_construction: 128
   search:
     ef_search: 96
-    candidate_chunks: 20
   ollama:
     base_url: "http://localhost:11434"
     model: "nomic-embed-text:latest"

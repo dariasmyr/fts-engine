@@ -27,7 +27,7 @@ func BenchmarkIndexSearchSmallCandidateBudget(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		result, err := index.Search(context.Background(), query, 10, QueryConfig{
-			CandidateChunks: 16,
+			EfSearch: 16,
 		})
 		if err != nil {
 			b.Fatal(err)
@@ -59,7 +59,7 @@ func BenchmarkIndexSearchMultiSegmentSmallCandidateBudget(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		result, err := index.Search(context.Background(), query, 10, QueryConfig{
-			CandidateChunks: 16,
+			EfSearch: 16,
 		})
 		if err != nil {
 			b.Fatal(err)
@@ -168,7 +168,7 @@ func benchmarkConfig(maxLive, maxStale, maxSegments int) Config {
 		Operational: OperationalLimits{
 			Capacity:       CapacityLimits{MaxLiveVectors: maxLive, MaxStaleVectors: maxStale, MaxSegments: maxSegments},
 			Ingestion:      IngestionLimits{MaxChunksPerDocument: 1},
-			Search:         SearchLimits{MaxResults: 10, MaxCandidateChunks: 64, MaxChunksPerResult: 1},
+			Search:         SearchLimits{MaxResults: 10, MaxCandidateChunks: 64},
 			SearchDefaults: hnsw.SearchConfig{EfSearch: 32, VisitLimit: maxLive},
 		},
 	}

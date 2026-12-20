@@ -9,11 +9,10 @@ import (
 )
 
 const (
-	defaultMaxChunksPerDocument    = 64
-	defaultMaxLiveVectors          = 1_000_000
-	defaultMaxSearchResults        = 20
-	defaultMaxChunkCandidates      = 200
-	defaultMaxChunksPerDocumentHit = 3
+	defaultMaxChunksPerDocument = 64
+	defaultMaxLiveVectors       = 1_000_000
+	defaultMaxSearchResults     = 20
+	defaultMaxChunkCandidates   = 200
 )
 
 // Config combines an Index contract with its model-backed pipeline contract.
@@ -47,7 +46,6 @@ func DefaultConfig(model embedding.Model) (Config, error) {
 				Search: index.SearchLimits{
 					MaxResults:         defaultMaxSearchResults,
 					MaxCandidateChunks: defaultMaxChunkCandidates,
-					MaxChunksPerResult: defaultMaxChunksPerDocumentHit,
 				},
 			},
 		},

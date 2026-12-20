@@ -149,8 +149,8 @@ func (s *serviceAdapter) SearchSemantic(ctx context.Context, query string, maxRe
 	}
 	items := make([]models.ResultData, 0, len(result.Hits))
 	for _, hit := range result.Hits {
-		distance := hit.Distance
-		items = append(items, models.ResultData{ID: string(hit.DocID), Distance: &distance})
+		distance := hit.BestChunkDistance
+		items = append(items, models.ResultData{ID: string(hit.BestChunk.DocID), Distance: &distance})
 	}
 	return &models.SearchResult{
 		ResultData:        items,

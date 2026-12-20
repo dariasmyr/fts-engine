@@ -39,9 +39,9 @@ type IngestionLimits struct {
 
 // SearchLimits bounds request-local search budgets and result shape.
 type SearchLimits struct {
-	MaxResults         int
+	MaxResults int
+	// MaxCandidateChunks caps the merged chunk list before document grouping.
 	MaxCandidateChunks int
-	MaxChunksPerResult int
 	MaxQueryChunks     int
 	MaxEfSearch        int
 	MaxVisitLimit      int
@@ -121,7 +121,6 @@ func (c Config) ValidateCanonical() error {
 		ingestion.MaxChunksPerDocument,
 		search.MaxResults,
 		search.MaxCandidateChunks,
-		search.MaxChunksPerResult,
 		search.MaxQueryChunks,
 		search.MaxEfSearch,
 		search.MaxVisitLimit,
@@ -138,8 +137,6 @@ func (c Config) ValidateCanonical() error {
 	if ingestion.MaxChunksPerDocument > capacity.MaxLiveVectors ||
 		search.MaxCandidateChunks < search.MaxResults ||
 		search.MaxCandidateChunks > capacity.MaxLiveVectors ||
-		search.MaxChunksPerResult > ingestion.MaxChunksPerDocument ||
-		min(defaultCandidateChunks, search.MaxCandidateChunks) > search.MaxEfSearch ||
 		defaults.EfSearch > search.MaxEfSearch || defaults.VisitLimit > search.MaxVisitLimit {
 		return ErrInvalidConfig
 	}

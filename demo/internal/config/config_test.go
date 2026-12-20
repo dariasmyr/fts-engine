@@ -46,7 +46,6 @@ func TestLoadReadsSemanticSearchConfig(t *testing.T) {
     ef_construction: 160
   search:
     ef_search: 12
-    candidate_chunks: 18
 `)
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
@@ -56,7 +55,7 @@ func TestLoadReadsSemanticSearchConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	want := SemanticSearchConfig{EfSearch: 12, CandidateChunks: 18}
+	want := SemanticSearchConfig{EfSearch: 12}
 	if !cfg.Semantic.Persistence.Quantize {
 		t.Fatal("expected quantization to be enabled from YAML")
 	}
@@ -97,7 +96,7 @@ func TestSemanticHNSWProfiles(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantBuild := SemanticBuildConfig{MaxNeighbors: 16, EfConstruction: 128}
-			wantSearch := SemanticSearchConfig{EfSearch: ef, CandidateChunks: 20}
+			wantSearch := SemanticSearchConfig{EfSearch: ef}
 			if source != path || !cfg.Semantic.Enabled || cfg.Semantic.Build != wantBuild || cfg.Semantic.Search != wantSearch {
 				t.Fatalf("profile %s: source=%s build=%+v search=%+v", file, source, cfg.Semantic.Build, cfg.Semantic.Search)
 			}

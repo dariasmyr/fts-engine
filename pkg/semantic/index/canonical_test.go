@@ -72,7 +72,7 @@ func TestDetachedIndexCannotPublishUnrelatedCanonicalRows(t *testing.T) {
 	}
 	for idx, want := range map[Index]float64{b: 0, s.Index(): 1} {
 		result, err := idx.Search(ctx, [][]float32{{0, 1}}, 1, QueryConfig{})
-		if err != nil || len(result.Hits) != 1 || result.Hits[0].DocID != "same" || math.Abs(result.Hits[0].Distance-want) > 1e-6 {
+		if err != nil || len(result.Hits) != 1 || result.Hits[0].BestChunk.DocID != "same" || math.Abs(result.Hits[0].BestChunkDistance-want) > 1e-6 {
 			t.Fatal(result, err)
 		}
 	}
@@ -286,7 +286,7 @@ func TestOpenQuantizesStoredSegment(t *testing.T) {
 		}
 	}
 	result, err := loaded.Index().Search(ctx, [][]float32{{1, 0}}, 2, QueryConfig{})
-	if err != nil || len(result.Hits) != 2 || result.Hits[0].DocID != "near" {
+	if err != nil || len(result.Hits) != 2 || result.Hits[0].BestChunk.DocID != "near" {
 		t.Fatalf("loaded search: %+v, %v", result, err)
 	}
 	info, err := Inspect(ctx, root, Limits{})
@@ -441,7 +441,7 @@ func TestInt8SemanticCommitRetryAndCompaction(t *testing.T) {
 		count int
 	}{{old, 1}, {idx.View(), 2}} {
 		result, err := tc.view.Search(ctx, [][]float32{a}, 2, QueryConfig{})
-		if err != nil || len(result.Hits) != tc.count || result.Hits[0].DocID != "first" {
+		if err != nil || len(result.Hits) != tc.count || result.Hits[0].BestChunk.DocID != "first" {
 			t.Fatalf("RAM search without storage: %v, %v", result.Hits, err)
 		}
 	}
@@ -456,7 +456,7 @@ func TestInt8SemanticCommitRetryAndCompaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := restored.Search(ctx, [][]float32{{0, 1}}, 1, QueryConfig{})
-	if err != nil || len(result.Hits) != 1 || result.Hits[0].DocID != "third" {
+	if err != nil || len(result.Hits) != 1 || result.Hits[0].BestChunk.DocID != "third" {
 		t.Fatalf("restored RAM index: hits=%v, err=%v", result.Hits, err)
 	}
 }

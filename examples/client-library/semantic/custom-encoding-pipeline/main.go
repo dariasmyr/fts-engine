@@ -39,7 +39,7 @@ func main() {
 		Operational: index.OperationalLimits{
 			Capacity:  index.CapacityLimits{MaxLiveVectors: 100, MaxStaleVectors: 100},
 			Ingestion: index.IngestionLimits{MaxChunksPerDocument: 16},
-			Search:    index.SearchLimits{MaxResults: 10, MaxCandidateChunks: 100, MaxChunksPerResult: 3},
+			Search:    index.SearchLimits{MaxResults: 10, MaxCandidateChunks: 100},
 		},
 	})
 	must(err)
@@ -57,7 +57,7 @@ func main() {
 	result, err := semanticService.Search(ctx, "hotel beside the river", service.SearchOptions{MaxResults: 1})
 	must(err)
 	for _, hit := range result.Hits {
-		fmt.Printf("doc=%s distance=%.1f\n", hit.DocID, hit.Distance)
+		fmt.Printf("doc=%s distance=%.1f\n", hit.BestChunk.DocID, hit.BestChunkDistance)
 	}
 }
 

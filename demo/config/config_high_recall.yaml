@@ -6,4 +6,3 @@ semantic:
     ef_construction: 128
   search:
     ef_search: 200
-    candidate_chunks: 20

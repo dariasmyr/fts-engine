@@ -4,43 +4,38 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
-// QueryConfig controls request-local semantic search budgets.
+// QueryConfig controls one search. Zero values use index defaults.
 type QueryConfig struct {
-	EfSearch        int
-	VisitLimit      int
-	CandidateChunks int
+	// EfSearch is the initial beam width, raised to at least the document count requested.
+	EfSearch int
+	// VisitLimit is shared by all query vectors, segments and search attempts.
+	VisitLimit int
 }
 
 // Validate checks request-local query values independently of index ceilings.
 func (c QueryConfig) Validate() error {
-	if c.CandidateChunks < 0 {
-		return ErrInvalidQueryConfig
-	}
 	if err := (hnsw.QueryConfig{EfSearch: c.EfSearch, VisitLimit: c.VisitLimit}).Validate(); err != nil {
 		return ErrInvalidQueryConfig
 	}
 	return nil
 }
 
-// ChunkHit identifies one matching source chunk and its vector distance from
-// the query. Smaller distances are better.
-type ChunkHit struct {
+type chunkHit struct {
 	Ref      Ref
 	Distance float64
 }
 
-// DocumentHit contains the best matching chunks for one document. Distance is
-// the smallest chunk distance. Chunks are ordered by ascending distance and
-// limited by the configured service limit.
+// DocumentHit identifies a document by its closest matching source chunk.
+// BestChunk.DocID is the document ID. Smaller distances are better.
 type DocumentHit struct {
-	DocID    document.ID
-	Distance float64
-	Chunks   []ChunkHit
+	BestChunk Ref
+	// BestChunkDistance is the smallest distance found between BestChunk
+	// and any query vector.
+	BestChunkDistance float64
 }
 
 // DocumentSearchResult contains document hits ordered by ascending distance
@@ -50,7 +45,7 @@ type DocumentSearchResult struct {
 	Hits []DocumentHit
 	// HNSWSearches is the number of segment-level HNSW searches actually run.
 	HNSWSearches int
-	// CandidateChunks is the total number of chunk candidates considered.
+	// CandidateChunks counts unique (document, chunk) pairs passed to grouping.
 	CandidateChunks int
 	// DistinctDocuments is counted before Hits is limited to the requested
 	// maximum result count.
@@ -58,11 +53,15 @@ type DocumentSearchResult struct {
 	// GroupingIncomplete reports that the candidate budget did not cover all
 	// live chunks or that an underlying ANN search terminated early.
 	GroupingIncomplete bool
-	// Stats contains the aggregated vector-search work.
+	// Stats sums traversal work across HNSW searches, including retries.
+	// ConfiguredEfSearch is the initial setting; AppliedEfSearch is the peak width.
 	Stats hnsw.SearchStats
 }
 
-type searchRequest struct{ k, efSearch, candidateChunks, visitLimit int }
+type searchRequest struct {
+	k, efSearch, visitLimit    int
+	maxCandidates, maxEfSearch int
+}
 
 // Search queries the current in-memory committed view. It performs no
 // persistence I/O.
@@ -132,12 +131,7 @@ func (s *IndexView) Search(
 	if err != nil {
 		return DocumentSearchResult{}, err
 	}
-	result.Hits, result.DistinctDocuments, err = groupDocumentHits(
-		ctx,
-		candidates,
-		request.k,
-		s.searchLimits.MaxChunksPerResult,
-	)
+	result.Hits, result.DistinctDocuments, err = groupDocumentHits(ctx, candidates, request.k)
 	if err != nil {
 		return DocumentSearchResult{}, err
 	}
@@ -157,19 +151,15 @@ func resolveSearchRequest(ctx context.Context, maxResultCount int, config QueryC
 	if maxResultCount <= 0 || maxResultCount > limits.MaxResults {
 		return searchRequest{}, fmt.Errorf("%w: result count %d, max %d", ErrInvalidQueryConfig, maxResultCount, limits.MaxResults)
 	}
-	candidateBudget, err := resolveCandidateBudget(config.CandidateChunks, limits.MaxCandidateChunks)
-	if err != nil {
-		return searchRequest{}, err
-	}
 	configuredEfSearch := resolveEfSearch(config.EfSearch, defaults)
-	requiredEfSearch := max(candidateBudget, configuredEfSearch)
+	requiredEfSearch := max(maxResultCount, configuredEfSearch)
 	if requiredEfSearch > limits.MaxEfSearch {
 		return searchRequest{}, fmt.Errorf(
-			"%w: required ef search %d (configured %d, candidate chunks %d), max %d",
+			"%w: required ef search %d (configured %d, results %d), max %d",
 			ErrInvalidQueryConfig,
 			requiredEfSearch,
 			configuredEfSearch,
-			candidateBudget,
+			maxResultCount,
 			limits.MaxEfSearch,
 		)
 	}
@@ -185,5 +175,8 @@ func resolveSearchRequest(ctx context.Context, maxResultCount int, config QueryC
 	if visitLimit == 0 {
 		visitLimit = defaults.VisitLimit
 	}
-	return searchRequest{k: maxResultCount, efSearch: configuredEfSearch, candidateChunks: candidateBudget, visitLimit: visitLimit}, nil
+	return searchRequest{
+		k: maxResultCount, efSearch: configuredEfSearch, visitLimit: visitLimit,
+		maxCandidates: limits.MaxCandidateChunks, maxEfSearch: limits.MaxEfSearch,
+	}, nil
 }

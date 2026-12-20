@@ -139,7 +139,6 @@ func TestIndexViewRejectsSearchOverridesAboveConfiguredMaximum(t *testing.T) {
 		name    string
 		options QueryConfig
 	}{
-		{name: "candidate chunks", options: QueryConfig{CandidateChunks: 17}},
 		{name: "ef search", options: QueryConfig{EfSearch: 17}},
 		{name: "visit limit", options: QueryConfig{VisitLimit: 33}},
 	}
@@ -168,7 +167,7 @@ func TestIndexViewRejectsRequiredEfSearchAboveConfiguredMaximum(t *testing.T) {
 		Operational: OperationalLimits{
 			Capacity:       CapacityLimits{MaxLiveVectors: 32, MaxStaleVectors: 32, MaxSegments: 8},
 			Ingestion:      IngestionLimits{MaxChunksPerDocument: 4},
-			Search:         SearchLimits{MaxResults: 4, MaxCandidateChunks: 30, MaxChunksPerResult: 2, MaxEfSearch: 20},
+			Search:         SearchLimits{MaxResults: 21, MaxCandidateChunks: 30, MaxEfSearch: 20},
 			SearchDefaults: hnsw.SearchConfig{EfSearch: 8, VisitLimit: 32},
 		},
 	})
@@ -178,8 +177,8 @@ func TestIndexViewRejectsRequiredEfSearchAboveConfiguredMaximum(t *testing.T) {
 	_, err = index.Search(
 		t.Context(),
 		[][]float32{{1, 1}},
-		1,
-		QueryConfig{CandidateChunks: 21, EfSearch: 8},
+		21,
+		QueryConfig{EfSearch: 8},
 	)
 	if !errors.Is(err, ErrInvalidQueryConfig) {
 		t.Fatalf("Search() error = %v, want ErrInvalidQueryConfig", err)
@@ -198,7 +197,7 @@ func TestIndexViewVisitBudgetIsSharedAcrossSegments(t *testing.T) {
 	tests := []struct {
 		name            string
 		visitLimit      int
-		candidateChunks int
+		efSearch        int
 		wantHits        int
 		wantVisited     int
 		wantIncomplete  bool
@@ -207,7 +206,7 @@ func TestIndexViewVisitBudgetIsSharedAcrossSegments(t *testing.T) {
 		{
 			name:            "one visit reaches one segment",
 			visitLimit:      1,
-			candidateChunks: 2,
+			efSearch:        2,
 			wantHits:        1,
 			wantVisited:     1,
 			wantIncomplete:  true,
@@ -216,20 +215,20 @@ func TestIndexViewVisitBudgetIsSharedAcrossSegments(t *testing.T) {
 		{
 			name:            "two visits reach both segments",
 			visitLimit:      2,
-			candidateChunks: 2,
+			efSearch:        2,
 			wantHits:        2,
 			wantVisited:     2,
 			wantIncomplete:  false,
 			wantTermination: hnsw.TerminationComplete,
 		},
 		{
-			name:            "candidate budget truncates merged hits",
+			name:            "narrow beam preserves hits across segments",
 			visitLimit:      2,
-			candidateChunks: 1,
-			wantHits:        1,
+			efSearch:        1,
+			wantHits:        2,
 			wantVisited:     2,
-			wantIncomplete:  true,
-			wantTermination: "candidate_limit",
+			wantIncomplete:  false,
+			wantTermination: hnsw.TerminationComplete,
 		},
 	}
 
@@ -242,9 +241,8 @@ func TestIndexViewVisitBudgetIsSharedAcrossSegments(t *testing.T) {
 				[][]float32{{0, 1}},
 				2,
 				QueryConfig{
-					CandidateChunks: tt.candidateChunks,
-					EfSearch:        2,
-					VisitLimit:      tt.visitLimit,
+					EfSearch:   tt.efSearch,
+					VisitLimit: tt.visitLimit,
 				},
 			)
 			if err != nil {
