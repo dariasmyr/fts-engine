@@ -19,8 +19,6 @@ type Config struct {
 	MaxStaleVectors      int
 	MaxSegments          int
 	MaxChunksPerDocument int
-	MaxResults           int
-	MaxCandidateChunks   int
 	MaxQueryChunks       int
 	MaxNeighbors         int
 	EfConstruction       int

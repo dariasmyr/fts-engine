@@ -154,11 +154,9 @@ config.Index.Operational.Capacity.MaxLiveVectors = 2_000_000
 config.Index.Operational.Capacity.MaxStaleVectors = 2_000_000
 config.Index.Operational.Ingestion.MaxChunksPerDocument = 96
 config.Index.Operational.Search = index.SearchLimits{
-	MaxResults:         50,
-	MaxCandidateChunks: 500,
-	MaxQueryChunks:     96,
-	MaxEfSearch:        500,
-	MaxVisitLimit:      2_000_000,
+	MaxQueryChunks: 96,
+	MaxEfSearch:    500,
+	MaxVisitLimit:  2_000_000,
 }
 config.Pipeline.Limits.MaxFields = 16
 config.Pipeline.Limits.MaxSourceBytes = 1 << 20
@@ -205,8 +203,8 @@ for _, hit := range result.Hits {
 }
 ```
 
-`service.SearchOptions{}` requests up to ten results within the configured
-ceiling and uses the index defaults for search budgets. `SearchDocument`
+`service.SearchOptions{}` requests up to ten documents and uses the index
+defaults for search budgets. `SearchDocument`
 accepts a structured query with the same options. Text queries use the same
 splitter as indexed documents. Short queries produce
 one embedding; long queries are split into overlapping chunks automatically.
@@ -231,23 +229,29 @@ not run this soft policy: if its candidate exceeds `MaxSegments` or
 `MaxStaleVectors`, it tries at most two partial rebuilds before a full rebuild
 if necessary. The soft cap does not override those hard limits.
 
-`MaxResults` counts documents. `BestChunk` identifies the matching document,
-field and byte range. `BestChunkDistance` is the smallest distance found
-between that chunk and any query vector.
-Read the source text from your own document store. The semantic search
-asks each segment for the beam's worth of chunks, starting at the larger of
-`EfSearch` and the requested document count, subject to `MaxCandidateChunks`.
-If too few distinct documents match, it can double the width up to
-`MaxEfSearch` and the candidate ceiling. Attempts reuse the query embeddings
-and share one `VisitLimit` across all segments and query vectors. The search
-can return fewer documents than requested; it never falls back to exact search.
+| Request option | Scope | Index ceiling |
+|---|---|---|
+| `EfSearch` | Level-zero beam width and maximum returned chunks per query vector per segment | `MaxEfSearch` |
+| `VisitLimit` | Total node visits across all query vectors and segments | `MaxVisitLimit` |
+| `MaxResults` (`maxResults` in `index.Search`) | Unique documents in the final response | No separate index ceiling |
 
-`result.Stats.ConfiguredEfSearch` is the initial setting and
-`result.Stats.AppliedEfSearch` the largest beam actually used.
-`result.Stats.VisitedNodes` sums visits, including repeat visits across
-`result.HNSWSearches` traversals. `result.CandidateChunks` counts unique
-chunks passed to grouping after merging and applying `MaxCandidateChunks`.
-That ceiling is not a memory limit: merging can temporarily hold more chunks.
+`MaxQueryChunks` bounds the number of query vectors. Each vector searches
+each live segment at most once. `EfSearch` does not limit node visits.
+With one query vector, three segments and `EfSearch=200`, up to 600 chunks
+can contribute to the answer. With `MaxResults=20`, the index returns the
+20 closest distinct documents it finds, breaking ties by document ID.
+Increasing `MaxResults` does not widen the beam or trigger retries. If the
+retrieved chunks cover fewer documents, the response contains fewer hits.
+
+`BestChunk` identifies the matching document, field and byte range.
+`BestChunkDistance` is the smallest distance found for that document across
+all query vectors. Read the source text from your own document store.
+
+`result.Stats.ConfiguredEfSearch` is the requested or default width and
+`result.Stats.AppliedEfSearch` the largest width used after segment-size caps.
+`result.Stats.VisitedNodes` sums visits across `result.HNSWSearches` traversals.
+`result.CandidateChunks` counts distinct (document, chunk) pairs and
+`result.DistinctDocuments` counts documents before the final result limit.
 
 ### Low-level semantic API
 
@@ -267,11 +271,9 @@ idx, err := index.New(index.Config{
 		},
 		Ingestion: index.IngestionLimits{MaxChunksPerDocument: 64},
 		Search: index.SearchLimits{
-			MaxResults:         20,
-			MaxCandidateChunks: 200,
-			MaxQueryChunks:     64,
-			MaxEfSearch:        200,
-			MaxVisitLimit:      1_000_000,
+			MaxQueryChunks: 64,
+			MaxEfSearch:    200,
+			MaxVisitLimit:  1_000_000,
 		},
 	},
 })

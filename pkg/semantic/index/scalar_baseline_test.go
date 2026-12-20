@@ -15,11 +15,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dariasmyr/fts-engine/v2/internal/binio"
+	"github.com/dariasmyr/fts-engine/v2/internal/binio/record"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/currentcodec"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/manifestcodec"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/storage"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
 const topK = 20
+
+const fullCorpusHash = "e0bc992e6e7ebcc3d4f848af49e39b11ef313d1773ce012a526d289406aa7759"
 
 var corpusRoot = flag.String("corpus-root", "", "directory containing sample-25k and sample-255k")
 
@@ -65,17 +72,10 @@ func TestResearch(t *testing.T) {
 		rows              int
 	}{
 		{"sample-25k", "16a81612dfefff721e28800ac8d3bc945baa60bd194165fe0db708accb67387f", 25000},
-		{"sample-255k", "e0bc992e6e7ebcc3d4f848af49e39b11ef313d1773ce012a526d289406aa7759", 244014},
+		{"sample-255k", fullCorpusHash, 244014},
 	} {
 		t.Run(corpus.name, func(t *testing.T) {
-			dir := filepath.Join(root, corpus.name)
-			current, err := os.ReadFile(filepath.Join(dir, "CURRENT"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := fmt.Sprintf("%x", sha256.Sum256(current)); got != corpus.currentHash {
-				t.Fatalf("unexpected CURRENT: %s", got)
-			}
+			dir := researchCorpus(t, filepath.Join(root, corpus.name), corpus.currentHash)
 			loaded, err := Open(t.Context(), dir, OpenOptions{Limits: Limits{MaxFileBytes: 1 << 30, MaxLoadBytes: 8 << 30}})
 			if err != nil {
 				t.Fatal(err)
@@ -88,6 +88,8 @@ func TestResearch(t *testing.T) {
 				t.Fatalf("expected one segment of %d rows", corpus.rows)
 			}
 			seg := snap.Segments[0]
+			model := loaded.Contract().Pipeline.Model
+			t.Logf("rows=%d model=%q revision=%q operational=%+v", len(seg.Rows), model.ID, model.Revision, snap.Revision.Config.Operational)
 			exact := seg.Index.Vectors().(*vector.Float32Matrix)
 			truth := exhaustive(t, exact, seg.Rows, queries[:])
 			for _, mode := range []string{"f32", "per-invNorm-x4"} {
@@ -105,6 +107,72 @@ func TestResearch(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The frozen single-segment fixtures predate SMAN v7. Re-encode only their
+// manifest and CURRENT as a standalone generation in a private test copy.
+func researchCorpus(t testing.TB, source, currentHash string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(source)); err != nil {
+		t.Fatal(err)
+	}
+	layout := storage.NewLayout(dir)
+	data, err := os.ReadFile(layout.Current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprintf("%x", sha256.Sum256(data)); got != currentHash {
+		t.Fatalf("unexpected CURRENT: %s", got)
+	}
+	limits := DefaultLimits()
+	head, err := currentcodec.Decode(data, limits.recordLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := layout.Manifest(head.GenerationID)
+	data, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sha256.Sum256(data) != head.ManifestHash {
+		t.Fatal("fixture manifest disagrees with CURRENT")
+	}
+	d, err := record.NewInput(data, "SMAN", 6, limits.recordLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.ReadUint64() != head.GenerationID || d.ReadUint32() != 1 {
+		t.Fatal("expected one segment in the frozen generation")
+	}
+	readRef := func() binio.FileRef {
+		ref := binio.FileRef{Size: d.ReadUint64()}
+		d.ReadInto(ref.SHA256[:])
+		return ref
+	}
+	segment := manifestcodec.SegmentRef{SegmentDirName: d.ReadString(), VectorsFile: readRef(), GraphFile: readRef()}
+	manifest := manifestcodec.Manifest{
+		GenerationID: head.GenerationID, Segments: []manifestcodec.SegmentRef{segment}, MetadataRef: readRef(),
+	}
+	if err := d.Done(); err != nil {
+		t.Fatal(err)
+	}
+	data, ref, err := manifestcodec.Encode(manifest, limits.manifestConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	head.ManifestHash = ref.SHA256
+	data, err = currentcodec.Encode(head, limits.recordLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(layout.Current, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 func checkBuild(t *testing.T, snap indexSnapshot, tc researchCase, queries [][768]float32, truth [][]string, stream bool, dir string) {
@@ -165,6 +233,7 @@ func checkSearch(t *testing.T, idx Index, queries [][768]float32, truth [][]stri
 	hash := sha256.New()
 	encoder := json.NewEncoder(hash)
 	matches := 0
+	var peakEf, candidates, visited, searches, limited int
 	var times []time.Duration
 	for pass := -1; pass < 3; pass++ {
 		for i := range queries {
@@ -179,6 +248,13 @@ func checkSearch(t *testing.T, idx Index, queries [][768]float32, truth [][]stri
 			}
 			if pass != 0 {
 				continue
+			}
+			peakEf = max(peakEf, res.Stats.AppliedEfSearch)
+			candidates += res.CandidateChunks
+			visited += res.Stats.VisitedNodes
+			searches += res.HNSWSearches
+			if res.Stats.Termination == hnsw.TerminationVisitLimit {
+				limited++
 			}
 			// The frozen single-chunk corpus hashes the original JSON result shape.
 			type baselineHit struct {
@@ -206,6 +282,7 @@ func checkSearch(t *testing.T, idx Index, queries [][768]float32, truth [][]stri
 	slices.Sort(times)
 	recall := float64(matches) / float64(topK*len(queries))
 	got := fmt.Sprintf("%x", hash.Sum(nil))
+	t.Logf("queries=%d peakEf=%d candidates=%d visited=%d searches=%d visitLimited=%d", len(queries), peakEf, candidates, visited, searches, limited)
 	t.Logf("ef=%d recall@20=%.8f p50=%s p95=%s p99=%s", want.Ef, recall, times[(len(times)*50-1)/100], times[(len(times)*95-1)/100], times[(len(times)*99-1)/100])
 	if recall != want.Recall20 || (want.ResultSHA256 != "" && got != want.ResultSHA256) {
 		t.Errorf("ef=%d recall=%v SHA256=%s, want %v %s", want.Ef, recall, got, want.Recall20, want.ResultSHA256)
@@ -243,7 +320,7 @@ func BenchmarkLoadInt8(b *testing.B) {
 	if root == "" {
 		b.Skip("pass -corpus-root to benchmark loading the full corpus")
 	}
-	dir := filepath.Join(root, "sample-255k")
+	dir := researchCorpus(b, filepath.Join(root, "sample-255k"), fullCorpusHash)
 	b.ReportAllocs()
 	b.SetBytes(244014 * 768 * 4)
 	for b.Loop() {

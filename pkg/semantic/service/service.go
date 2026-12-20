@@ -237,28 +237,31 @@ func (s *Service) DeleteDocument(
 	return s.index.DeleteDocument(ctx, docID)
 }
 
-// SearchOptions sets request-local budgets. Zero MaxResults selects up to
-// ten hits within the index limit. Other zero fields use index defaults.
+// SearchOptions sets request-local budgets. Zero EfSearch and VisitLimit use index defaults.
 type SearchOptions struct {
+	// MaxResults limits unique documents across all segments. Zero selects ten.
 	MaxResults int
-	EfSearch   int
+	// EfSearch sets the level-zero beam width and the maximum number of chunks
+	// retrieved from each segment per query vector.
+	EfSearch int
+	// VisitLimit is shared by all query vectors and segments.
 	VisitLimit int
 }
 
 func (s *Service) search(ctx context.Context, opts SearchOptions, encode func() ([][]float32, error)) (index.DocumentSearchResult, error) {
-	k := opts.MaxResults
-	if k == 0 {
-		k = min(10, s.index.Config().Operational.Search.MaxResults)
+	maxResults := opts.MaxResults
+	if maxResults == 0 {
+		maxResults = 10
 	}
 	q := index.QueryConfig{EfSearch: opts.EfSearch, VisitLimit: opts.VisitLimit}
-	if err := s.index.ValidateSearchRequest(ctx, k, q); err != nil {
+	if err := s.index.ValidateSearchRequest(ctx, maxResults, q); err != nil {
 		return index.DocumentSearchResult{}, err
 	}
 	rows, err := encode()
 	if err != nil {
 		return index.DocumentSearchResult{}, err
 	}
-	return s.index.Search(ctx, rows, k, q)
+	return s.index.Search(ctx, rows, maxResults, q)
 }
 
 // SearchDocument searches the committed view using a document query.

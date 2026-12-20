@@ -14,8 +14,6 @@ import (
 func TestSearchUsesFullBeamForDocumentGrouping(t *testing.T) {
 	cfg := newTestIndex(t).Config()
 	cfg.Operational.Capacity.MaxLiveVectors = 128
-	cfg.Operational.Search.MaxResults = 50
-	cfg.Operational.Search.MaxCandidateChunks = 100
 	cfg.Operational.Search.MaxEfSearch = 100
 	cfg.Operational.SearchDefaults.EfSearch = 64
 	cfg.Operational.SearchDefaults.VisitLimit = 128
@@ -38,19 +36,19 @@ func TestSearchUsesFullBeamForDocumentGrouping(t *testing.T) {
 		}
 		want := 64
 		if ef == 5 {
-			want = 50
+			want = 5
 		}
-		if len(r.Hits) != 50 || r.CandidateChunks != want || r.Stats.AppliedEfSearch != want {
+		if len(r.Hits) != min(50, want) || r.CandidateChunks != want || r.Stats.AppliedEfSearch != want || r.HNSWSearches != 1 {
 			t.Errorf("ef=%d: hits=%d candidates=%d stats=%+v", ef, len(r.Hits), r.CandidateChunks, r.Stats)
 		}
 	}
 }
 
-func TestGlobalCandidateCutoffBreaksTiesByDocument(t *testing.T) {
+func TestSearchMergesAllSegmentsBeforeDocumentCutoff(t *testing.T) {
 	for _, order := range [][]document.ID{{"b", "a", "c"}, {"c", "b", "a"}} {
 		cfg := newTestIndex(t).Config()
-		cfg.Operational.Search.MaxResults = 1
-		cfg.Operational.Search.MaxCandidateChunks = 1
+		cfg.Operational.Search.MaxEfSearch = 1
+		cfg.Operational.SearchDefaults.EfSearch = 1
 		i, err := New(cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -60,28 +58,31 @@ func TestGlobalCandidateCutoffBreaksTiesByDocument(t *testing.T) {
 			addTestDocument(t, i, id, testChunk(id, "same", 0, 1))
 			mustCommit(t, i)
 		}
-		for range 100 {
-			r, err := i.Search(t.Context(), [][]float32{{0, 1}}, 1, QueryConfig{EfSearch: 1})
+		for _, maxResults := range []int{1, 2, 3} {
+			r, err := i.Search(t.Context(), [][]float32{{0, 1}}, maxResults, QueryConfig{EfSearch: 1})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(r.Hits) != 1 || r.Hits[0].BestChunk.DocID != "a" || r.CandidateChunks != 1 || r.DistinctDocuments != 1 || r.HNSWSearches != 3 {
+			if len(r.Hits) != maxResults || r.Hits[0].BestChunk.DocID != "a" || r.CandidateChunks != 3 || r.DistinctDocuments != 3 || r.HNSWSearches != 3 || r.GroupingIncomplete {
 				t.Fatalf("order %v: %+v", order, r)
 			}
 		}
 	}
 }
 
-func TestOrderedGroupingMatchesReference(t *testing.T) {
+func TestGroupingMatchesReference(t *testing.T) {
 	rng := rand.New(rand.NewSource(42))
 	for trial := range 100 {
 		var input []chunkHit
 		for j := range trial {
 			input = append(input, chunkHit{Ref: Ref{DocID: document.ID(fmt.Sprint(rng.Intn(7))), ID: ChunkID(fmt.Sprint(j))}, Distance: float64(rng.Intn(8))})
 		}
-		slices.SortFunc(input, compareChunkHits)
-		k := 1 + rng.Intn(7)
-		got, n, err := groupDocumentHits(t.Context(), input, k)
+		best := make(bestChunks)
+		for _, hit := range input {
+			best.add(hit)
+		}
+		maxResults := 1 + rng.Intn(7)
+		got, err := best.topDocuments(t.Context(), maxResults)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -100,9 +101,9 @@ func TestOrderedGroupingMatchesReference(t *testing.T) {
 		slices.SortFunc(want, func(a, b DocumentHit) int {
 			return cmp.Or(cmp.Compare(a.BestChunkDistance, b.BestChunkDistance), cmp.Compare(a.BestChunk.DocID, b.BestChunk.DocID))
 		})
-		want = want[:min(k, len(want))]
-		if n != len(byDoc) || !reflect.DeepEqual(got, want) {
-			t.Fatalf("trial %d: got %+v (%d), want %+v (%d)", trial, got, n, want, len(byDoc))
+		want = want[:min(maxResults, len(want))]
+		if len(best) != len(byDoc) || !reflect.DeepEqual(got, want) {
+			t.Fatalf("trial %d: got %+v (%d), want %+v (%d)", trial, got, len(best), want, len(byDoc))
 		}
 	}
 }
@@ -137,8 +138,8 @@ func BenchmarkMultiChunkGroupingSearch(b *testing.B) {
 		b.Run(fmt.Sprintf("ef=%d", ef), func(b *testing.B) {
 			for b.Loop() {
 				r, err := i.Search(b.Context(), [][]float32{q, q}, 10, QueryConfig{EfSearch: ef})
-				if err != nil || r.CandidateChunks != cfg.Operational.Search.MaxCandidateChunks {
-					b.Fatalf("candidates=%d, error=%v", r.CandidateChunks, err)
+				if err != nil || len(r.Hits) != 10 || r.HNSWSearches != 20 || r.CandidateChunks > ef*10 || r.Stats.VisitedNodes > docs*chunks {
+					b.Fatalf("result=%+v, error=%v", r, err)
 				}
 			}
 		})

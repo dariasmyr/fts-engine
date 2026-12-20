@@ -798,7 +798,7 @@ func newTestIndex(t *testing.T, writers ...storageWriter) Index {
 		Operational: OperationalLimits{
 			Capacity:       CapacityLimits{MaxLiveVectors: 32, MaxStaleVectors: 32, MaxSegments: 8},
 			Ingestion:      IngestionLimits{MaxChunksPerDocument: 4},
-			Search:         SearchLimits{MaxResults: 4, MaxCandidateChunks: 16},
+			Search:         SearchLimits{MaxEfSearch: 16},
 			SearchDefaults: hnsw.SearchConfig{EfSearch: 8, VisitLimit: 32},
 		},
 	})

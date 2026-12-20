@@ -4,45 +4,37 @@ import (
 	"context"
 	"slices"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-
 	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
-
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 )
 
-// groupDocumentHits consumes the globally budgeted, unique (DocID, ChunkID)
-// hits from collectCandidates in compareChunkHits order. The first chunk for
-// each document is its best, with ties broken by chunk ID.
-func groupDocumentHits(ctx context.Context, candidates []chunkHit, k int) ([]DocumentHit, int, error) {
-	if ctx == nil {
-		return nil, 0, vector.ErrNilContext
+type bestChunks map[document.ID]chunkHit
+
+func (best bestChunks) add(hit chunkHit) {
+	previous, found := best[hit.Ref.DocID]
+	if !found || compareChunkHits(hit, previous) < 0 {
+		best[hit.Ref.DocID] = hit
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, 0, err
-	}
-	seen := make(map[document.ID]struct{})
-	hits := make([]DocumentHit, 0, min(k, len(candidates)))
-	for n, hit := range candidates {
-		if err := contextcheck.PeriodicError(ctx, n); err != nil {
-			return nil, 0, err
+}
+
+func (best bestChunks) topDocuments(ctx context.Context, maxResults int) ([]DocumentHit, error) {
+	hits := make([]DocumentHit, 0, len(best))
+	for _, hit := range best {
+		if err := contextcheck.PeriodicError(ctx, len(hits)); err != nil {
+			return nil, err
 		}
-		if _, ok := seen[hit.Ref.DocID]; ok {
-			continue
-		}
-		seen[hit.Ref.DocID] = struct{}{}
 		hits = append(hits, DocumentHit{BestChunk: hit.Ref, BestChunkDistance: hit.Distance})
 	}
 
 	if err := ctx.Err(); err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	slices.SortFunc(hits, compareDocumentHits)
-	if len(hits) > k {
-		hits = hits[:k]
+	if len(hits) > maxResults {
+		hits = hits[:maxResults]
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	return hits, len(seen), nil
+	return hits, nil
 }

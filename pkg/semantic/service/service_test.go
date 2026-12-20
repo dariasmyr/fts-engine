@@ -130,8 +130,8 @@ func TestServiceValidatesSearchBeforeEncoding(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := service.Search(t.Context(), "query", SearchOptions{MaxResults: 3}); err == nil {
-		t.Fatal("Search() with excessive result count returned nil error")
+	if _, err := service.Search(t.Context(), "query", SearchOptions{MaxResults: -1}); err == nil {
+		t.Fatal("Search() with negative result count returned nil error")
 	}
 	if _, err := service.Search(t.Context(), "query", SearchOptions{MaxResults: 1, EfSearch: 9}); err == nil {
 		t.Fatal("Search() with excessive ef search returned nil error")
@@ -263,7 +263,7 @@ func serviceTestConfig() index.Config {
 		Operational: index.OperationalLimits{
 			Capacity:  index.CapacityLimits{MaxLiveVectors: 8},
 			Ingestion: index.IngestionLimits{MaxChunksPerDocument: 2},
-			Search:    index.SearchLimits{MaxResults: 2, MaxCandidateChunks: 8},
+			Search:    index.SearchLimits{MaxEfSearch: 8},
 		},
 	}
 }
@@ -317,7 +317,6 @@ func TestNewAcceptsCompleteConfig(t *testing.T) {
 	config.Index.Operational.Ingestion.MaxChunksPerDocument = 128
 	config.Pipeline.Limits.MaxEmbeddingBytes = uint64(128 * client.Model().Dimensions * 4)
 	config.Index.Operational.Search = index.SearchLimits{
-		MaxResults: 12, MaxCandidateChunks: 128,
 		MaxQueryChunks: 128, MaxEfSearch: 128, MaxVisitLimit: config.Index.Operational.SearchDefaults.VisitLimit,
 	}
 
@@ -527,12 +526,7 @@ func TestNewRejectsInvalidConfig(t *testing.T) {
 	}{
 		{name: "invalid indexed vectors", mutate: func(c *Config) { c.Index.Operational.Capacity.MaxLiveVectors = 0 }},
 		{name: "invalid document chunks", mutate: func(c *Config) { c.Index.Operational.Ingestion.MaxChunksPerDocument = 0 }},
-		{name: "invalid search config", mutate: func(c *Config) { c.Index.Operational.Search = index.SearchLimits{} }},
-		{name: "search candidates exceed capacity", mutate: func(c *Config) {
-			c.Index.Operational.Capacity.MaxLiveVectors = 10
-			c.Index.Operational.Capacity.MaxStaleVectors = 10
-			c.Index.Operational.Search = index.SearchLimits{MaxResults: 5, MaxCandidateChunks: 11}
-		}},
+		{name: "invalid search config", mutate: func(c *Config) { c.Index.Operational.Search.MaxEfSearch = -1 }},
 		{name: "invalid built-in chunking", mutate: func(c *Config) { c.Pipeline.Chunking = chunk.Config{} }},
 	}
 	for _, test := range tests {
@@ -552,9 +546,7 @@ func TestNewUsesIndependentDocumentAndQueryChunkLimits(t *testing.T) {
 	config := defaultModelConfig(t, client)
 	config.Index.Operational.Ingestion.MaxChunksPerDocument = 7
 	config.Index.Operational.Search = index.SearchLimits{
-		MaxResults:         5,
-		MaxCandidateChunks: 10,
-		MaxQueryChunks:     3,
+		MaxQueryChunks: 3,
 	}
 	service, err := New(t.Context(), client, config)
 	if err != nil {

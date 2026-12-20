@@ -23,7 +23,6 @@ func run(ctx context.Context) error {
 		Operational: index.OperationalLimits{
 			Capacity:  index.CapacityLimits{MaxLiveVectors: 8},
 			Ingestion: index.IngestionLimits{MaxChunksPerDocument: 1},
-			Search:    index.SearchLimits{MaxResults: 2, MaxCandidateChunks: 8},
 		},
 	})
 	if err != nil {

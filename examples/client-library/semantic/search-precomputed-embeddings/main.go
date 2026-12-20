@@ -19,7 +19,6 @@ func main() {
 		Operational: index.OperationalLimits{
 			Capacity:  index.CapacityLimits{MaxLiveVectors: 100, MaxStaleVectors: 100},
 			Ingestion: index.IngestionLimits{MaxChunksPerDocument: 10},
-			Search:    index.SearchLimits{MaxResults: 10, MaxCandidateChunks: 100},
 		},
 	})
 	must(err)

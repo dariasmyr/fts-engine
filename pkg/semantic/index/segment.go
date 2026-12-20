@@ -135,17 +135,7 @@ func mergeSearchStats(total *hnsw.SearchStats, partial hnsw.SearchStats) {
 	}
 }
 
-func resolveEfSearch(efSearch int, defaults hnsw.SearchConfig) int {
-	if efSearch == 0 {
-		return defaults.EfSearch
-	}
-	return efSearch
-}
-
-func (view segmentView) search(ctx context.Context, query vector.Vector, k int, searchOptions hnsw.QueryConfig) (chunkSearchResult, error) {
-	if k <= 0 {
-		return chunkSearchResult{}, fmt.Errorf("%w: k must be positive: got %d", ErrInvalidQueryConfig, k)
-	}
+func (view segmentView) search(ctx context.Context, query vector.Vector, searchOptions hnsw.QueryConfig) (chunkSearchResult, error) {
 	if ctx == nil {
 		return chunkSearchResult{}, vector.ErrNilContext
 	}
@@ -159,7 +149,9 @@ func (view segmentView) search(ctx context.Context, query vector.Vector, k int, 
 		return chunkSearchResult{Hits: []chunkHit{}}, nil
 	}
 	searchOptions.ResultFilter = view.liveness
-	result, err := view.segment.index.SearchVector(ctx, query, k, searchOptions)
+	// Retrieve the full beam because multiple chunks can belong to the same document.
+	candidateCount := searchOptions.EfSearch
+	result, err := view.segment.index.SearchVector(ctx, query, candidateCount, searchOptions)
 	if err != nil {
 		return chunkSearchResult{}, err
 	}

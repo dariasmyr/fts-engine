@@ -34,7 +34,6 @@ type Limits struct {
 	MaxStringBytes       int
 	MaxChunksPerDocument int
 	MaxQueryChunks       int
-	MaxK                 int
 }
 
 // settings carries the normalized limits and save checkpoints for one operation.
@@ -66,7 +65,7 @@ func DefaultLimits() Limits {
 		MaxGraphLinks: math.MaxUint64, MaxLoadBytes: 1 << 30, MaxEfSearch: maxWireInt,
 		MaxVisitLimit: maxWireInt, MaxDimensions: maxWireInt, MaxVectors: maxVectorCount,
 		MaxDocuments: maxWireInt, MaxStringBytes: maxWireInt,
-		MaxChunksPerDocument: maxWireInt, MaxQueryChunks: maxWireInt, MaxK: maxWireInt,
+		MaxChunksPerDocument: maxWireInt, MaxQueryChunks: maxWireInt,
 	}
 }
 
@@ -92,7 +91,6 @@ func (c Limits) normalized() (Limits, error) {
 	c.MaxStringBytes = defaultIfZero(c.MaxStringBytes, defaults.MaxStringBytes)
 	c.MaxChunksPerDocument = defaultIfZero(c.MaxChunksPerDocument, defaults.MaxChunksPerDocument)
 	c.MaxQueryChunks = defaultIfZero(c.MaxQueryChunks, defaults.MaxQueryChunks)
-	c.MaxK = defaultIfZero(c.MaxK, defaults.MaxK)
 	if err := validateLimits(c); err != nil {
 		return Limits{}, err
 	}
@@ -138,7 +136,6 @@ func validateLimits(limits Limits) error {
 		{"MaxStringBytes", limits.MaxStringBytes, math.MaxUint32},
 		{"MaxChunksPerDocument", limits.MaxChunksPerDocument, math.MaxUint32},
 		{"MaxQueryChunks", limits.MaxQueryChunks, math.MaxUint32},
-		{"MaxK", limits.MaxK, math.MaxUint32},
 	} {
 		if field.value <= 0 || uint64(field.value) > field.max {
 			return fmt.Errorf("%w: %s=%d outside [1, %d]", ErrLimitExceeded, field.name, field.value, field.max)
@@ -167,7 +164,7 @@ func (limits Limits) stateConfig() statecodec.Limits {
 		MaxVectors: limits.MaxVectors, MaxSegments: limits.MaxVectors,
 		MaxDocuments: limits.MaxDocuments, MaxChunksPerDocument: limits.MaxChunksPerDocument,
 		MaxQueryChunks: limits.MaxQueryChunks,
-		MaxK:           limits.MaxK, MaxEfSearch: limits.MaxEfSearch, MaxVisitLimit: limits.MaxVisitLimit,
+		MaxEfSearch:    limits.MaxEfSearch, MaxVisitLimit: limits.MaxVisitLimit,
 	}
 }
 

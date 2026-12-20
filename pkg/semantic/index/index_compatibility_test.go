@@ -84,13 +84,6 @@ func TestCheckSameIndex(t *testing.T) {
 			want: ErrImmutableConfigMismatch,
 		},
 		{
-			name: "index result limit",
-			mutate: func(metadata *storedState) {
-				metadata.Config.Operational.Search.MaxResults++
-			},
-			want: ErrImmutableConfigMismatch,
-		},
-		{
 			name: "index search ceiling",
 			mutate: func(metadata *storedState) {
 				metadata.Config.Operational.Search.MaxEfSearch++

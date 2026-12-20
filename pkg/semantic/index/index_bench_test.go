@@ -168,7 +168,7 @@ func benchmarkConfig(maxLive, maxStale, maxSegments int) Config {
 		Operational: OperationalLimits{
 			Capacity:       CapacityLimits{MaxLiveVectors: maxLive, MaxStaleVectors: maxStale, MaxSegments: maxSegments},
 			Ingestion:      IngestionLimits{MaxChunksPerDocument: 1},
-			Search:         SearchLimits{MaxResults: 10, MaxCandidateChunks: 64},
+			Search:         SearchLimits{MaxEfSearch: 64},
 			SearchDefaults: hnsw.SearchConfig{EfSearch: 32, VisitLimit: maxLive},
 		},
 	}

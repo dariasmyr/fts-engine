@@ -38,14 +38,14 @@ type IngestionLimits struct {
 	MaxChunksPerDocument int
 }
 
-// SearchLimits bounds request-local search budgets and result shape.
+// SearchLimits bounds request-local search budgets.
 type SearchLimits struct {
-	MaxResults int
-	// MaxCandidateChunks caps the merged chunk list before document grouping.
-	MaxCandidateChunks int
-	MaxQueryChunks     int
-	MaxEfSearch        int
-	MaxVisitLimit      int
+	// MaxQueryChunks caps the number of vectors in one query.
+	MaxQueryChunks int
+	// MaxEfSearch caps the beam width per query vector and segment.
+	MaxEfSearch int
+	// MaxVisitLimit caps the visit budget for the entire query.
+	MaxVisitLimit int
 }
 
 // Validate checks whether c can be normalized into a valid index contract.
@@ -71,11 +71,11 @@ func (c Config) NormalizeForNew() (Config, error) {
 	if c.Build.EfConstruction == 0 {
 		c.Build.EfConstruction = max(128, c.Build.MaxNeighbors)
 	}
+	if search.MaxEfSearch == 0 {
+		search.MaxEfSearch = max(200, defaults.EfSearch)
+	}
 	if defaults.EfSearch == 0 {
-		defaults.EfSearch = max(search.MaxResults, min(search.MaxCandidateChunks, 96))
-		if search.MaxEfSearch > 0 {
-			defaults.EfSearch = min(defaults.EfSearch, search.MaxEfSearch)
-		}
+		defaults.EfSearch = min(96, search.MaxEfSearch)
 	}
 	if defaults.VisitLimit == 0 {
 		defaults.VisitLimit = capacity.MaxLiveVectors
@@ -85,9 +85,6 @@ func (c Config) NormalizeForNew() (Config, error) {
 	}
 	if search.MaxQueryChunks == 0 {
 		search.MaxQueryChunks = c.Operational.Ingestion.MaxChunksPerDocument
-	}
-	if search.MaxEfSearch == 0 {
-		search.MaxEfSearch = max(search.MaxCandidateChunks, defaults.EfSearch)
 	}
 	if search.MaxVisitLimit == 0 {
 		search.MaxVisitLimit = capacity.MaxLiveVectors
@@ -126,8 +123,6 @@ func (c Config) ValidateCanonical() error {
 		{"MaxStaleVectors", capacity.MaxStaleVectors},
 		{"MaxSegments", capacity.MaxSegments},
 		{"MaxChunksPerDocument", ingestion.MaxChunksPerDocument},
-		{"MaxResults", search.MaxResults},
-		{"MaxCandidateChunks", search.MaxCandidateChunks},
 		{"MaxQueryChunks", search.MaxQueryChunks},
 		{"MaxEfSearch", search.MaxEfSearch},
 		{"MaxVisitLimit", search.MaxVisitLimit},
@@ -141,10 +136,6 @@ func (c Config) ValidateCanonical() error {
 	switch {
 	case ingestion.MaxChunksPerDocument > capacity.MaxLiveVectors:
 		return fmt.Errorf("%w: MaxChunksPerDocument=%d exceeds MaxLiveVectors=%d", ErrInvalidConfig, ingestion.MaxChunksPerDocument, capacity.MaxLiveVectors)
-	case search.MaxCandidateChunks < search.MaxResults:
-		return fmt.Errorf("%w: MaxResults=%d exceeds MaxCandidateChunks=%d", ErrInvalidConfig, search.MaxResults, search.MaxCandidateChunks)
-	case search.MaxCandidateChunks > capacity.MaxLiveVectors:
-		return fmt.Errorf("%w: MaxCandidateChunks=%d exceeds MaxLiveVectors=%d", ErrInvalidConfig, search.MaxCandidateChunks, capacity.MaxLiveVectors)
 	case defaults.EfSearch > search.MaxEfSearch:
 		return fmt.Errorf("%w: EfSearch=%d exceeds MaxEfSearch=%d", ErrInvalidConfig, defaults.EfSearch, search.MaxEfSearch)
 	case defaults.VisitLimit > search.MaxVisitLimit:

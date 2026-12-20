@@ -35,31 +35,52 @@ func TestCandidateMergeCapacity(t *testing.T) {
 	}
 }
 
-func TestSearchWidensForDistinctDocumentsWithinVisitLimit(t *testing.T) {
+func TestSearchRanksDocumentsAcrossSegmentsAndQueryVectors(t *testing.T) {
+	idx := newTestIndex(t)
+	addTestDocument(t, idx, "a", testChunk("a", "1", 0, 1), testChunk("a", "2", 0.1, 1))
+	mustCommit(t, idx)
+	addTestDocument(t, idx, "b", testChunk("b", "1", 0.5, 1))
+	addTestDocument(t, idx, "c", testChunk("c", "1", 1, 0))
+	mustCommit(t, idx)
+
+	// Each search returns two chunks. Repeated matches count once, but a
+	// better distance from the second query must still change the ranking.
+	queries := [][]float32{{0, 1}, {1, 0}}
+	r, err := idx.Search(t.Context(), queries, 3, QueryConfig{EfSearch: 2, VisitLimit: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.HNSWSearches != 4 || r.Stats.AppliedEfSearch != 2 || r.CandidateChunks != 4 ||
+		r.DistinctDocuments != 3 || len(r.Hits) != 3 || r.GroupingIncomplete ||
+		r.Hits[0].BestChunk.DocID != "a" || r.Hits[1].BestChunk.DocID != "c" || r.Hits[2].BestChunk.DocID != "b" {
+		t.Fatalf("unexpected merged result: %+v", r)
+	}
+}
+
+func TestSearchDoesNotWidenForDuplicateDocuments(t *testing.T) {
 	idx := newTestIndex(t)
 	addTestDocument(t, idx, "a", testChunk("a", "1", 0, 1), testChunk("a", "2", 0.1, 1))
 	addTestDocument(t, idx, "b", testChunk("b", "1", 0.5, 1))
 	mustCommit(t, idx)
-	for _, limit := range []int{3, 6} {
+	for _, ef := range []int{2, 3} {
 		r, err := idx.Search(t.Context(), [][]float32{{0, 1}}, 2, QueryConfig{
-			EfSearch: 2, VisitLimit: limit,
+			EfSearch: ef, VisitLimit: 6,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if r.Stats.VisitedNodes > limit || r.Stats.ConfiguredEfSearch != 2 {
-			t.Fatalf("limit=%d: %+v", limit, r.Stats)
+		if r.Stats.VisitedNodes > 3 || r.Stats.ConfiguredEfSearch != ef || r.Stats.AppliedEfSearch != ef || r.HNSWSearches != 1 {
+			t.Fatalf("ef=%d: %+v", ef, r)
 		}
-		if limit == 3 {
-			if len(r.Hits) != 1 || r.HNSWSearches != 1 || !r.GroupingIncomplete {
-				t.Fatalf("exhausted budget: %+v", r)
+		if ef == 2 {
+			if len(r.Hits) != 1 || r.CandidateChunks != 2 || !r.GroupingIncomplete {
+				t.Fatalf("duplicate chunks: %+v", r)
 			}
 			continue
 		}
 		if len(r.Hits) != 2 || r.Hits[0].BestChunk.DocID != "a" || r.Hits[0].BestChunk.ID != "1" ||
-			r.Hits[1].BestChunk.DocID != "b" || r.CandidateChunks != 3 || r.HNSWSearches != 2 ||
-			r.Stats.AppliedEfSearch != 3 || r.GroupingIncomplete {
-			t.Fatalf("widened search: %+v", r)
+			r.Hits[1].BestChunk.DocID != "b" || r.CandidateChunks != 3 || r.GroupingIncomplete {
+			t.Fatalf("full beam: %+v", r)
 		}
 	}
 }

@@ -18,7 +18,7 @@ func TestIndexNormalizesEmbeddings(t *testing.T) {
 		Operational: OperationalLimits{
 			Capacity:  CapacityLimits{MaxLiveVectors: 8},
 			Ingestion: IngestionLimits{MaxChunksPerDocument: 2},
-			Search:    SearchLimits{MaxResults: 2, MaxCandidateChunks: 8},
+			Search:    SearchLimits{MaxEfSearch: 8},
 		},
 	})
 	if err != nil {

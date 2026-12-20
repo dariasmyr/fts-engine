@@ -20,8 +20,6 @@ func main() {
 	config.Index.Operational.Capacity.MaxLiveVectors = 100
 	config.Index.Operational.Capacity.MaxStaleVectors = 100
 	config.Index.Operational.Ingestion.MaxChunksPerDocument = 10
-	config.Index.Operational.Search.MaxResults = 10
-	config.Index.Operational.Search.MaxCandidateChunks = 100
 	semanticService, err := service.New(ctx, embedder, config)
 	must(err)
 

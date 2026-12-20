@@ -39,12 +39,6 @@ func indexStateSize(value Source, limits Limits) (uint64, error) {
 	if c.MaxQueryChunks > limits.MaxQueryChunks {
 		return 0, record.CodecErrorf(record.ErrLimitExceeded, "stored query chunk limit %d exceeds MaxQueryChunks=%d", c.MaxQueryChunks, limits.MaxQueryChunks)
 	}
-	if c.MaxResults > limits.MaxK {
-		return 0, record.CodecErrorf(record.ErrLimitExceeded, "stored MaxResults=%d exceeds MaxK=%d", c.MaxResults, limits.MaxK)
-	}
-	if c.MaxCandidateChunks > limits.MaxK {
-		return 0, record.CodecErrorf(record.ErrLimitExceeded, "stored MaxCandidateChunks=%d exceeds MaxK=%d", c.MaxCandidateChunks, limits.MaxK)
-	}
 	dimensions := uint64(c.Dimensions)
 	maxPhysicalVectors := uint64(c.MaxLiveVectors) + uint64(c.MaxStaleVectors)
 	if dimensions > math.MaxUint64/4 || (dimensions != 0 && maxPhysicalVectors > math.MaxUint64/(dimensions*4)) {
@@ -119,8 +113,6 @@ func validateConfigWireAndSize(
 		{name: "max stale vectors", value: c.MaxStaleVectors},
 		{name: "max segments", value: c.MaxSegments},
 		{name: "max chunks per document", value: c.MaxChunksPerDocument},
-		{name: "max documents per search", value: c.MaxResults},
-		{name: "max chunk candidates", value: c.MaxCandidateChunks},
 		{name: "max query chunks", value: c.MaxQueryChunks},
 		{name: "HNSW max neighbors", value: c.MaxNeighbors},
 		{name: "HNSW ef construction", value: c.EfConstruction},
@@ -184,7 +176,7 @@ func validateLimits(c Limits) error {
 	}
 	if c.MaxVectorBytes == 0 || c.MaxDimensions <= 0 || c.MaxVectors <= 0 ||
 		c.MaxSegments <= 0 || c.MaxDocuments <= 0 || c.MaxChunksPerDocument <= 0 || c.MaxQueryChunks <= 0 ||
-		c.MaxK <= 0 || c.MaxEfSearch <= 0 || c.MaxVisitLimit <= 0 {
+		c.MaxEfSearch <= 0 || c.MaxVisitLimit <= 0 {
 		return record.ErrLimitExceeded
 	}
 	return nil

@@ -47,37 +47,53 @@ func TestStateWireCompatibility(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			data, _, err := encodeState(want, testStateLimits())
-			if err != nil || !bytes.Equal(data, wire) {
-				t.Fatalf("unexpected SSTA bytes: %x, err: %v", data, err)
-			}
 			got, err := decodeState(wire, testStateLimits())
 			if err != nil || !reflect.DeepEqual(got, want) {
 				t.Fatalf("decoded state: %+v, err: %v", got, err)
+			}
+			// Only the retired MaxResults slot and checksum change on rewrite.
+			offset := record.HeaderSize + len(want.ID) + 6*record.Uint32Size
+			body := wire[:len(wire)-binio.CRC32Size]
+			binary.LittleEndian.PutUint32(body[offset:], 8)
+			binary.LittleEndian.PutUint32(wire[len(body):], binio.CRC32(body))
+			data, _, err := encodeState(got, testStateLimits())
+			if err != nil || !bytes.Equal(data, wire) {
+				t.Fatalf("unexpected SSTA bytes: %x, err: %v", data, err)
 			}
 		})
 	}
 }
 
-func TestStateReadsLegacyChunksPerResult(t *testing.T) {
+func TestStateReadsLegacySearchLimits(t *testing.T) {
 	want := testIndexState(t)
 	wire, _, err := encodeState(want, testStateLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
-	// After the index ID, dimensions, metric block and six uint32 limits.
-	offset := record.HeaderSize + len(want.ID) + 8*record.Uint32Size
-	body := wire[:len(wire)-binio.CRC32Size]
-	for _, n := range []uint32{2, 0, 3} {
-		binary.LittleEndian.PutUint32(body[offset:], n)
-		binary.LittleEndian.PutUint32(wire[len(body):], binio.CRC32(body))
-		got, err := decodeState(wire, testStateLimits())
-		if n == 2 {
-			if err != nil || !reflect.DeepEqual(got, want) {
-				t.Fatalf("legacy limit %d: %+v, %v", n, got, err)
+	for _, field := range []struct {
+		name string
+		slot int
+		max  uint32
+	}{
+		{"MaxResults", 6, 8},
+		{"MaxCandidateChunks", 7, 8},
+		{"MaxChunksPerResult", 8, 2},
+	} {
+		offset := record.HeaderSize + len(want.ID) + field.slot*record.Uint32Size
+		for _, n := range []uint32{2, 0, field.max + 1} {
+			data := slices.Clone(wire)
+			body := data[:len(data)-binio.CRC32Size]
+			binary.LittleEndian.PutUint32(body[record.HeaderSize+len(want.ID)+6*record.Uint32Size:], 2)
+			binary.LittleEndian.PutUint32(body[offset:], n)
+			binary.LittleEndian.PutUint32(data[len(body):], binio.CRC32(body))
+			got, err := decodeState(data, testStateLimits())
+			if n == 2 {
+				if err != nil || !reflect.DeepEqual(got, want) {
+					t.Fatalf("legacy %s=%d: %+v, %v", field.name, n, got, err)
+				}
+			} else if !errors.Is(err, record.ErrCorrupt) {
+				t.Fatalf("invalid legacy %s=%d: %v, want record.ErrCorrupt", field.name, n, err)
 			}
-		} else if !errors.Is(err, record.ErrCorrupt) {
-			t.Fatalf("invalid legacy limit %d: %v, want record.ErrCorrupt", n, err)
 		}
 	}
 }
@@ -261,7 +277,7 @@ func TestStateWireLayoutIsReproducible(t *testing.T) {
 		t.Fatal("encodeState produced different bytes for the same value")
 	}
 	const wantSize = 353
-	const wantHash = "7007eceb9b04d7999f63a527ec180e6b6d92e156ebe2fe0c835534bf0521de26"
+	const wantHash = "0b21ef791cf2551c842f0c3e8e4d69ce5a48a0fe4bb255f89d65096a6ff1242f"
 	if got := len(first); got != wantSize {
 		t.Fatalf("encoded size = %d, want %d", got, wantSize)
 	}
@@ -314,12 +330,6 @@ func TestStateGenerationConfigLimitsValidation(t *testing.T) {
 			name: "query chunks",
 			mutate: func(value *storedState) {
 				value.Config.Operational.Search.MaxQueryChunks = 17
-			},
-		},
-		{
-			name: "search results",
-			mutate: func(value *storedState) {
-				value.Config.Operational.Search.MaxResults = 129
 			},
 		},
 		{
@@ -384,7 +394,7 @@ func testIndexState(tb testing.TB) storedState {
 					Operational: OperationalLimits{
 						Capacity:       CapacityLimits{MaxLiveVectors: 8, MaxStaleVectors: 7, MaxSegments: 3},
 						Ingestion:      IngestionLimits{MaxChunksPerDocument: 2},
-						Search:         SearchLimits{MaxResults: 2, MaxCandidateChunks: 8, MaxQueryChunks: 3, MaxEfSearch: 8, MaxVisitLimit: 8},
+						Search:         SearchLimits{MaxQueryChunks: 3, MaxEfSearch: 8, MaxVisitLimit: 8},
 						SearchDefaults: hnsw.SearchConfig{EfSearch: 4, VisitLimit: 8},
 					},
 				},
@@ -414,7 +424,6 @@ func testStateLimits() statecodec.Limits {
 		MaxDocuments:         128,
 		MaxChunksPerDocument: 16,
 		MaxQueryChunks:       16,
-		MaxK:                 128,
 		MaxEfSearch:          128,
 		MaxVisitLimit:        128,
 	}

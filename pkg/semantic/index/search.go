@@ -10,9 +10,10 @@ import (
 
 // QueryConfig controls one search. Zero values use index defaults.
 type QueryConfig struct {
-	// EfSearch is the initial beam width, raised to at least the document count requested.
+	// EfSearch sets the level-zero beam width and the maximum number of chunks
+	// retrieved from each segment per query vector.
 	EfSearch int
-	// VisitLimit is shared by all query vectors, segments and search attempts.
+	// VisitLimit is shared by all query vectors and segments.
 	VisitLimit int
 }
 
@@ -51,25 +52,20 @@ type DocumentSearchResult struct {
 	// DistinctDocuments is counted before Hits is limited to the requested
 	// maximum result count.
 	DistinctDocuments int
-	// GroupingIncomplete reports that the candidate budget did not cover all
+	// GroupingIncomplete reports that the candidates did not cover all
 	// live chunks or that an underlying ANN search terminated early.
 	GroupingIncomplete bool
-	// Stats sums traversal work across HNSW searches, including retries.
-	// ConfiguredEfSearch is the initial setting; AppliedEfSearch is the peak width.
+	// Stats sums traversal work across HNSW searches. AppliedEfSearch is the
+	// largest width used after capping the configured width by segment size.
 	Stats hnsw.SearchStats
 }
 
-type searchRequest struct {
-	k, efSearch, visitLimit    int
-	maxCandidates, maxEfSearch int
-}
-
-// Search queries the current in-memory committed view. It performs no
-// persistence I/O.
+// Search returns up to maxResults unique documents from the current committed view.
+// It performs no persistence I/O. The document limit does not widen the beam.
 func (i Index) Search(
 	ctx context.Context,
 	queries [][]float32,
-	k int,
+	maxResults int,
 	config QueryConfig,
 ) (DocumentSearchResult, error) {
 	if ctx == nil {
@@ -79,15 +75,15 @@ func (i Index) Search(
 	if err := ctx.Err(); err != nil {
 		return DocumentSearchResult{}, err
 	}
-	return i.currentView().Search(ctx, queries, k, config)
+	return i.currentView().Search(ctx, queries, maxResults, config)
 }
 
 // ValidateSearchRequest checks request-local search budgets without executing a search.
-func (i Index) ValidateSearchRequest(ctx context.Context, k int, config QueryConfig) error {
+func (i Index) ValidateSearchRequest(ctx context.Context, maxResults int, config QueryConfig) error {
 	if i.state == nil {
 		return fmt.Errorf("%w: uninitialized index", ErrInvalidConfig)
 	}
-	_, err := resolveSearchRequest(ctx, k, config, i.state.config.Operational.Search, i.state.config.Operational.SearchDefaults)
+	_, err := resolveSearchRequest(ctx, maxResults, config, i.state.config.Operational.Search, i.state.config.Operational.SearchDefaults)
 	return err
 }
 
@@ -96,13 +92,13 @@ func (i Index) ValidateSearchRequest(ctx context.Context, k int, config QueryCon
 func (s *IndexView) Search(
 	ctx context.Context,
 	queries [][]float32,
-	k int,
+	maxResults int,
 	config QueryConfig,
 ) (DocumentSearchResult, error) {
 	if s == nil || s.spec.Dimensions() == 0 {
 		return DocumentSearchResult{}, fmt.Errorf("%w: uninitialized index view", ErrInvalidConfig)
 	}
-	request, err := resolveSearchRequest(ctx, k, config, s.searchLimits, s.searchConfig)
+	request, err := resolveSearchRequest(ctx, maxResults, config, s.searchLimits, s.searchConfig)
 	if err != nil {
 		return DocumentSearchResult{}, err
 	}
@@ -129,56 +125,46 @@ func (s *IndexView) Search(
 			Stats: hnsw.SearchStats{Termination: hnsw.TerminationComplete},
 		}, nil
 	}
-	candidates, result, err := collectCandidates(ctx, s.segments, s.liveCount, values, request)
+	best, result, err := collectCandidates(ctx, s.segments, s.liveCount, values, request)
 	if err != nil {
 		return DocumentSearchResult{}, err
 	}
-	result.Hits, result.DistinctDocuments, err = groupDocumentHits(ctx, candidates, request.k)
+	result.Hits, err = best.topDocuments(ctx, maxResults)
 	if err != nil {
 		return DocumentSearchResult{}, err
 	}
 	return result, nil
 }
 
-func resolveSearchRequest(ctx context.Context, maxResultCount int, config QueryConfig, limits SearchLimits, defaults hnsw.SearchConfig) (searchRequest, error) {
+func resolveSearchRequest(ctx context.Context, maxResults int, config QueryConfig, limits SearchLimits, defaults hnsw.SearchConfig) (QueryConfig, error) {
 	if ctx == nil {
-		return searchRequest{}, vector.ErrNilContext
+		return QueryConfig{}, vector.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
-		return searchRequest{}, err
+		return QueryConfig{}, err
 	}
 	if err := config.Validate(); err != nil {
-		return searchRequest{}, err
+		return QueryConfig{}, err
 	}
-	if maxResultCount <= 0 || maxResultCount > limits.MaxResults {
-		return searchRequest{}, fmt.Errorf("%w: k=%d, MaxResults=%d", ErrInvalidQueryConfig, maxResultCount, limits.MaxResults)
+	if maxResults <= 0 {
+		return QueryConfig{}, fmt.Errorf("%w: MaxResults=%d must be positive", ErrInvalidQueryConfig, maxResults)
 	}
-	configuredEfSearch := resolveEfSearch(config.EfSearch, defaults)
-	requiredEfSearch := max(maxResultCount, configuredEfSearch)
-	if requiredEfSearch > limits.MaxEfSearch {
-		return searchRequest{}, fmt.Errorf(
-			"%w: required EfSearch=%d (configured=%d, k=%d), MaxEfSearch=%d",
-			ErrInvalidQueryConfig,
-			requiredEfSearch,
-			configuredEfSearch,
-			maxResultCount,
-			limits.MaxEfSearch,
-		)
+	if config.EfSearch == 0 {
+		config.EfSearch = defaults.EfSearch
+	}
+	if config.EfSearch > limits.MaxEfSearch {
+		return QueryConfig{}, fmt.Errorf("%w: EfSearch=%d, MaxEfSearch=%d", ErrInvalidQueryConfig, config.EfSearch, limits.MaxEfSearch)
+	}
+	if config.VisitLimit == 0 {
+		config.VisitLimit = defaults.VisitLimit
 	}
 	if config.VisitLimit > limits.MaxVisitLimit {
-		return searchRequest{}, fmt.Errorf(
+		return QueryConfig{}, fmt.Errorf(
 			"%w: VisitLimit=%d, MaxVisitLimit=%d",
 			ErrInvalidQueryConfig,
 			config.VisitLimit,
 			limits.MaxVisitLimit,
 		)
 	}
-	visitLimit := config.VisitLimit
-	if visitLimit == 0 {
-		visitLimit = defaults.VisitLimit
-	}
-	return searchRequest{
-		k: maxResultCount, efSearch: configuredEfSearch, visitLimit: visitLimit,
-		maxCandidates: limits.MaxCandidateChunks, maxEfSearch: limits.MaxEfSearch,
-	}, nil
+	return config, nil
 }

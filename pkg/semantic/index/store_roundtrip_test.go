@@ -87,7 +87,7 @@ func TestStoreOpenRestoresHNSWSearch(t *testing.T) {
 		Operational: OperationalLimits{
 			Capacity:  CapacityLimits{MaxLiveVectors: 16},
 			Ingestion: IngestionLimits{MaxChunksPerDocument: 2},
-			Search:    SearchLimits{MaxResults: 4, MaxCandidateChunks: 16},
+			Search:    SearchLimits{MaxEfSearch: 16},
 		},
 	}
 	root := t.TempDir()
@@ -161,8 +161,7 @@ func TestStoreReopenAfterCompactionContinuesWriting(t *testing.T) {
 			Capacity:  CapacityLimits{MaxLiveVectors: 16, MaxStaleVectors: 16, MaxSegments: 8},
 			Ingestion: IngestionLimits{MaxChunksPerDocument: 2},
 			Search: SearchLimits{
-				MaxResults:         4,
-				MaxCandidateChunks: 16,
+				MaxEfSearch: 16,
 			},
 		},
 	}

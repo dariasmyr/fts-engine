@@ -14,7 +14,8 @@ import (
 type rawSource struct{}
 
 func (rawSource) Header() Header {
-	return Header{Config: Config{Dimensions: 2, MaxChunksPerDocument: 2}, SegmentCount: 1}
+	cfg := Config{Dimensions: 2, MaxChunksPerDocument: 2, MaxLiveVectors: 2, MaxEfSearch: 2}
+	return Header{Config: cfg, SegmentCount: 1}
 }
 func (rawSource) Segment(int) Segment { return Segment{ID: 1, RowCount: 2, LivenessWords: []uint64{3}} }
 func (rawSource) Row(_, i int) Row {
@@ -42,7 +43,7 @@ func rawRecord(t *testing.T) ([]byte, Limits) {
 	limits := Limits{
 		Limits:         record.Limits{MaxFileBytes: 1 << 20, MaxStringBytes: 1024},
 		MaxVectorBytes: 1 << 20, MaxDimensions: 128, MaxVectors: 128, MaxSegments: 16,
-		MaxDocuments: 128, MaxChunksPerDocument: 16, MaxQueryChunks: 16, MaxK: 128, MaxEfSearch: 128, MaxVisitLimit: 128,
+		MaxDocuments: 128, MaxChunksPerDocument: 16, MaxQueryChunks: 16, MaxEfSearch: 128, MaxVisitLimit: 128,
 	}
 	state, err := Prepare(rawSource{}, limits)
 	if err != nil {

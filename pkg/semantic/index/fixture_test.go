@@ -20,7 +20,6 @@ func fixtureConfig(model embedding.Model) (modelFixture, error) {
 		Operational: OperationalLimits{
 			Capacity:  CapacityLimits{MaxLiveVectors: 1000},
 			Ingestion: IngestionLimits{MaxChunksPerDocument: 64},
-			Search:    SearchLimits{MaxResults: 20, MaxCandidateChunks: 200},
 		},
 	}).NormalizeForNew()
 	if err != nil {

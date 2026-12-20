@@ -101,10 +101,11 @@ semantic:
     max_load_bytes: 8589934592 # 8 GiB
 ```
 
-`ef_search` sets the starting search width. Remove `candidate_chunks` from old
-configs: the engine derives the candidate count from the width and can widen
-the search to find more distinct documents. The `candidate_chunks` diagnostic
-shows how many unique chunks reached document grouping.
+`ef_search` sets the beam width per query vector and segment. The engine
+selects the best chunk per document across all searches before limiting the
+document count. It does not widen the beam to fill the result list. Remove
+`candidate_chunks` from old configs: it is now only a diagnostic counting
+unique chunks across all searches.
 
 ### Choosing how to start
 

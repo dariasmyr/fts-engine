@@ -65,8 +65,8 @@ func TestServiceAdapterSearchSemantic(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SearchSemantic() error = %v", err)
 	}
-	if len(result.ResultData) != 2 || result.ResultData[0].ID != "hotel" {
-		t.Fatalf("SearchSemantic() results = %+v, want hotel first", result.ResultData)
+	if len(result.ResultData) != 1 || result.ResultData[0].ID != "hotel" {
+		t.Fatalf("SearchSemantic() results = %+v, want only hotel at ef=1", result.ResultData)
 	}
 	if result.ResultData[0].Distance == nil {
 		t.Fatal("SearchSemantic() did not project distance")
@@ -74,8 +74,8 @@ func TestServiceAdapterSearchSemantic(t *testing.T) {
 	if result.Diagnostics == nil || result.Diagnostics.ExecutionStrategy != "hnsw" {
 		t.Fatalf("SearchSemantic() diagnostics = %+v", result.Diagnostics)
 	}
-	if result.Diagnostics.ConfiguredEfSearch != 1 || result.Diagnostics.AppliedEfSearch != 2 ||
-		result.Diagnostics.CandidateChunks != 2 || result.Diagnostics.IndexSearches != 1 {
+	if result.Diagnostics.ConfiguredEfSearch != 1 || result.Diagnostics.AppliedEfSearch != 1 ||
+		result.Diagnostics.CandidateChunks != 1 || result.Diagnostics.IndexSearches != 1 {
 		t.Fatalf("SearchSemantic() HNSW diagnostics = %+v", result.Diagnostics)
 	}
 }

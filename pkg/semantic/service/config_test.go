@@ -30,7 +30,7 @@ func TestDefaultConfigReturnsEffectiveConfig(t *testing.T) {
 		t.Fatalf("default normalized limits = %+v", config.Index.Operational.Capacity)
 	}
 	if config.Index.Operational.Search.MaxQueryChunks != defaultMaxChunksPerDocument ||
-		config.Index.Operational.Search.MaxEfSearch != defaultMaxChunkCandidates ||
+		config.Index.Operational.Search.MaxEfSearch != 200 ||
 		config.Index.Operational.Search.MaxVisitLimit != defaultMaxLiveVectors {
 		t.Fatalf("default search policy = %+v", config.Index.Operational.Search)
 	}

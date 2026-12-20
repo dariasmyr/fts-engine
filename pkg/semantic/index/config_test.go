@@ -15,8 +15,7 @@ func TestIndexConfigNormalizeForNewProducesCanonicalFrozenPolicy(t *testing.T) {
 			Capacity:  CapacityLimits{MaxLiveVectors: 100},
 			Ingestion: IngestionLimits{MaxChunksPerDocument: 7},
 			Search: SearchLimits{
-				MaxResults:         5,
-				MaxCandidateChunks: 20,
+				MaxEfSearch: 20,
 			},
 		},
 	}
@@ -86,11 +85,9 @@ func TestIndexEnforcesCanonicalOperationalLimits(t *testing.T) {
 	config.Operational.Capacity.MaxLiveVectors = 4
 	config.Operational.Ingestion.MaxChunksPerDocument = 2
 	config.Operational.Search = SearchLimits{
-		MaxResults:         2,
-		MaxCandidateChunks: 4,
-		MaxQueryChunks:     2,
-		MaxEfSearch:        4,
-		MaxVisitLimit:      4,
+		MaxQueryChunks: 2,
+		MaxEfSearch:    4,
+		MaxVisitLimit:  4,
 	}
 	config.Operational.SearchDefaults.EfSearch = 2
 	config.Operational.SearchDefaults.VisitLimit = 4
@@ -117,7 +114,7 @@ func TestIndexEnforcesCanonicalOperationalLimits(t *testing.T) {
 	mustCommit(t, index)
 
 	query := []float32{1, 0}
-	if _, err := index.Search(context.Background(), [][]float32{query}, 3, QueryConfig{}); !errors.Is(err, ErrInvalidQueryConfig) {
+	if _, err := index.Search(context.Background(), [][]float32{query}, 0, QueryConfig{}); !errors.Is(err, ErrInvalidQueryConfig) {
 		t.Fatalf("Search() result limit error = %v, want ErrInvalidQueryConfig", err)
 	}
 	if _, err := index.Search(context.Background(), [][]float32{query, query, query}, 1, QueryConfig{}); !errors.Is(err, ErrInvalidQuery) {
@@ -149,10 +146,6 @@ func TestIndexConfigValidateCanonicalOwnsRuntimeInvariants(t *testing.T) {
 		{name: "zero stale capacity", mutate: func(c *Config) { c.Operational.Capacity.MaxStaleVectors = 0 }},
 		{name: "zero segment capacity", mutate: func(c *Config) { c.Operational.Capacity.MaxSegments = 0 }},
 		{name: "zero ingestion limit", mutate: func(c *Config) { c.Operational.Ingestion.MaxChunksPerDocument = 0 }},
-		{name: "results exceed candidates", mutate: func(c *Config) { c.Operational.Search.MaxResults = c.Operational.Search.MaxCandidateChunks + 1 }},
-		{name: "candidates exceed capacity", mutate: func(c *Config) {
-			c.Operational.Search.MaxCandidateChunks = c.Operational.Capacity.MaxLiveVectors + 1
-		}},
 		{name: "zero query chunks", mutate: func(c *Config) { c.Operational.Search.MaxQueryChunks = 0 }},
 		{name: "zero ef ceiling", mutate: func(c *Config) { c.Operational.Search.MaxEfSearch = 0 }},
 		{name: "default ef exceeds ceiling", mutate: func(c *Config) { c.Operational.SearchDefaults.EfSearch = c.Operational.Search.MaxEfSearch + 1 }},
@@ -215,8 +208,7 @@ func testCanonicalIndexConfig() Config {
 			Capacity:  CapacityLimits{MaxLiveVectors: 128},
 			Ingestion: IngestionLimits{MaxChunksPerDocument: 8},
 			Search: SearchLimits{
-				MaxResults:         10,
-				MaxCandidateChunks: 64,
+				MaxEfSearch: 64,
 			},
 		},
 	}

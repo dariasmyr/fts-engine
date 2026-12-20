@@ -14,7 +14,7 @@ func TestPipelineContractCreationAndRestore(t *testing.T) {
 		Operational: OperationalLimits{
 			Capacity:  CapacityLimits{MaxLiveVectors: 100},
 			Ingestion: IngestionLimits{MaxChunksPerDocument: 2},
-			Search:    SearchLimits{MaxResults: 2, MaxCandidateChunks: 10, MaxQueryChunks: 3},
+			Search:    SearchLimits{MaxEfSearch: 10, MaxQueryChunks: 3},
 		},
 	}).NormalizeForNew()
 	if err != nil {

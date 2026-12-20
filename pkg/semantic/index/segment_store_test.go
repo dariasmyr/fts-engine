@@ -167,7 +167,7 @@ func TestPersistedVectorIdentityDoesNotDependOnSearchPolicy(t *testing.T) {
 
 	ctx := context.Background()
 	var hashes [2][sha256.Size]byte
-	for i, maxCandidates := range []int{8, 16} {
+	for i, maxEfSearch := range []int{8, 16} {
 		index, err := New(Config{
 			Dimensions: 2,
 
@@ -175,7 +175,7 @@ func TestPersistedVectorIdentityDoesNotDependOnSearchPolicy(t *testing.T) {
 				Capacity:  CapacityLimits{MaxLiveVectors: 16},
 				Ingestion: IngestionLimits{MaxChunksPerDocument: 2},
 				Search: SearchLimits{
-					MaxResults: 4, MaxCandidateChunks: maxCandidates,
+					MaxEfSearch: maxEfSearch,
 				},
 			},
 		})

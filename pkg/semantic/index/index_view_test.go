@@ -157,7 +157,7 @@ func TestIndexViewRejectsSearchOverridesAboveConfiguredMaximum(t *testing.T) {
 	}
 }
 
-func TestIndexViewRejectsRequiredEfSearchAboveConfiguredMaximum(t *testing.T) {
+func TestIndexViewRejectsEfSearchAboveConfiguredMaximum(t *testing.T) {
 	t.Parallel()
 
 	index, err := New(Config{
@@ -167,7 +167,7 @@ func TestIndexViewRejectsRequiredEfSearchAboveConfiguredMaximum(t *testing.T) {
 		Operational: OperationalLimits{
 			Capacity:       CapacityLimits{MaxLiveVectors: 32, MaxStaleVectors: 32, MaxSegments: 8},
 			Ingestion:      IngestionLimits{MaxChunksPerDocument: 4},
-			Search:         SearchLimits{MaxResults: 21, MaxCandidateChunks: 30, MaxEfSearch: 20},
+			Search:         SearchLimits{MaxEfSearch: 20},
 			SearchDefaults: hnsw.SearchConfig{EfSearch: 8, VisitLimit: 32},
 		},
 	})
@@ -177,8 +177,8 @@ func TestIndexViewRejectsRequiredEfSearchAboveConfiguredMaximum(t *testing.T) {
 	_, err = index.Search(
 		t.Context(),
 		[][]float32{{1, 1}},
-		21,
-		QueryConfig{EfSearch: 8},
+		1,
+		QueryConfig{EfSearch: 21},
 	)
 	if !errors.Is(err, ErrInvalidQueryConfig) {
 		t.Fatalf("Search() error = %v, want ErrInvalidQueryConfig", err)

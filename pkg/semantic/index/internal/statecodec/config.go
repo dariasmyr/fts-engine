@@ -15,7 +15,6 @@ type Limits struct {
 	MaxDocuments         int
 	MaxChunksPerDocument int
 	MaxQueryChunks       int
-	MaxK                 int
 	MaxEfSearch          int
 	MaxVisitLimit        int
 }
@@ -25,14 +24,15 @@ func encodeIndexConfig(e *record.Output, c Config) {
 	e.WriteUint8(binio.VectorMetricCosine)
 	e.WriteUint8(0)
 	e.WriteUint16(0)
+	legacyLimit := min(c.MaxLiveVectors, c.MaxEfSearch)
 	values := []int{
 		c.MaxLiveVectors,
 		c.MaxStaleVectors,
 		c.MaxSegments,
 		c.MaxChunksPerDocument,
-		c.MaxResults,
-		c.MaxCandidateChunks,
-		1, // Legacy MaxChunksPerResult slot; search returns one best chunk.
+		legacyLimit, // Legacy MaxResults slot.
+		legacyLimit, // Legacy MaxCandidateChunks slot.
+		1,           // Legacy MaxChunksPerResult slot; search returns one best chunk.
 		c.MaxQueryChunks,
 		c.MaxNeighbors,
 		c.EfConstruction,
@@ -56,8 +56,11 @@ func decodeIndexConfig(d *record.Input) Config {
 	c.MaxStaleVectors = int(d.ReadUint32())
 	c.MaxSegments = int(d.ReadUint32())
 	c.MaxChunksPerDocument = int(d.ReadUint32())
-	c.MaxResults = int(d.ReadUint32())
-	c.MaxCandidateChunks = int(d.ReadUint32())
+	legacyMaxResults := int(d.ReadUint32())
+	legacyCandidates := int(d.ReadUint32())
+	if legacyMaxResults < 1 || legacyMaxResults > legacyCandidates || legacyCandidates > c.MaxLiveVectors {
+		d.RejectCorrupt()
+	}
 	// Older indices allowed multiple chunks per result. Validate the stored
 	// limit before discarding it so corrupt headers are still rejected.
 	if n := int(d.ReadUint32()); n < 1 || n > c.MaxChunksPerDocument {
