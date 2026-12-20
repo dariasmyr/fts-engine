@@ -71,6 +71,14 @@ Search entry points are in [`search.go`](pkg/semantic/index/search.go); [`view.g
 
 ## Install
 
+From a checkout, try the library without a published tag or a model server:
+
+```bash
+go run ./examples/client-library/semantic/search-precomputed-embeddings
+```
+
+Once a v2 release is published, install it from your application's module:
+
 ```bash
 go get github.com/dariasmyr/fts-engine/v2@latest
 ```
@@ -352,12 +360,12 @@ if err != nil {
 applications may provide their own. `NewWithEncoders` accepts only memory-only
 indexes. For durable custom encoding, feed prepared embeddings to a raw store.
 
-See the runnable [`semantic-commit` example](examples/client-library/semantic/publish-updates/main.go)
-for commit visibility, [`semantic-index`](examples/client-library/semantic/search-precomputed-embeddings/main.go)
+See the runnable [`publish-updates` example](examples/client-library/semantic/publish-updates/main.go)
+for commit visibility, [`search-precomputed-embeddings`](examples/client-library/semantic/search-precomputed-embeddings/main.go)
 for direct index use, and
-[`semantic-custom-encoder`](examples/client-library/semantic/custom-encoding-pipeline/main.go)
+[`custom-encoding-pipeline`](examples/client-library/semantic/custom-encoding-pipeline/main.go)
 for `encoding.NewPipeline` with `service.NewWithEncoders`. The
-[`semantic-ollama` example](examples/client-library/semantic/help-center-search/main.go)
+[`help-center-search` example](examples/client-library/semantic/help-center-search/main.go)
 shows the higher-level model-backed path.
 
 **Ollama:** Use the same model revision for indexing and queries. `ollama.New`
@@ -731,7 +739,8 @@ immutable semantic generations.
 | snapshot | yes | `SaveSnapshot`, `LoadSnapshot` | restores a mutable service |
 | segment | no | `SaveSegment`, `LoadSegment` | restores a sealed read-only service |
 
-Important details:
+The examples below use `ftspersist` as the import alias for
+`github.com/dariasmyr/fts-engine/v2/pkg/fts/persistence`.
 
 - snapshot and segment formats are different and not interchangeable
 - `mmap` is available only for segments via `ftspersist.SegmentLoadOptions{Access: ftspersist.AccessMmap}`
@@ -870,7 +879,8 @@ the row count. Inspection does not confirm durability.
 
 #### Representation and limits
 
-SMAN v7 and SVEC v3 are required; rebuild older indexes in a fresh path.
+The store reads SCUR v1, SMAN v7, SSTA v19, SVEC v3 and VHNG v2.
+For incompatible versions, [rebuild in a new directory](MIGRATION.md#semantic-storage-migration).
 Vectors on disk are always prepared Float32. `cfg.Index.Representation` at
 creation and `OpenOptions.Representation` at reopen select Float32 (default)
 or Int8 in RAM. Reopening retains graph topology. New and rebuilt graphs use
@@ -880,8 +890,9 @@ Float32 rows from disk; searches use RAM only. There is no semantic mmap mode.
 Set `Limits` on creation, open and administrative operations for large indexes.
 `MaxFileBytes` must cover the largest compacted file; `MaxLoadBytes` is a
 conservative validation estimate, not a cap on heap usage or process RSS.
-Operation-scoped locking requires Linux, macOS or FreeBSD and a filesystem
-supporting atomic rename and directory sync. On Windows, semantic storage
+Operation-scoped locking requires a filesystem supporting atomic rename and
+directory sync. The lock is enabled on Linux, macOS, FreeBSD, Android and iOS.
+On Windows, semantic storage
 operations return `ErrLockUnsupported` when acquiring the lock.
 
 ### Stream Bundles
@@ -945,22 +956,14 @@ Runtime diagnostics are separate from `textproc.ObservabilityPipeline()`.
 
 ## Client Examples
 
-`examples/client-library` contains the examples that match the current public API.
+See the [example catalog](examples/client-library/README.md) for prerequisites
+and run order. From the repository root, try:
 
-- `default` - minimal in-memory usage
-- `preset` - preset pipeline via `pkg/ftspreset`
-- `custom-options` - custom pipeline and filter
-- `flat-observability` - flat index with technical-token analysis
-- `segment-pipeline-compatibility` - pipeline-compatible sealed segment restore
-- `rank-profile` - multi-field ranking with weighted field scoring
-- `semantic-commit` - mutable document search with explicit commit visibility
-- `semantic-custom-encoder` - low-level semantic index with caller-owned encoders
-- `semantic-index` - direct semantic index usage with caller-produced vectors
-- `semantic-persistence` - persisted writable restart and generation update
-- `snapshot-*` - mutable snapshot save and restore
-- `segment-*` - sealed segment save and restore, including `mmap`
-
-All of these examples currently build and run from repository root.
+```bash
+go run ./examples/client-library/lexical/keyword-search
+go run ./examples/client-library/semantic/publish-updates
+go run ./examples/client-library/semantic/reopen-and-rollback
+```
 
 ## Repository Tooling
 

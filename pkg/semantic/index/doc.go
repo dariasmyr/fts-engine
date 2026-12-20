@@ -80,7 +80,7 @@
 // A generation represents one complete committed snapshot. Its manifest
 // references the segment objects and the index metadata file.
 //
-// index-metadata.bin stores the SSTA record required to resume writes after
+// index-metadata.bin stores the SSTA v19 record required to resume writes after
 // restore, including configuration, index version and allocation
 // metadata, vector-to-chunk mappings, and liveness information. Service-aware
 // generations additionally contain the immutable model pipeline configuration.
@@ -146,9 +146,9 @@
 // operation. This prevents CURRENT replacement or pruning while a generation
 // is being loaded.
 //
-// Writable locking is supported on Linux, macOS, and FreeBSD. On Windows and
-// other platforms these operations return ErrLockUnsupported. This is intentionally
-// stricter than ftspersist, which has a Windows LockFileEx implementation.
+// Store locking is enabled on Linux, macOS, FreeBSD, Android and iOS.
+// Other platforms, including Windows, return [ErrLockUnsupported] when
+// acquiring the lock. Lexical persistence has separate locking rules.
 //
 // Durable commit and compaction require no caller-side mutex. The index holds
 // its mutation gate through candidate preparation, synchronous persistence,

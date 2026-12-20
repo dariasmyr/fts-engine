@@ -407,8 +407,25 @@ Output:
   stdout, e.g. `> benchmarks/results/semantic/search.txt`. `semantic-prepare`
   uses `-out` for the index directory, not a JSON report.
 
-See the [semantic benchmark reference](internal/semanticbench/README.md)
-for dataset layout, exact ranking, build time, Open, heap, RSS, and maintenance.
+### Build and storage benchmarks
+
+Measure construction from prepared vectors separately from opening a store:
+
+```bash
+go test ./benchmarks/internal/semanticbench \
+  -run '^$' -bench '^BenchmarkBuild$' -benchmem -benchtime=1x -cpu=1 -timeout=45m -args \
+  -dataset="$PWD/benchmarks/data/semantic/wiki-25k" -segments=1 -build-repr=float32
+
+FTS_PERSISTENCE_BENCH_ROOT="$PWD/benchmarks/work/semantic/wiki-25k-f32-1seg/store" \
+  go test ./pkg/semantic/index -run '^$' -bench '^BenchmarkPersistenceCorpus$' \
+  -benchmem -benchtime=1x -cpu=1 -timeout=45m
+```
+
+`Open` and `OpenInt8` report live Go heap after GC (`heap-live-B`).
+`B/op` measures cumulative allocations. For peak RSS, run each scenario
+in a separate process using a precompiled test binary and an OS memory tool.
+Mutations use private copies. Use a multi-segment artifact for `Compact`;
+it skips when there is nothing to merge or reclaim.
 
 ## Common Flags
 

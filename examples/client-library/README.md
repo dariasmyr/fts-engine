@@ -14,7 +14,16 @@ cd my-fts-app
 go mod init example.com/my-fts-app
 ```
 
-2. Add the dependency:
+2. To try an unpublished checkout, point your application at its absolute
+   path. The version below is a local placeholder resolved by `replace`:
+
+```bash
+go mod edit -replace=github.com/dariasmyr/fts-engine/v2=/absolute/path/to/fts-engine
+go get github.com/dariasmyr/fts-engine/v2@v2.0.0
+```
+
+   Once v2 is published, use the public module instead (remove any local
+   override with `go mod edit -dropreplace=github.com/dariasmyr/fts-engine/v2`):
 
 ```bash
 go get github.com/dariasmyr/fts-engine/v2@latest
@@ -23,6 +32,7 @@ go get github.com/dariasmyr/fts-engine/v2@latest
 3. Copy one of the examples below into your project and run:
 
 ```bash
+go mod tidy
 go run .
 ```
 

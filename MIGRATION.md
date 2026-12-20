@@ -1,7 +1,8 @@
 # Migrating to v2
 
-Version 2 introduces a deliberate breaking change to pipeline identity and
-persistence metadata.
+Version 2 requires Go 1.25 or newer. Before upgrading, stop writers, back up
+the complete storage directories and keep the original input documents.
+Rebuild into separate paths and verify the results before switching readers.
 
 - Change imports from `github.com/dariasmyr/fts-engine/...` to
   `github.com/dariasmyr/fts-engine/v2/...`.
@@ -23,6 +24,7 @@ The lexical API changes do not require rebuilding v2 snapshots.
 
 | Earlier v2 API | Current API and caller action |
 |---|---|
+| `pkg/ftspersist` | Import `ftspersist "github.com/dariasmyr/fts-engine/v2/pkg/fts/persistence"` to keep the old local name. |
 | `fts.DocID`, `fts.Document`, `fts.Field` / `fts.FieldData`, `fts.DefaultField` | Import `pkg/document` and use `document.ID`, `document.Document`, `document.FieldData`, `document.DefaultField`. This includes IDs in search results, candidate lists, registries and persistence APIs. |
 | `service.DocumentEncoder` and `service.QueryEncoder` methods taking `fts.Document` | Accept `document.Document` in `EncodeDocument` and `EncodeQueryDocument`. `document.FieldData.Content()` returns nonempty `Text`, otherwise `Value`. |
 | `fts.FieldData.Pipeline` | Configure per-field defaults with `fts.WithFieldPipelines`. For a per-document override, call `engine.IndexWithFieldPipelines(ctx, doc, map[string]fts.Pipeline{"title": p})`. Descriptor checks still apply. |
@@ -62,13 +64,19 @@ distance semantics. Squared-L2 indexes cannot be opened as cosine indexes.
 | `ErrUnsupportedMatrixFileVersion` | `ErrUnsupportedVersion` |
 | `ErrMatrixFileLimitExceeded` | `ErrLimitExceeded` |
 
-The error categories and SVEC v3 bytes are unchanged. Compare against the
-sentinels rather than matching diagnostic text: semantic persistence errors
-now use the `semantic/persistence:` prefix.
+SVEC v3 bytes are unchanged. Use `errors.Is` with the owning package's
+sentinels, for example `index.ErrUnsupportedVersion` for an incompatible
+semantic store. Diagnostic prefixes are not part of the API.
 
 ## Semantic storage migration
 
-Rebuild pre-v7 SMAN roots in a fresh path. There is no automatic conversion.
+The supported records are `CURRENT` (SCUR v1), manifest (SMAN v7),
+index metadata (SSTA v19), vectors (SVEC v3) and graph (VHNG v2).
+Even with SMAN v7, SSTA v18 is incompatible. There is no automatic conversion.
+Rebuild from the original documents or matching embeddings in a fresh path.
+Verify committed document IDs and representative searches after reopening.
+Keep the old root and matching binary together for rollback; restoring a
+generation does not convert formats.
 Creation installs empty generation 1 and refuses an existing `CURRENT`.
 Raw stores do not infer a model from vectors. Passing `CreateOptions.Pipeline`
 asserts a matching `index.PipelineContract` for all writes. An unbound raw
