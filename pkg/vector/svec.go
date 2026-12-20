@@ -2,6 +2,7 @@ package vector
 
 import (
 	"errors"
+	"fmt"
 	"math"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/binio"
@@ -31,7 +32,7 @@ const (
 )
 
 var (
-	ErrCorruptFile        = errors.New("vector: corrupt file")
+	ErrCorruptFile        = errors.New("corrupt SVEC file")
 	ErrUnsupportedVersion = errors.New("vector: unsupported file version")
 	ErrLimitExceeded      = errors.New("vector: file limit exceeded")
 )
@@ -54,7 +55,7 @@ type FileLimits struct {
 
 func (l FileLimits) validate() error {
 	if l.MaxVectorBytes == 0 || l.MaxDimensions <= 0 || l.MaxVectors <= 0 {
-		return ErrLimitExceeded
+		return fmt.Errorf("%w: MaxVectorBytes=%d, MaxDimensions=%d, MaxVectors=%d (min 1)", ErrLimitExceeded, l.MaxVectorBytes, l.MaxDimensions, l.MaxVectors)
 	}
 	return nil
 }
@@ -62,19 +63,19 @@ func (l FileLimits) validate() error {
 // FileSize returns the encoded SVEC v3 size for a matrix shape.
 func FileSize(rows, dimensions int) (uint64, error) {
 	if rows < 0 || dimensions <= 0 || uint64(rows) >= math.MaxUint32 || uint64(dimensions) > math.MaxUint32 {
-		return 0, ErrLimitExceeded
+		return 0, fmt.Errorf("%w: rows=%d (0..%d), dimensions=%d (1..%d)", ErrLimitExceeded, rows, uint64(math.MaxUint32-1), dimensions, uint64(math.MaxUint32))
 	}
 	components, ok := binio.CheckedMultiplyUint64(uint64(rows), uint64(dimensions))
 	if !ok {
-		return 0, ErrLimitExceeded
+		return 0, fmt.Errorf("%w: component count overflows for %d x %d", ErrLimitExceeded, rows, dimensions)
 	}
 	vectorBytes, ok := binio.CheckedMultiplyUint64(components, float32ByteSize)
 	if !ok {
-		return 0, ErrLimitExceeded
+		return 0, fmt.Errorf("%w: byte count overflows for %d x %d", ErrLimitExceeded, rows, dimensions)
 	}
 	size, ok := binio.CheckedAddUint64(FileOverhead, vectorBytes)
 	if !ok {
-		return 0, ErrLimitExceeded
+		return 0, fmt.Errorf("%w: file size overflows for %d vector bytes", ErrLimitExceeded, vectorBytes)
 	}
 	return size, nil
 }

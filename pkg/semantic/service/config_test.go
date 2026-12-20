@@ -2,10 +2,13 @@ package service
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
+	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
 func TestDefaultConfigReturnsEffectiveConfig(t *testing.T) {
@@ -39,6 +42,19 @@ func TestDefaultConfigReturnsEffectiveConfig(t *testing.T) {
 	}
 }
 
+func TestConfigPreservesPersistenceLimitDetails(t *testing.T) {
+	client, _ := modelServiceTestClient(t, 512)
+	cfg := defaultModelConfig(t, client)
+	cfg.Persistence = &PersistenceConfig{
+		Path: t.TempDir(), Limits: index.Limits{MaxLoadBytes: 512, MaxFileBytes: 1024},
+	}
+	err := cfg.Validate()
+	if errors.Is(err, ErrInvalidConfig) || !errors.Is(err, index.ErrLimitExceeded) ||
+		!strings.Contains(err.Error(), "MaxLoadBytes=512") || !strings.Contains(err.Error(), "MaxFileBytes=1024") {
+		t.Fatalf("Validate() lost persistence limit details: %v", err)
+	}
+}
+
 func TestConfigRejectsUnsupportedEncodingBehavior(t *testing.T) {
 	t.Parallel()
 
@@ -48,8 +64,27 @@ func TestConfigRejectsUnsupportedEncodingBehavior(t *testing.T) {
 		t.Fatal(err)
 	}
 	config.Pipeline.EncodingBehaviorVersion++
-	if err := config.Validate(); !errors.Is(err, ErrUnsupportedEncodingBehavior) {
-		t.Fatalf("Validate() error = %v, want ErrUnsupportedEncodingBehavior", err)
+	if err := config.Validate(); !errors.Is(err, index.ErrUnsupportedEncodingBehavior) {
+		t.Fatalf("Validate() error = %v, want index.ErrUnsupportedEncodingBehavior", err)
+	}
+}
+
+func TestConfigPreservesPipelineCause(t *testing.T) {
+	client, _ := modelServiceTestClient(t, 512)
+	cfg := defaultModelConfig(t, client)
+	cfg.Pipeline.Model.Revision = ""
+	err := cfg.Validate()
+	if !errors.Is(err, index.ErrInvalidConfig) || !errors.Is(err, embedding.ErrInvalidModel) ||
+		!strings.Contains(err.Error(), "Revision") {
+		t.Fatalf("missing model revision: %v", err)
+	}
+
+	cfg.Pipeline.Model = client.Model()
+	cfg.Pipeline.Chunking = chunk.Config{TargetBytes: 10, MaxBytes: 12, OverlapBytes: 10}
+	_, err = New(t.Context(), client, cfg)
+	if !errors.Is(err, index.ErrInvalidConfig) || !errors.Is(err, chunk.ErrInvalidSplitConfig) ||
+		strings.Count(err.Error(), "OverlapBytes=10") != 1 {
+		t.Fatalf("invalid overlap: %v", err)
 	}
 }
 
@@ -61,7 +96,11 @@ func TestConfigDelegatesHNSWValidation(t *testing.T) {
 	}
 	config.Index.Build.MaxNeighbors = 1025
 	config.Index.Build.EfConstruction = 1025
-	if err := config.Validate(); !errors.Is(err, ErrInvalidConfig) {
-		t.Fatalf("Validate() error = %v, want ErrInvalidConfig", err)
+	err = config.Validate()
+	if !errors.Is(err, index.ErrInvalidConfig) || !errors.Is(err, hnsw.ErrInvalidConfig) || errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("Validate() lost the index or HNSW category: %v", err)
+	}
+	if strings.Contains(err.Error(), index.ErrInvalidConfig.Error()) || !strings.Contains(err.Error(), "MaxNeighbors=1025") {
+		t.Fatalf("expected one diagnosis with the rejected setting: %v", err)
 	}
 }

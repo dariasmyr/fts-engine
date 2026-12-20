@@ -3,6 +3,7 @@ package index
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"math/bits"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
@@ -49,7 +50,7 @@ const (
 // Pending changes are ignored. Compact selects again under the mutation gate.
 func (i Index) SelectCompaction(ctx context.Context, policy CompactionPolicy) (CompactionSelection, error) {
 	if i.state == nil {
-		return CompactionSelection{}, ErrInvalidConfig
+		return CompactionSelection{}, fmt.Errorf("%w: uninitialized index", ErrInvalidConfig)
 	}
 	if ctx == nil {
 		return CompactionSelection{}, vector.ErrNilContext
@@ -65,8 +66,13 @@ func (i Index) SelectCompaction(ctx context.Context, policy CompactionPolicy) (C
 }
 
 func selectCompaction(ctx context.Context, view *IndexView, p CompactionPolicy) (compactionPlan, error) {
-	if p.MergeSegmentThreshold < 0 || p.MergeSegmentThreshold == 1 || p.StaleRowThreshold < 0 || p.MaxRebuildRows < 0 {
-		return compactionPlan{}, ErrInvalidConfig
+	switch {
+	case p.MergeSegmentThreshold < 0 || p.MergeSegmentThreshold == 1:
+		return compactionPlan{}, fmt.Errorf("%w: MergeSegmentThreshold=%d must be zero or at least 2", ErrInvalidConfig, p.MergeSegmentThreshold)
+	case p.StaleRowThreshold < 0:
+		return compactionPlan{}, fmt.Errorf("%w: StaleRowThreshold=%d must be non-negative", ErrInvalidConfig, p.StaleRowThreshold)
+	case p.MaxRebuildRows < 0:
+		return compactionPlan{}, fmt.Errorf("%w: MaxRebuildRows=%d must be non-negative", ErrInvalidConfig, p.MaxRebuildRows)
 	}
 	considerNeighboringSegmentPairs := p.MergeSegmentThreshold > 0 && len(view.segments) >= p.MergeSegmentThreshold
 	return chooseRange(ctx, view, p, considerNeighboringSegmentPairs, false)

@@ -3,22 +3,32 @@ package index
 import "errors"
 
 var (
-	ErrInvalidDocID       = errors.New("semantic: document ID must not be empty")
-	ErrInvalidChunkID     = errors.New("semantic: chunk ID must not be empty")
-	ErrInvalidField       = errors.New("semantic: field must not be empty")
-	ErrInvalidRange       = errors.New("semantic: invalid byte range")
-	ErrInvalidUTF8        = errors.New("semantic: invalid UTF-8")
-	ErrInvalidConfig      = errors.New("semantic: invalid configuration")
-	ErrInvalidBatch       = errors.New("semantic: invalid document batch")
-	ErrDocumentExists     = errors.New("semantic: document already exists")
-	ErrDocumentNotFound   = errors.New("semantic: document not found")
-	ErrVectorIDExhausted  = errors.New("semantic: vector ID exhausted")
-	ErrSegmentIDExhausted = errors.New("semantic: segment id exhausted")
-	ErrRevisionExhausted  = errors.New("semantic: mutation revision exhausted")
-	ErrPendingMutations   = errors.New("semantic: pending mutations must be committed")
-	ErrCapacityExceeded   = errors.New("semantic: vector capacity exceeded")
-	ErrInternalState      = errors.New("semantic: inconsistent internal state")
-	ErrInvalidSegment     = errors.New("semantic: invalid segment")
-	ErrInvalidQueryConfig = errors.New("semantic: invalid query configuration")
-	ErrInvalidQuery       = errors.New("semantic: invalid query")
+	ErrInvalidDocID       = errors.New("invalid document ID")
+	ErrInvalidChunkID     = errors.New("empty chunk ID")
+	ErrInvalidField       = errors.New("empty field name")
+	ErrInvalidRange       = errors.New("invalid byte range")
+	ErrInvalidUTF8        = errors.New("invalid UTF-8")
+	ErrInvalidConfig      = errors.New("invalid index config")
+	ErrInvalidBatch       = errors.New("invalid document batch")
+	ErrDocumentExists     = errors.New("document already exists")
+	ErrDocumentNotFound   = errors.New("document not found")
+	ErrVectorIDExhausted  = errors.New("vector ID exhausted")
+	ErrSegmentIDExhausted = errors.New("segment ID exhausted")
+	ErrRevisionExhausted  = errors.New("mutation revision exhausted")
+	ErrPendingMutations   = errors.New("commit pending mutations first")
+	ErrCapacityExceeded   = errors.New("index capacity exceeded")
+	ErrInternalState      = errors.New("inconsistent index state")
+	ErrInvalidSegment     = errors.New("invalid segment")
+	ErrInvalidQueryConfig = errors.New("invalid search options")
+	ErrInvalidQuery       = errors.New("invalid query vectors")
 )
+
+// Add a category for errors.Is without repeating the cause in the message.
+type classifiedError struct {
+	category error
+	cause    error
+}
+
+func (e classifiedError) Error() string        { return e.cause.Error() }
+func (e classifiedError) Unwrap() error        { return e.cause }
+func (e classifiedError) Is(target error) bool { return target == e.category }

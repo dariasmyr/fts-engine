@@ -2,6 +2,7 @@ package hnsw
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/hnswgraph"
@@ -58,11 +59,12 @@ func restore(
 		EfConstruction: internalBuildInfo.EfConstruction,
 		Seed:           internalBuildInfo.Seed,
 	}
-	if err = config.Validate(); err != nil || config.Build != build ||
-		internalBuildInfo.LevelZeroMaxNeighbors != internalBuildInfo.MaxNeighbors*2 ||
-		internalBuildInfo.BuildVersion == 0 || internalBuildInfo.BuildVersion > buildVersion ||
-		internalBuildInfo.LevelGeneratorVersion != levelGeneratorVersion {
-		return nil, errInvalidGraph
+	if config.Build != build {
+		return nil, fmt.Errorf("%w: stored build=%+v, requested=%+v", ErrInvalidConfig, build, config.Build)
+	}
+	if internalBuildInfo.BuildVersion > buildVersion || internalBuildInfo.LevelGeneratorVersion != levelGeneratorVersion {
+		return nil, fmt.Errorf("%w: build=%d (max %d), level generator=%d (expected %d)", ErrUnsupportedGraphVersion,
+			internalBuildInfo.BuildVersion, buildVersion, internalBuildInfo.LevelGeneratorVersion, levelGeneratorVersion)
 	}
 	return newIndex(graph, vectors, config)
 }

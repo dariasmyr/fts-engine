@@ -12,6 +12,7 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/internal/binio"
 	"github.com/dariasmyr/fts-engine/v2/internal/binio/record"
+	"github.com/dariasmyr/fts-engine/v2/internal/fsio"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/storage"
 )
 
@@ -26,7 +27,7 @@ func TestReferencedFileOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := storage.ReadFile(path, ref, ref.Size, io.ReadAll)
+	got, err := readReferencedFile(path, ref, ref.Size, io.ReadAll)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,11 +43,11 @@ func TestReferencedFileOperations(t *testing.T) {
 	}{
 		{name: "matching ref", path: path, ref: ref, limit: ref.Size},
 		{name: "missing", path: filepath.Join(dir, "missing"), ref: ref, limit: ref.Size, want: ErrCorrupt},
-		{name: "oversized reference", path: path, ref: ref, limit: ref.Size - 1, want: ErrLimitExceeded},
-		{name: "zero reference", path: path, ref: binio.FileRef{}, limit: ref.Size, want: ErrLimitExceeded},
-		{name: "overflow", path: path, ref: binio.FileRef{Size: math.MaxUint64}, limit: math.MaxUint64, want: ErrLimitExceeded},
-		{name: "wrong size", path: path, ref: binio.FileRef{Size: ref.Size + 1, SHA256: ref.SHA256}, limit: ref.Size + 1, want: ErrCorrupt},
-		{name: "wrong hash", path: path, ref: binio.FileRef{Size: ref.Size, SHA256: sha256.Sum256([]byte("wrong"))}, limit: ref.Size, want: ErrCorrupt},
+		{name: "oversized reference", path: path, ref: ref, limit: ref.Size - 1, want: fsio.ErrLimitExceeded},
+		{name: "zero reference", path: path, ref: binio.FileRef{}, limit: ref.Size, want: fsio.ErrLimitExceeded},
+		{name: "overflow", path: path, ref: binio.FileRef{Size: math.MaxUint64}, limit: math.MaxUint64, want: fsio.ErrLimitExceeded},
+		{name: "wrong size", path: path, ref: binio.FileRef{Size: ref.Size + 1, SHA256: ref.SHA256}, limit: ref.Size + 1, want: fsio.ErrSizeMismatch},
+		{name: "wrong hash", path: path, ref: binio.FileRef{Size: ref.Size, SHA256: sha256.Sum256([]byte("wrong"))}, limit: ref.Size, want: fsio.ErrDigestMismatch},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -74,7 +75,7 @@ func TestReferencedFileRejectsSymlinkAndCancellation(t *testing.T) {
 	if err := os.Symlink(path, symlink); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyReferencedFile(t.Context(), symlink, ref, ref.Size, verifyOnly); !errors.Is(err, ErrSymlink) {
+	if err := verifyReferencedFile(t.Context(), symlink, ref, ref.Size, verifyOnly); !errors.Is(err, fsio.ErrSymlink) {
 		t.Fatalf("symlink error = %v, want ErrSymlink", err)
 	}
 
@@ -93,7 +94,7 @@ func TestReadFileExposesTailAndClosesDescriptorOnDecodeError(t *testing.T) {
 	}
 	var owned *os.File
 	decodeErr := errors.New("decode failed")
-	_, err := storage.ReadFile(path, binio.FileRef{Size: 2}, 2, func(reader io.Reader) (struct{}, error) {
+	_, err := readReferencedFile(path, binio.FileRef{Size: 2}, 2, func(reader io.Reader) (struct{}, error) {
 		owned = reader.(*io.LimitedReader).R.(*os.File)
 		// Simulate growth after the open-time size checks.
 		if err := os.WriteFile(path, []byte{1, 2, 3, 4}, 0o600); err != nil {
@@ -106,7 +107,7 @@ func TestReadFileExposesTailAndClosesDescriptorOnDecodeError(t *testing.T) {
 		return struct{}{}, decodeErr
 	})
 	if !errors.Is(err, decodeErr) {
-		t.Fatalf("storage.ReadFile() error = %v, want decode error", err)
+		t.Fatalf("readReferencedFile() error = %v, want decode error", err)
 	}
 	if _, err := owned.Stat(); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("descriptor was not closed: %v", err)
@@ -126,7 +127,7 @@ func TestWriteFileReturnsReferenceOnlyOnSuccess(t *testing.T) {
 		wantRef    binio.FileRef
 	}{
 		{name: "success", wantRef: ref},
-		{name: "encode failure", encodeErr: record.ErrLimitExceeded, wantErr: ErrLimitExceeded},
+		{name: "encode failure", encodeErr: record.ErrLimitExceeded, wantErr: record.ErrLimitExceeded},
 		{name: "sync failure", closeEarly: true, wantErr: os.ErrClosed},
 	}
 	for _, tt := range tests {
@@ -145,7 +146,7 @@ func TestWriteFileReturnsReferenceOnlyOnSuccess(t *testing.T) {
 				}
 				return ref, tt.encodeErr
 			})
-			if !errors.Is(mapFormatError(err), tt.wantErr) {
+			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("storage.WriteFile() error = %v, want %v", err, tt.wantErr)
 			}
 			if got != tt.wantRef {

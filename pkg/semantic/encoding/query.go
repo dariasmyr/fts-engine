@@ -11,22 +11,24 @@ func queryInputs(ctx context.Context, splitter ChunkSplitter, limits InputLimits
 	}
 	if uint64(len(text)) > limits.MaxSourceBytes {
 		return nil, fmt.Errorf(
-			"%w: query bytes exceed %d",
+			"%w: query size %d bytes exceeds MaxSourceBytes=%d",
 			ErrInputLimitExceeded,
+			len(text),
 			limits.MaxSourceBytes,
 		)
 	}
 	ranges, err := splitPipelineText(splitter, text)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidQuery, err)
+		return nil, fmt.Errorf("%w: split text: %w", ErrInvalidQuery, err)
 	}
 	if len(ranges) == 0 {
-		return nil, ErrInvalidQuery
+		return nil, fmt.Errorf("%w: splitter returned no chunks", ErrInvalidQuery)
 	}
 	if len(ranges) > limits.MaxChunks {
 		return nil, fmt.Errorf(
-			"%w: query chunks exceed %d",
+			"%w: %d query chunks exceed MaxChunks=%d",
 			ErrInputLimitExceeded,
+			len(ranges),
 			limits.MaxChunks,
 		)
 	}
@@ -37,7 +39,7 @@ func queryInputs(ctx context.Context, splitter ChunkSplitter, limits InputLimits
 			return nil, err
 		}
 		if err := byteRange.Validate(text); err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrInvalidQuery, err)
+			return nil, fmt.Errorf("%w: chunk %d: %w", ErrInvalidQuery, i, err)
 		}
 		inputs[i] = text[byteRange.StartByte:byteRange.EndByte]
 	}

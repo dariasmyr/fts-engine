@@ -27,19 +27,26 @@ type ChunkEmbedding struct {
 	Embedding []float32
 }
 
-// validateMetadata verifies metadata that does not require source text.
+func validateDocID(id document.ID) error {
+	if id == "" {
+		return fmt.Errorf("%w: empty ID", ErrInvalidDocID)
+	}
+	if !utf8.ValidString(string(id)) {
+		return fmt.Errorf("%w: %w", ErrInvalidDocID, ErrInvalidUTF8)
+	}
+	return nil
+}
+
+// ValidateMetadata verifies metadata that does not require source text.
 func (r Ref) ValidateMetadata() error {
-	if r.DocID == "" {
-		return ErrInvalidDocID
+	if err := validateDocID(r.DocID); err != nil {
+		return err
 	}
 	if r.ID == "" {
 		return ErrInvalidChunkID
 	}
 	if r.Field == "" {
 		return ErrInvalidField
-	}
-	if !utf8.ValidString(string(r.DocID)) {
-		return fmt.Errorf("%w: document ID", ErrInvalidUTF8)
 	}
 	if !utf8.ValidString(string(r.ID)) {
 		return fmt.Errorf("%w: chunk ID", ErrInvalidUTF8)

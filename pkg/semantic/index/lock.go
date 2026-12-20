@@ -3,6 +3,7 @@ package index
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"path/filepath"
 
@@ -26,6 +27,23 @@ type lockedDirectory struct {
 	currentReplaced bool // Set after renaming CURRENT, before syncing the directory.
 }
 
+// The store requires nonblocking exclusive locks on a supported platform.
+func acquireStoreLock(layout storage.Layout) (*fsio.FileLock, error) {
+	if !fsio.SupportsStoreLock {
+		return nil, ErrLockUnsupported
+	}
+	lock, acquired, err := fsio.AcquireFileLock(layout.Lock, fsio.LockOptions{
+		NonBlocking: true, Create: true, RejectSymlink: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !acquired {
+		return nil, ErrLocked
+	}
+	return lock, nil
+}
+
 // withLockedDirectory runs a callback with a verified layout and exclusive lock.
 // settings must already be normalized so callers can validate before file I/O.
 func withLockedDirectory[T any](
@@ -34,8 +52,12 @@ func withLockedDirectory[T any](
 	settings settings,
 	run func(*lockedDirectory) (T, error),
 ) (result T, err error) {
+	// Classify once, after release has determined the publication outcome.
+	defer func() {
+		err = classifyStorageError(err)
+	}()
 	if dst == "" || run == nil {
-		return result, ErrCorrupt
+		return result, ErrInternalState
 	}
 
 	l := storage.NewLayout(dst)
@@ -46,15 +68,15 @@ func withLockedDirectory[T any](
 	case createIfMissing:
 		rootCreated, err = l.Prepare()
 	default:
-		err = ErrCorrupt
+		err = ErrInternalState
 	}
 	if err != nil {
-		return result, mapPersistFSError(err)
+		return result, err
 	}
 
-	lock, err := l.AcquireLock()
+	lock, err := acquireStoreLock(l)
 	if err != nil {
-		return result, mapPersistFSError(err)
+		return result, err
 	}
 	operation := &lockedDirectory{layout: l, limits: settings.limits, checkpoints: settings.checkpoints, rootCreated: rootCreated}
 	defer func() {
@@ -62,7 +84,7 @@ func withLockedDirectory[T any](
 	}()
 
 	if err := l.Validate(); err != nil {
-		return result, mapPersistFSError(err)
+		return result, err
 	}
 	return run(operation)
 }
@@ -72,10 +94,16 @@ func (o *lockedDirectory) release(lock io.Closer, operationErr error) error {
 	if closeErr == nil {
 		closeErr = o.checkpoints.after(checkpointCloseLock)
 	}
-	if closeErr != nil && o.currentReplaced && !errors.Is(operationErr, ErrIndeterminate) {
-		closeErr = indeterminateError(closeErr)
+	if closeErr != nil {
+		closeErr = fmt.Errorf("release storage lock: %w", closeErr)
+		operationErr = errors.Join(operationErr, closeErr)
 	}
-	return errors.Join(operationErr, closeErr)
+	// After the rename even a lock close failure requires reopening. Keep the
+	// causes in the message, but don't expose them as retryable errors.
+	if o.currentReplaced && operationErr != nil {
+		return fmt.Errorf("%w: %v", ErrIndeterminate, operationErr)
+	}
+	return operationErr
 }
 
 func (d *lockedDirectory) syncLayout(ctx context.Context) error {

@@ -38,7 +38,7 @@ func NewFloat32Matrix(spec Spec, vectors [][]float32) (*Float32Matrix, error) {
 	}
 	for row, value := range vectors {
 		if _, err := spec.PrepareInto(m.rowAt(Ordinal(row)), value); err != nil {
-			return nil, fmt.Errorf("vector: prepare row %d: %w", row, err)
+			return nil, fmt.Errorf("row %d: %w", row, err)
 		}
 	}
 	return m, nil
@@ -67,10 +67,10 @@ func NewFloat32MatrixFromVectors(spec Spec, count int, rows iter.Seq2[Vector, er
 func newFloat32Matrix(spec Spec, count int) (*Float32Matrix, error) {
 	d := spec.Dimensions()
 	if d <= 0 {
-		return nil, ErrInvalidDimensions
+		return nil, fmt.Errorf("%w: uninitialized spec", ErrInvalidDimensions)
 	}
 	if uint64(count) > math.MaxUint32 || count > math.MaxInt/d {
-		return nil, ErrDimensionMismatch
+		return nil, fmt.Errorf("%w: invalid matrix size, rows=%d, Dimensions=%d", ErrDimensionMismatch, count, d)
 	}
 	values := make([]float32, count*d)
 	return &Float32Matrix{spec: spec, values: values}, nil
@@ -126,8 +126,8 @@ func (m *Float32Matrix) ReadInto(ctx context.Context, ordinal Ordinal, dst []flo
 // DistanceQuery scores a prepared query against up to four rows.
 func (m *Float32Matrix) DistanceQuery(q *Query, ordinals [4]Ordinal, count int) ([4]float64, error) {
 	query := q.Vector()
-	if m == nil || m.spec.ValidateVector(query) != nil {
-		return [4]float64{}, ErrDimensionMismatch
+	if err := m.Spec().ValidateVector(query); err != nil {
+		return [4]float64{}, err
 	}
 	if err := validateBatchCount(count); err != nil {
 		return [4]float64{}, err
@@ -166,7 +166,7 @@ func (m *Float32Matrix) distanceBatch(target []float32, ordinals [4]Ordinal, cou
 	for i := range count {
 		ordinal := ordinals[i]
 		if uint64(ordinal) >= size {
-			return [4]float64{}, fmt.Errorf("%w: %d", ErrOrdinalOutOfRange, ordinal)
+			return [4]float64{}, fmt.Errorf("%w: ordinal=%d, rows=%d", ErrOrdinalOutOfRange, ordinal, size)
 		}
 		rows[i] = m.rowAt(ordinal)
 	}
@@ -175,7 +175,7 @@ func (m *Float32Matrix) distanceBatch(target []float32, ordinals [4]Ordinal, cou
 
 func (m *Float32Matrix) row(ordinal Ordinal) ([]float32, error) {
 	if uint64(ordinal) >= uint64(m.Len()) {
-		return nil, fmt.Errorf("%w: %d", ErrOrdinalOutOfRange, ordinal)
+		return nil, fmt.Errorf("%w: ordinal=%d, rows=%d", ErrOrdinalOutOfRange, ordinal, m.Len())
 	}
 	return m.rowAt(ordinal), nil
 }

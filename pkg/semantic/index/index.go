@@ -53,11 +53,11 @@ func New(config Config) (Index, error) {
 	}
 	spec, err := vector.NewSpec(config.Dimensions)
 	if err != nil {
-		return Index{}, ErrInvalidConfig
+		return Index{}, classifiedError{ErrInvalidConfig, err}
 	}
 	var id IndexID
 	if _, err := rand.Read(id[:]); err != nil {
-		return Index{}, fmt.Errorf("semantic: generate index ID: %w", err)
+		return Index{}, fmt.Errorf("generate index ID: %w", err)
 	}
 	return newCommittedIndex(context.Background(), indexRevision{ID: id, Config: config, NextSegmentID: 1},
 		spec, nil, make(map[document.ID]documentVectors), make(locationTable))
@@ -144,7 +144,7 @@ func (i Index) Statistics() Statistics {
 
 func (i Index) acquireWriter(ctx context.Context) error {
 	if i.state == nil {
-		return ErrInvalidConfig
+		return fmt.Errorf("%w: uninitialized index", ErrInvalidConfig)
 	}
 	if ctx == nil {
 		return vector.ErrNilContext

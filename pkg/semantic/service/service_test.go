@@ -375,6 +375,21 @@ func TestNewRejectsUnavailableModel(t *testing.T) {
 	}
 }
 
+func TestSearchPreservesSplitterFailure(t *testing.T) {
+	client, _ := modelServiceTestClient(t, 512)
+	cfg := defaultModelConfig(t, client)
+	cfg.Pipeline.Chunking = chunk.Config{TargetBytes: 1, MaxBytes: 1}
+	svc, err := New(t.Context(), client, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.Search(t.Context(), "a🙂", SearchOptions{})
+	if !errors.Is(err, encoding.ErrInvalidQuery) || !errors.Is(err, chunk.ErrRuneExceedsMaxBytes) ||
+		!strings.Contains(err.Error(), "byte 1") || !strings.Contains(err.Error(), "MaxBytes=1") {
+		t.Fatalf("Search lost splitter failure: %v", err)
+	}
+}
+
 func TestNewSplitsQueriesWithDocumentSplitter(t *testing.T) {
 	client, received := modelServiceTestClient(t, 512)
 	config := defaultModelConfig(t, client)
@@ -524,8 +539,8 @@ func TestNewRejectsInvalidConfig(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			config := defaultModelConfig(t, client)
 			test.mutate(&config)
-			if _, err := New(t.Context(), client, config); !errors.Is(err, ErrInvalidConfig) {
-				t.Fatalf("New() error = %v, want ErrInvalidConfig", err)
+			if _, err := New(t.Context(), client, config); !errors.Is(err, index.ErrInvalidConfig) {
+				t.Fatalf("New() error = %v, want index.ErrInvalidConfig", err)
 			}
 		})
 	}

@@ -33,12 +33,17 @@ func documentInputs(
 	if err := ctx.Err(); err != nil {
 		return documentInputBatch{}, err
 	}
-	if doc.ID == "" || !utf8.ValidString(string(doc.ID)) || len(doc.Fields) == 0 {
-		return documentInputBatch{}, ErrInvalidDocument
+	switch {
+	case doc.ID == "":
+		return documentInputBatch{}, fmt.Errorf("%w: empty document ID", ErrInvalidDocument)
+	case !utf8.ValidString(string(doc.ID)):
+		return documentInputBatch{}, fmt.Errorf("%w: invalid UTF-8 in document ID", ErrInvalidDocument)
+	case len(doc.Fields) == 0:
+		return documentInputBatch{}, fmt.Errorf("%w: no fields", ErrInvalidDocument)
 	}
 	if len(doc.Fields) > limits.MaxFields {
 		return documentInputBatch{}, fmt.Errorf(
-			"%w: fields %d exceed %d",
+			"%w: %d fields exceed MaxFields=%d",
 			ErrInputLimitExceeded,
 			len(doc.Fields),
 			limits.MaxFields,
@@ -52,11 +57,19 @@ func documentInputs(
 			return documentInputBatch{}, err
 		}
 		text := value.Content()
-		if field == "" || !utf8.ValidString(field) || text == "" || !utf8.ValidString(text) {
-			return documentInputBatch{}, ErrInvalidDocument
+		switch {
+		case field == "":
+			return documentInputBatch{}, fmt.Errorf("%w: empty field name", ErrInvalidDocument)
+		case !utf8.ValidString(field):
+			return documentInputBatch{}, fmt.Errorf("%w: invalid UTF-8 in field name", ErrInvalidDocument)
+		case text == "":
+			return documentInputBatch{}, fmt.Errorf("%w: empty field %q", ErrInvalidDocument, field)
+		case !utf8.ValidString(text):
+			return documentInputBatch{}, fmt.Errorf("%w: invalid UTF-8 in field %q", ErrInvalidDocument, field)
 		}
 		if uint64(len(text)) > limits.MaxSourceBytes-totalBytes {
-			return documentInputBatch{}, fmt.Errorf("%w: source bytes exceed %d", ErrInputLimitExceeded, limits.MaxSourceBytes)
+			return documentInputBatch{}, fmt.Errorf("%w: %d source bytes plus %d in field %q exceed MaxSourceBytes=%d",
+				ErrInputLimitExceeded, totalBytes, len(text), field, limits.MaxSourceBytes)
 		}
 		totalBytes += uint64(len(text))
 		fields = append(fields, field)
@@ -76,7 +89,7 @@ func documentInputs(
 			return documentInputBatch{}, err
 		}
 		if remaining <= 0 {
-			return documentInputBatch{}, fmt.Errorf("%w: chunks exceed %d", ErrInputLimitExceeded, limits.MaxChunks)
+			return documentInputBatch{}, fmt.Errorf("%w: reached MaxChunks=%d before field %q", ErrInputLimitExceeded, limits.MaxChunks, field)
 		}
 		text := doc.Fields[field].Content()
 		ranges, err := splitPipelineText(splitter, text)
@@ -86,15 +99,19 @@ func documentInputs(
 		if len(ranges) == 0 {
 			return documentInputBatch{}, fmt.Errorf("%w: field %q produced no chunks", ErrInvalidDocument, field)
 		}
-		if len(ranges) > remaining || uint64(len(ranges)-1) > math.MaxUint32 {
-			return documentInputBatch{}, fmt.Errorf("%w: chunks exceed %d", ErrInputLimitExceeded, limits.MaxChunks)
+		if len(ranges) > remaining {
+			return documentInputBatch{}, fmt.Errorf("%w: field %q produced %d chunks, %d remaining of MaxChunks=%d",
+				ErrInputLimitExceeded, field, len(ranges), remaining, limits.MaxChunks)
+		}
+		if uint64(len(ranges)-1) > math.MaxUint32 {
+			return documentInputBatch{}, fmt.Errorf("%w: field %q has %d chunks, ordinal exceeds uint32", ErrInputLimitExceeded, field, len(ranges))
 		}
 		for ordinal, byteRange := range ranges {
 			if err := ctx.Err(); err != nil {
 				return documentInputBatch{}, err
 			}
 			if err := byteRange.Validate(text); err != nil {
-				return documentInputBatch{}, fmt.Errorf("%w: field %q: %w", ErrInvalidDocument, field, err)
+				return documentInputBatch{}, fmt.Errorf("%w: field %q chunk %d: %w", ErrInvalidDocument, field, ordinal, err)
 			}
 			chunkText := text[byteRange.StartByte:byteRange.EndByte]
 			if !includeRefs {

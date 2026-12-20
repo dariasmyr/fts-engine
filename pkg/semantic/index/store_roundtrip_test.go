@@ -3,13 +3,71 @@ package index
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/storage"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
+
+func TestOpenEnforcesResourceLimitsAcrossRepresentations(t *testing.T) {
+	s := createTestStore(t)
+	for _, id := range []document.ID{"a", "b", "c", "d"} {
+		addTestDocument(t, s.Index(), id, testChunk(id, "1", 1, 0))
+	}
+	mustCommit(t, s.Index())
+	root := s.state.root
+	current, err := readCurrentGeneration(t.Context(), storage.NewLayout(root), DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	largest := max(current.manifestRef.Size, current.manifest.MetadataRef.Size)
+	for _, segment := range current.manifest.Segments {
+		largest = max(largest, segment.VectorsFile.Size, segment.GraphFile.Size)
+	}
+	for _, tc := range []struct {
+		name   string
+		limits Limits
+		detail string
+	}{
+		{"current", Limits{MaxFileBytes: 1}, "CURRENT"},
+		{"file", Limits{MaxFileBytes: largest - 1}, "MaxFileBytes"},
+		{"load", Limits{MaxFileBytes: largest, MaxLoadBytes: largest}, fmt.Sprintf("MaxLoadBytes=%d", largest)},
+		{"vectors", Limits{MaxVectorBytes: 1}, "32 bytes exceeds MaxVectorBytes=1"},
+		{"graph", Limits{MaxGraphBytes: 1}, "MaxGraphBytes=1"},
+		{"links", Limits{MaxGraphLinks: 1}, "MaxLinks=1"},
+		{"rows", Limits{MaxVectors: 3}, "row count 4 exceeds MaxVectors=3"},
+		{"capacity", Limits{MaxVectors: 4}, "MaxLiveVectors=16 exceeds MaxVectors=4"},
+		{"documents", Limits{MaxDocuments: 3}, "at least 4 distinct documents exceed MaxDocuments=3"},
+		{"strings", Limits{MaxStringBytes: 1}, "MaxStringBytes=1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.limits.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			for _, repr := range []vector.Representation{vector.Float32, vector.Int8} {
+				got, err := Open(t.Context(), root, OpenOptions{Limits: tc.limits, Representation: repr})
+				if !errors.Is(err, ErrLimitExceeded) || errors.Is(err, ErrCorrupt) || got != (Store{}) {
+					t.Fatalf("representation %d: store=%v, error=%v", repr, got, err)
+				}
+				if !strings.Contains(err.Error(), tc.detail) {
+					t.Fatalf("representation %d: %v, want detail %q", repr, err, tc.detail)
+				}
+				if strings.Count(err.Error(), "limit exceeded") > 1 {
+					t.Fatalf("repeated limit diagnosis: %v", err)
+				}
+			}
+		})
+	}
+	if got := reopenTestStore(t, s); got.Status() != s.Status() {
+		t.Fatal("failed Open changed CURRENT")
+	}
+}
 
 func TestOpenRejectsRepresentationBeforeOpeningRoot(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "missing")

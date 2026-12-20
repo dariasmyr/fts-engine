@@ -59,7 +59,7 @@ func ReadRegularFile(path string, limit uint64) ([]byte, error) {
 		return nil, fmt.Errorf("read %q: %w", path, err)
 	}
 	if uint64(len(data)) > limit {
-		return nil, ErrLimitExceeded
+		return nil, fmt.Errorf("%w: %q grew to at least %d bytes, limit %d", ErrLimitExceeded, path, len(data), limit)
 	}
 	return data, nil
 }
@@ -105,7 +105,7 @@ func checkRegularSize(info os.FileInfo, limit, exact uint64) error {
 		return ErrSizeMismatch
 	}
 	if info.Size() < 0 || uint64(info.Size()) > limit {
-		return ErrLimitExceeded
+		return fmt.Errorf("%w: %q has size %d bytes, limit %d", ErrLimitExceeded, info.Name(), info.Size(), limit)
 	}
 	return nil
 }

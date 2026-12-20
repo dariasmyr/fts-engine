@@ -190,7 +190,7 @@ func TestPruneRequiresExclusiveOperationLock(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	generations := saveTestGenerations(t, ctx, root, newStoreTestIndex(t), 2)
-	lock, err := storage.NewLayout(root).AcquireLock()
+	lock, err := acquireStoreLock(storage.NewLayout(root))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestOpenRequiresExclusiveOperationLock(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	saveTestGenerations(t, ctx, root, newStoreTestIndex(t), 1)
-	lock, err := storage.NewLayout(root).AcquireLock()
+	lock, err := acquireStoreLock(storage.NewLayout(root))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestStoreCommitRequiresExclusiveOperationLock(t *testing.T) {
 	if err := stageTestDocument(ctx, store.Index(), "pending", []float32{1, 2}); err != nil {
 		t.Fatal(err)
 	}
-	lock, err := storage.NewLayout(root).AcquireLock()
+	lock, err := acquireStoreLock(storage.NewLayout(root))
 	if err != nil {
 		t.Fatal(err)
 	}

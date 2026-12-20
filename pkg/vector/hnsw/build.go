@@ -22,7 +22,7 @@ func Build(
 		return nil, err
 	}
 	if vectors == nil {
-		return nil, ErrInvalidSource
+		return nil, fmt.Errorf("%w: nil matrix", ErrInvalidSource)
 	}
 	if err := config.Validate(); err != nil {
 		return nil, err
@@ -30,12 +30,12 @@ func Build(
 
 	spec := vectors.Spec()
 	if spec.Dimensions() <= 0 {
-		return nil, ErrInvalidSource
+		return nil, fmt.Errorf("%w: Dimensions=%d (min 1)", ErrInvalidSource, spec.Dimensions())
 	}
 
 	vectorCount := vectors.Len()
 	if uint64(vectorCount) >= math.MaxUint32 || vectorCount > math.MaxInt/spec.Dimensions() {
-		return nil, ErrInvalidSource
+		return nil, fmt.Errorf("%w: rows=%d, Dimensions=%d", ErrInvalidSource, vectorCount, spec.Dimensions())
 	}
 
 	buildState := newBuildState(config.Build, vectors)
@@ -45,7 +45,7 @@ func Build(
 			return nil, err
 		}
 		if err := buildState.addNextNode(ctx); err != nil {
-			return nil, fmt.Errorf("vector/hnsw: add vector row %d: %w", row, err)
+			return nil, fmt.Errorf("add row %d: %w", row, err)
 		}
 	}
 

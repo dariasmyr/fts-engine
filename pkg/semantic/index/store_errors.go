@@ -6,19 +6,31 @@ import (
 
 	"github.com/dariasmyr/fts-engine/v2/internal/binio/record"
 	"github.com/dariasmyr/fts-engine/v2/internal/fsio"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/storage"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
 )
 
 var (
-	ErrStaleGeneration         = errors.New("semantic/persistence: expected generation does not match CURRENT")
-	ErrIndexIdentityMismatch   = errors.New("semantic/persistence: index identity does not match persisted lineage")
-	ErrImmutableConfigMismatch = errors.New("semantic/persistence: immutable configuration does not match persisted lineage")
-	ErrPersistenceModeMismatch = errors.New("semantic/persistence: persistence mode does not match persisted lineage")
+	ErrStaleGeneration         = errors.New("stale generation")
+	ErrIndexIdentityMismatch   = errors.New("index ID mismatch")
+	ErrImmutableConfigMismatch = errors.New("stored config mismatch")
+	ErrPersistenceModeMismatch = errors.New("raw/model index mismatch")
+
+	ErrCorrupt             = errors.New("corrupt index")
+	ErrUnsupportedVersion  = errors.New("unsupported format version")
+	ErrLimitExceeded       = errors.New("storage limit exceeded")
+	ErrPathEscape          = errors.New("path escapes storage root")
+	ErrGenerationExists    = errors.New("generation already exists")
+	ErrGenerationExhausted = errors.New("generation ID exhausted")
+	ErrSymlink             = errors.New("symlink not allowed")
+	ErrCurrentMissing      = errors.New("missing CURRENT")
+
+	ErrLocked          = errors.New("store locked")
+	ErrLockUnsupported = errors.New("store locking unsupported on this platform")
 )
 
-// mapDomainError classifies invalid index state without masking cancellation.
+// Only violations in state read from disk imply corruption. Validation of a
+// proposed write returns the original error to the caller.
 func mapDomainError(err error) error {
 	switch {
 	case errors.Is(err, ErrInvalidSegment), errors.Is(err, ErrInvalidConfig),
@@ -29,78 +41,28 @@ func mapDomainError(err error) error {
 	}
 }
 
-var (
-	ErrCorrupt             = errors.New("semantic/persistence: corrupt data")
-	ErrUnsupportedVersion  = errors.New("semantic/persistence: unsupported version")
-	ErrLimitExceeded       = errors.New("semantic/persistence: configured limit exceeded")
-	ErrPathEscape          = errors.New("semantic/persistence: path escapes persistence root")
-	ErrGenerationExists    = errors.New("semantic/persistence: generation already exists")
-	ErrGenerationExhausted = errors.New("semantic/persistence: generation ID exhausted")
-	ErrSymlink             = errors.New("semantic/persistence: symlink is not allowed")
-	ErrCurrentMissing      = errors.New("semantic/persistence: CURRENT is missing")
-
-	ErrLocked          = errors.New("semantic/persistence: persistence operation is locked")
-	ErrLockUnsupported = errors.New("semantic/persistence: operation locking is unsupported on this platform")
-)
-
-func indeterminateError(err error) error {
-	if err == nil {
-		return nil
-	}
-	return fmt.Errorf("%w: %v", ErrIndeterminate, err)
-}
-
-func mapFormatError(err error) error {
-	if err == nil {
-		return nil
-	}
-	switch {
-	case errors.Is(err, record.ErrCorrupt),
-		errors.Is(err, vector.ErrCorruptFile),
-		errors.Is(err, hnsw.ErrCorruptGraph):
-		if err == record.ErrCorrupt ||
-			err == vector.ErrCorruptFile ||
-			err == hnsw.ErrCorruptGraph {
-			return ErrCorrupt
-		}
-		return fmt.Errorf("%w: %w", ErrCorrupt, err)
-	case errors.Is(err, record.ErrUnsupportedVersion),
-		errors.Is(err, vector.ErrUnsupportedVersion),
-		errors.Is(err, hnsw.ErrUnsupportedGraphVersion):
-		if err == record.ErrUnsupportedVersion ||
-			err == vector.ErrUnsupportedVersion ||
-			err == hnsw.ErrUnsupportedGraphVersion {
-			return ErrUnsupportedVersion
-		}
-		return fmt.Errorf("%w: %w", ErrUnsupportedVersion, err)
-	case errors.Is(err, record.ErrLimitExceeded),
-		errors.Is(err, vector.ErrLimitExceeded),
-		errors.Is(err, hnsw.ErrGraphLimitExceeded):
-		if err == record.ErrLimitExceeded ||
-			err == vector.ErrLimitExceeded ||
-			err == hnsw.ErrGraphLimitExceeded {
-			return ErrLimitExceeded
-		}
-		return fmt.Errorf("%w: %w", ErrLimitExceeded, err)
-	default:
-		return err
-	}
-}
-
-func mapPersistFSError(err error) error {
+// Only classify dependency errors at the storage boundary. The same vector
+// error outside persistence need not describe a damaged file or a load limit.
+func classifyStorageError(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, storage.ErrLocked):
-		return ErrLocked
-	case errors.Is(err, storage.ErrLockUnsupported):
-		return ErrLockUnsupported
 	case errors.Is(err, fsio.ErrSymlink):
-		return ErrSymlink
-	case errors.Is(err, fsio.ErrLimitExceeded):
-		return ErrLimitExceeded
-	case errors.Is(err, fsio.ErrNotDirectory), errors.Is(err, fsio.ErrNotRegular), errors.Is(err, fsio.ErrSizeMismatch), errors.Is(err, fsio.ErrDigestMismatch):
-		return ErrCorrupt
+		return classifiedError{ErrSymlink, err}
+	case errors.Is(err, record.ErrCorrupt),
+		errors.Is(err, vector.ErrCorruptFile),
+		errors.Is(err, hnsw.ErrCorruptGraph),
+		errors.Is(err, fsio.ErrNotDirectory), errors.Is(err, fsio.ErrNotRegular),
+		errors.Is(err, fsio.ErrSizeMismatch), errors.Is(err, fsio.ErrDigestMismatch):
+		return classifiedError{ErrCorrupt, err}
+	case errors.Is(err, record.ErrUnsupportedVersion),
+		errors.Is(err, vector.ErrUnsupportedVersion),
+		errors.Is(err, hnsw.ErrUnsupportedGraphVersion):
+		return classifiedError{ErrUnsupportedVersion, err}
+	case errors.Is(err, fsio.ErrLimitExceeded), errors.Is(err, record.ErrLimitExceeded),
+		errors.Is(err, vector.ErrLimitExceeded),
+		errors.Is(err, hnsw.ErrGraphLimitExceeded):
+		return classifiedError{ErrLimitExceeded, err}
 	default:
 		return err
 	}

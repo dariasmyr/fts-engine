@@ -83,7 +83,7 @@ func (i Index) Compact(ctx context.Context, opts CompactOptions) (CompactionResu
 // The caller holds the mutation gate from planning through publication.
 func (i Index) planCommittedCompaction(ctx context.Context, opts CompactOptions) (compactionPlan, error) {
 	if opts.Policy != nil && opts.SegmentIDs != nil {
-		return compactionPlan{}, ErrInvalidConfig
+		return compactionPlan{}, fmt.Errorf("%w: specify either Policy or SegmentIDs, not both", ErrInvalidConfig)
 	}
 	if i.hasPendingChanges() {
 		return compactionPlan{}, ErrPendingMutations
@@ -129,7 +129,7 @@ func planCompaction(ctx context.Context, view *IndexView, ids []SegmentID) (comp
 			return compactionPlan{base: view}, nil
 		}
 		if len(ids) > len(view.segments) {
-			return compactionPlan{}, ErrInvalidSegment
+			return compactionPlan{}, fmt.Errorf("%w: selected %d segments, view contains %d", ErrInvalidSegment, len(ids), len(view.segments))
 		}
 		wanted := make(map[SegmentID]struct{}, len(ids))
 		for i, id := range ids {

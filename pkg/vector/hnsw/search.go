@@ -36,7 +36,7 @@ type searchRequest struct {
 
 func resolveSearchRequest(defaults SearchConfig, vectorCount, k int, config QueryConfig) (searchRequest, error) {
 	if k <= 0 {
-		return searchRequest{}, ErrInvalidK
+		return searchRequest{}, fmt.Errorf("%w: k=%d", ErrInvalidK, k)
 	}
 	if err := config.Validate(); err != nil {
 		return searchRequest{}, err
@@ -63,7 +63,7 @@ func resolveSearchRequest(defaults SearchConfig, vectorCount, k int, config Quer
 		}
 		allowedCount = config.ResultFilter.AllowedOrdinalCount()
 		if allowedCount < 0 || allowedCount > vectorCount {
-			return searchRequest{}, ErrInvalidQueryConfig
+			return searchRequest{}, fmt.Errorf("%w: AllowedOrdinalCount=%d (0..%d)", ErrInvalidQueryConfig, allowedCount, vectorCount)
 		}
 	}
 	return searchRequest{
@@ -320,7 +320,7 @@ func (e *searchState) scoreNode(node nodeOrdinal) (candidate, error) {
 	}
 	distances, err := e.index.vectors.DistanceQuery(&e.workspace.query, [4]vector.Ordinal{ordinal}, 1)
 	if err != nil {
-		return candidate{}, fmt.Errorf("%w: calculate distance to vector row %d: %v", errInvalidGraph, ordinal, err)
+		return candidate{}, fmt.Errorf("%w: distance to row %d: %w", errInvalidGraph, ordinal, err)
 	}
 	distance := distances[0]
 	if math.IsNaN(distance) || math.IsInf(distance, 0) {
@@ -385,7 +385,7 @@ func (e *searchState) scoreNodes(nodes [4]nodeOrdinal, count int) ([4]candidate,
 		}
 		distances, err := e.index.vectors.DistanceQuery(&e.workspace.query, ordinals, missingCount)
 		if err != nil {
-			return [4]candidate{}, 0, fmt.Errorf("%w: calculate distances to vector batch: %v", errInvalidGraph, err)
+			return [4]candidate{}, 0, fmt.Errorf("%w: batch distance: %w", errInvalidGraph, err)
 		}
 		for i := range missingCount {
 			distance := distances[i]

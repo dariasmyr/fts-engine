@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
@@ -60,6 +61,7 @@ func TestClientEmbedErrors(t *testing.T) {
 		maxBytes   int64
 		wantAPI    bool
 		wantStatus int
+		wantErr    error
 	}{
 		{
 			name: "api status",
@@ -75,7 +77,8 @@ func TestClientEmbedErrors(t *testing.T) {
 			},
 		},
 		{
-			name: "wrong dimensions",
+			name:    "wrong dimensions",
+			wantErr: embedding.ErrInvalidResult,
 			handler: func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = w.Write([]byte(`{"embeddings":[[1]]}`))
 			},
@@ -105,6 +108,9 @@ func TestClientEmbedErrors(t *testing.T) {
 			_, err = client.Embed(t.Context(), []string{"text"})
 			if err == nil {
 				t.Fatal("Embed() error = nil")
+			}
+			if tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Embed() error = %v, want %v", err, tt.wantErr)
 			}
 			if tt.wantAPI {
 				var apiErr *APIError
@@ -158,6 +164,24 @@ func TestNewVerifiesModel(t *testing.T) {
 				t.Fatalf("New() error = %v, want ErrModelMismatch", err)
 			}
 		})
+	}
+}
+
+func TestNewReportsMissingModelField(t *testing.T) {
+	metadata := metadataHandler(t, "digest", 2, 512, []string{"embedding"}, nil)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/show" {
+			_, _ = w.Write([]byte(`{"model_info":{"general.architecture":"test"}}`))
+			return
+		}
+		metadata.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	config := testConfig()
+	config.BaseURL = server.URL
+	_, err := New(t.Context(), config)
+	if !errors.Is(err, ErrModelMismatch) || !strings.Contains(err.Error(), "missing test.embedding_length") {
+		t.Fatalf("New: %v", err)
 	}
 }
 

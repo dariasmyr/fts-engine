@@ -1,6 +1,7 @@
 package index
 
 import (
+	"fmt"
 	"math"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/binio/record"
@@ -23,7 +24,7 @@ type Limits struct {
 	MaxFileBytes         uint64
 	MaxVectorBytes       uint64
 	MaxGraphBytes        uint64
-	MaxGraphLinks        uint64
+	MaxGraphLinks        uint64 // Passed to the HNSW decoder as MaxLinks.
 	MaxLoadBytes         uint64
 	MaxEfSearch          int
 	MaxVisitLimit        int
@@ -107,18 +108,41 @@ func defaultIfZero[T comparable](value, fallback T) T {
 }
 
 func validateLimits(limits Limits) error {
-	if limits.MaxFileBytes == 0 || limits.MaxFileBytes >= math.MaxInt64 ||
-		limits.MaxVectorBytes == 0 || limits.MaxVectorBytes > math.MaxUint64-vector.FileOverhead ||
-		limits.MaxGraphBytes == 0 || limits.MaxGraphBytes >= math.MaxInt64 || limits.MaxGraphLinks == 0 ||
-		limits.MaxLoadBytes < limits.MaxFileBytes || limits.MaxLoadBytes >= math.MaxInt64 ||
-		limits.MaxEfSearch <= 0 || limits.MaxVisitLimit <= 0 || limits.MaxDimensions <= 0 ||
-		limits.MaxVectors <= 0 || limits.MaxDocuments <= 0 || limits.MaxStringBytes <= 0 ||
-		limits.MaxChunksPerDocument <= 0 || limits.MaxQueryChunks <= 0 || limits.MaxK <= 0 ||
-		uint64(limits.MaxVectors) >= math.MaxUint32 || uint64(limits.MaxDocuments) > math.MaxUint32 ||
-		uint64(limits.MaxStringBytes) > math.MaxUint32 || uint64(limits.MaxChunksPerDocument) > math.MaxUint32 ||
-		uint64(limits.MaxQueryChunks) > math.MaxUint32 ||
-		uint64(limits.MaxK) > math.MaxUint32 {
-		return ErrLimitExceeded
+	for _, field := range [...]struct {
+		name       string
+		value, max uint64
+	}{
+		{"MaxFileBytes", limits.MaxFileBytes, math.MaxInt64 - 1},
+		{"MaxVectorBytes", limits.MaxVectorBytes, math.MaxUint64 - vector.FileOverhead},
+		{"MaxGraphBytes", limits.MaxGraphBytes, math.MaxInt64 - 1},
+		{"MaxGraphLinks", limits.MaxGraphLinks, math.MaxUint64},
+		{"MaxLoadBytes", limits.MaxLoadBytes, math.MaxInt64 - 1},
+	} {
+		if field.value == 0 || field.value > field.max {
+			return fmt.Errorf("%w: %s=%d outside [1, %d]", ErrLimitExceeded, field.name, field.value, field.max)
+		}
+	}
+	if limits.MaxLoadBytes < limits.MaxFileBytes {
+		return fmt.Errorf("%w: MaxLoadBytes=%d must be at least MaxFileBytes=%d", ErrLimitExceeded, limits.MaxLoadBytes, limits.MaxFileBytes)
+	}
+	for _, field := range [...]struct {
+		name  string
+		value int
+		max   uint64
+	}{
+		{"MaxEfSearch", limits.MaxEfSearch, math.MaxInt},
+		{"MaxVisitLimit", limits.MaxVisitLimit, math.MaxInt},
+		{"MaxDimensions", limits.MaxDimensions, math.MaxInt},
+		{"MaxVectors", limits.MaxVectors, math.MaxUint32 - 1},
+		{"MaxDocuments", limits.MaxDocuments, math.MaxUint32},
+		{"MaxStringBytes", limits.MaxStringBytes, math.MaxUint32},
+		{"MaxChunksPerDocument", limits.MaxChunksPerDocument, math.MaxUint32},
+		{"MaxQueryChunks", limits.MaxQueryChunks, math.MaxUint32},
+		{"MaxK", limits.MaxK, math.MaxUint32},
+	} {
+		if field.value <= 0 || uint64(field.value) > field.max {
+			return fmt.Errorf("%w: %s=%d outside [1, %d]", ErrLimitExceeded, field.name, field.value, field.max)
+		}
 	}
 	return nil
 }
@@ -160,4 +184,25 @@ func (limits Limits) maxVectorFileBytes() uint64 {
 
 func (limits Limits) maxGraphFileBytes() uint64 {
 	return min(limits.MaxFileBytes, limits.MaxGraphBytes)
+}
+
+func (limits Limits) checkVectorFileSize(size uint64) error {
+	if size > limits.MaxFileBytes {
+		return fmt.Errorf("%w: vector file size %d bytes exceeds MaxFileBytes=%d", ErrLimitExceeded, size, limits.MaxFileBytes)
+	}
+	if size > limits.maxVectorFileBytes() {
+		payload := size - vector.FileOverhead
+		return fmt.Errorf("%w: vector payload %d bytes exceeds MaxVectorBytes=%d", ErrLimitExceeded, payload, limits.MaxVectorBytes)
+	}
+	return nil
+}
+
+func (limits Limits) checkGraphFileSize(size uint64) error {
+	if size > limits.MaxFileBytes {
+		return fmt.Errorf("%w: graph size %d bytes exceeds MaxFileBytes=%d", ErrLimitExceeded, size, limits.MaxFileBytes)
+	}
+	if size > limits.MaxGraphBytes {
+		return fmt.Errorf("%w: graph size %d bytes exceeds MaxGraphBytes=%d", ErrLimitExceeded, size, limits.MaxGraphBytes)
+	}
+	return nil
 }

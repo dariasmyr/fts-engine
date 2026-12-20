@@ -114,6 +114,10 @@ func TestUTF8BoundaryDirectionAndProgress(t *testing.T) {
 }
 
 func TestSplitterRejectsInvalidConfigurationAndInput(t *testing.T) {
+	var zero Splitter
+	if _, err := zero.Split("text"); !errors.Is(err, ErrInvalidSplitConfig) || !strings.Contains(err.Error(), "TargetBytes=0") {
+		t.Fatalf("zero Splitter: %v", err)
+	}
 	if _, err := NewSplitter(Config{TargetBytes: 10, MaxBytes: 5}); !errors.Is(err, ErrInvalidSplitConfig) {
 		t.Fatal(err)
 	}

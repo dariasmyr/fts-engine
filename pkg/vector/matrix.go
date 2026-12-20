@@ -68,8 +68,11 @@ func CopyRows(spec Spec, count int, representation Representation, rows iter.Seq
 		dst = m
 		put = func(i int, ref RowRef) error {
 			src, ok := ref.Matrix.(*Float32Matrix)
-			if !ok || src.Spec() != spec {
-				return ErrDimensionMismatch
+			if !ok {
+				return fmt.Errorf("%w: got %T, want Float32", ErrDimensionMismatch, ref.Matrix)
+			}
+			if src.Spec() != spec {
+				return fmt.Errorf("%w: got %d, want %d", ErrDimensionMismatch, src.Spec().Dimensions(), spec.Dimensions())
 			}
 			row, err := src.row(ref.Ordinal)
 			if err == nil {
@@ -85,8 +88,11 @@ func CopyRows(spec Spec, count int, representation Representation, rows iter.Seq
 		dst = m
 		put = func(i int, ref RowRef) error {
 			src, ok := ref.Matrix.(*Int8Matrix)
-			if !ok || src.Spec() != spec {
-				return ErrDimensionMismatch
+			if !ok {
+				return fmt.Errorf("%w: got %T, want Int8", ErrDimensionMismatch, ref.Matrix)
+			}
+			if src.Spec() != spec {
+				return fmt.Errorf("%w: got %d, want %d", ErrDimensionMismatch, src.Spec().Dimensions(), spec.Dimensions())
 			}
 			row, err := src.row(ref.Ordinal)
 			if err != nil {
@@ -111,7 +117,7 @@ func CopyRows(spec Spec, count int, representation Representation, rows iter.Seq
 			return nil, fmt.Errorf("vector: more than %d rows", count)
 		}
 		if err := put(i, ref); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("copy row %d: %w", i, err)
 		}
 		i++
 	}

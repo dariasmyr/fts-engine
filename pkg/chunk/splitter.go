@@ -1,6 +1,7 @@
 package chunk
 
 import (
+	"fmt"
 	"strings"
 	"unicode/utf8"
 )
@@ -15,8 +16,13 @@ type Config struct {
 }
 
 func (d Config) Validate() error {
-	if d.TargetBytes <= 0 || d.MaxBytes < d.TargetBytes || d.OverlapBytes < 0 || d.OverlapBytes >= d.TargetBytes {
-		return ErrInvalidSplitConfig
+	switch {
+	case d.TargetBytes <= 0:
+		return fmt.Errorf("%w: TargetBytes=%d (min 1)", ErrInvalidSplitConfig, d.TargetBytes)
+	case d.MaxBytes < d.TargetBytes:
+		return fmt.Errorf("%w: MaxBytes=%d below TargetBytes=%d", ErrInvalidSplitConfig, d.MaxBytes, d.TargetBytes)
+	case d.OverlapBytes < 0 || d.OverlapBytes >= d.TargetBytes:
+		return fmt.Errorf("%w: OverlapBytes=%d (0 <= overlap < TargetBytes=%d)", ErrInvalidSplitConfig, d.OverlapBytes, d.TargetBytes)
 	}
 	return nil
 }
@@ -39,6 +45,9 @@ func (s *Splitter) Config() Config { return s.config }
 // Split prefers paragraph boundaries near the target and falls back to
 // UTF-8-safe overlapping byte windows. It never retains source text.
 func (s *Splitter) Split(text string) ([]Range, error) {
+	if s.config.TargetBytes <= 0 {
+		return nil, s.config.Validate()
+	}
 	if text == "" {
 		return []Range{}, nil
 	}
@@ -56,10 +65,10 @@ func (s *Splitter) Split(text string) ([]Range, error) {
 	for start := 0; start < len(text); {
 		end := s.chooseEnd(text, start)
 		if end <= start {
-			return nil, ErrInvalidSplitConfig
+			return nil, fmt.Errorf("%w: no progress at byte %d", ErrInvalidSplitConfig, start)
 		}
 		if end-start > s.config.MaxBytes {
-			return nil, ErrRuneExceedsMaxBytes
+			return nil, fmt.Errorf("%w: byte %d, size=%d, MaxBytes=%d", ErrRuneExceedsMaxBytes, start, end-start, s.config.MaxBytes)
 		}
 		ranges = append(ranges, Range{StartByte: start, EndByte: end})
 		if end == len(text) {

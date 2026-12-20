@@ -17,7 +17,7 @@ func consumeVectors(spec Spec, count int, rows iter.Seq2[Vector, error], consume
 			return fmt.Errorf("vector: more than %d rows", count)
 		}
 		if err := spec.ValidateVector(value); err != nil {
-			return fmt.Errorf("vector: row %d: %w", i, err)
+			return fmt.Errorf("row %d: %w", i, err)
 		}
 		consume(i, value)
 		i++

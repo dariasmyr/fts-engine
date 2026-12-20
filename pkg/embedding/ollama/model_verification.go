@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -22,9 +22,13 @@ type showResponse struct {
 }
 
 func modelInfoInteger(info map[string]json.RawMessage, key string) (int, error) {
+	raw, ok := info[key]
+	if !ok {
+		return 0, fmt.Errorf("%w: missing %s", ErrModelMismatch, key)
+	}
 	var value int
-	if err := json.Unmarshal(info[key], &value); err != nil || value <= 0 {
-		return 0, ErrModelMismatch
+	if err := json.Unmarshal(raw, &value); err != nil || value <= 0 {
+		return 0, fmt.Errorf("%w: %s must be a positive integer", ErrModelMismatch, key)
 	}
 	return value, nil
 }
@@ -55,7 +59,7 @@ func requestJSON(ctx context.Context, client *http.Client, maxResponseBytes int6
 		return err
 	}
 	if int64(len(data)) > maxResponseBytes {
-		return errors.New("response exceeds configured limit")
+		return fmt.Errorf("response exceeds MaxResponseBytes=%d", maxResponseBytes)
 	}
 	if response.StatusCode != http.StatusOK {
 		return &APIError{StatusCode: response.StatusCode, Body: strings.TrimSpace(string(data))}

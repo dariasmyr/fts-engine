@@ -57,7 +57,7 @@ func readSVEC(ctx context.Context, reader io.Reader, size uint64, limits FileLim
 	}
 	ref, checksum, err := frame.Finish()
 	if err == binio.ErrReadSize {
-		return FileMetadata{}, ErrCorruptFile
+		return FileMetadata{}, fmt.Errorf("%w: expected %d bytes", ErrCorruptFile, size)
 	}
 	if err != nil && err != binio.ErrChecksum {
 		return FileMetadata{}, err
@@ -66,7 +66,7 @@ func readSVEC(ctx context.Context, reader io.Reader, size uint64, limits FileLim
 		return FileMetadata{}, headerErr
 	}
 	if err == binio.ErrChecksum {
-		return FileMetadata{}, ErrCorruptFile
+		return FileMetadata{}, fmt.Errorf("%w: checksum mismatch", ErrCorruptFile)
 	}
 	if decodeErr != nil {
 		return FileMetadata{}, decodeErr
@@ -80,7 +80,7 @@ func validateReadHeader(data []byte) error {
 	}
 	version := binary.LittleEndian.Uint16(data[vectorHeaderVersionOffset:vectorHeaderSizeOffset])
 	if version != vectorVersion {
-		return ErrUnsupportedVersion
+		return fmt.Errorf("%w: SVEC %d, supported %d", ErrUnsupportedVersion, version, vectorVersion)
 	}
 	if binary.LittleEndian.Uint16(data[vectorHeaderSizeOffset:vectorHeaderDimensionsOffset]) != vectorHeaderSize ||
 		data[vectorHeaderReservedOffset] != 0 || data[vectorHeaderReservedOffset+1] != 0 ||
@@ -99,29 +99,32 @@ func decodeVectorSpecAndCount(data []byte, size uint64, limits FileLimits) (Spec
 	dimensions := int(binary.LittleEndian.Uint32(data[vectorHeaderDimensionsOffset:vectorHeaderMetricOffset]))
 	count := uint64(binary.LittleEndian.Uint32(data[vectorHeaderCountOffset:vectorHeaderReservedPolicyOffset]))
 	vectorBytes := binary.LittleEndian.Uint64(data[vectorHeaderVectorBytesOffset:vectorHeaderTailOffset])
-	if dimensions <= 0 || dimensions > limits.MaxDimensions ||
-		count > uint64(limits.MaxVectors) ||
-		vectorBytes > limits.MaxVectorBytes {
-		return Spec{}, 0, ErrLimitExceeded
+	switch {
+	case dimensions <= 0 || dimensions > limits.MaxDimensions:
+		return Spec{}, 0, fmt.Errorf("%w: dimensions=%d (1..MaxDimensions=%d)", ErrLimitExceeded, dimensions, limits.MaxDimensions)
+	case count > uint64(limits.MaxVectors):
+		return Spec{}, 0, fmt.Errorf("%w: rows=%d, MaxVectors=%d", ErrLimitExceeded, count, limits.MaxVectors)
+	case vectorBytes > limits.MaxVectorBytes:
+		return Spec{}, 0, fmt.Errorf("%w: bytes=%d, MaxVectorBytes=%d", ErrLimitExceeded, vectorBytes, limits.MaxVectorBytes)
 	}
 
 	expectedComponents, ok := binio.CheckedMultiplyUint64(count, uint64(dimensions))
 	if !ok || expectedComponents > uint64(math.MaxInt) {
-		return Spec{}, 0, ErrLimitExceeded
+		return Spec{}, 0, fmt.Errorf("%w: component count overflows for %d x %d", ErrLimitExceeded, count, dimensions)
 	}
 	expectedBytes, ok := binio.CheckedMultiplyUint64(expectedComponents, float32ByteSize)
 	if !ok || expectedBytes > uint64(math.MaxInt) {
-		return Spec{}, 0, ErrLimitExceeded
+		return Spec{}, 0, fmt.Errorf("%w: byte count overflows for %d x %d", ErrLimitExceeded, count, dimensions)
 	}
 	if expectedBytes != vectorBytes {
-		return Spec{}, 0, ErrCorruptFile
+		return Spec{}, 0, fmt.Errorf("%w: payload bytes=%d, expected %d", ErrCorruptFile, vectorBytes, expectedBytes)
 	}
 	expectedSize, ok := binio.CheckedAddUint64(FileOverhead, vectorBytes)
 	if !ok {
-		return Spec{}, 0, ErrLimitExceeded
+		return Spec{}, 0, fmt.Errorf("%w: file size overflows for %d vector bytes", ErrLimitExceeded, vectorBytes)
 	}
 	if expectedSize != size {
-		return Spec{}, 0, ErrCorruptFile
+		return Spec{}, 0, fmt.Errorf("%w: file bytes=%d, expected %d", ErrCorruptFile, size, expectedSize)
 	}
 
 	if data[vectorHeaderMetricOffset] != binio.VectorMetricCosine ||
@@ -155,7 +158,7 @@ func readFloat32Rows(ctx context.Context, reader io.Reader, header []byte, size 
 			}
 			row := values[nextRow*dimensions : (nextRow+1)*dimensions]
 			if err := validateStoredRow(spec, row); err != nil {
-				return nil, fmt.Errorf("%w: vector row %d is invalid: %v", ErrCorruptFile, nextRow, err)
+				return nil, fmt.Errorf("%w: row %d: %w", ErrCorruptFile, nextRow, err)
 			}
 		}
 		start = end

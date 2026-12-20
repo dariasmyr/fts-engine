@@ -24,7 +24,7 @@ func NewInt8Matrix(spec Spec, vectors [][]float32) (*Int8Matrix, error) {
 		for i, row := range vectors {
 			value, err := spec.PrepareInto(scratch, row)
 			if err != nil {
-				yield(Vector{}, fmt.Errorf("vector: prepare int8 row %d: %w", i, err))
+				yield(Vector{}, fmt.Errorf("int8 row %d: %w", i, err))
 				return
 			}
 			if !yield(value, nil) {
@@ -57,7 +57,7 @@ func NewInt8MatrixFromVectors(spec Spec, count int, values iter.Seq2[Vector, err
 func newInt8Matrix(spec Spec, count int) (*Int8Matrix, error) {
 	d := spec.Dimensions()
 	if d < 1 || d > MaxInt8Dimensions {
-		return nil, fmt.Errorf("vector: int8 dimensions %d outside [1,%d]: %w", d, MaxInt8Dimensions, ErrInvalidDimensions)
+		return nil, fmt.Errorf("%w: Int8 Dimensions=%d (1..%d)", ErrInvalidDimensions, d, MaxInt8Dimensions)
 	}
 	if uint64(count) > math.MaxUint32 || count > math.MaxInt/d || count > math.MaxInt/4 {
 		return nil, fmt.Errorf("vector: invalid int8 row count %d", count)
@@ -145,7 +145,7 @@ func (r *Int8Matrix) VectorBytes() uint64 {
 // row selects the left operand for Build without copying or re-encoding it.
 func (r *Int8Matrix) row(o Ordinal) (int8Vector, error) {
 	if uint64(o) >= uint64(r.Len()) {
-		return int8Vector{}, ErrOrdinalOutOfRange
+		return int8Vector{}, fmt.Errorf("%w: ordinal=%d, rows=%d", ErrOrdinalOutOfRange, o, r.Len())
 	}
 	d := r.spec.Dimensions()
 	start := int(o) * d

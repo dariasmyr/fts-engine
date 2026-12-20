@@ -2,14 +2,13 @@ package encoding
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"unicode/utf8"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
@@ -57,13 +56,17 @@ type Pipeline struct {
 // splitter encodes each field or query as one whole chunk.
 func NewPipeline(config PipelineConfig) (*Pipeline, error) {
 	if config.Client == nil {
-		return nil, ErrInvalidConfig
+		return nil, fmt.Errorf("%w: missing embedding client", ErrInvalidConfig)
 	}
 	model := config.Client.Model()
-	if err := model.Validate(); err != nil ||
-		validateInputLimits(config.DocumentLimits, model.Dimensions) != nil ||
-		validateInputLimits(config.QueryLimits, model.Dimensions) != nil {
-		return nil, ErrInvalidConfig
+	if err := model.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: client model: %w", ErrInvalidConfig, err)
+	}
+	if err := validateInputLimits(config.DocumentLimits, model.Dimensions); err != nil {
+		return nil, fmt.Errorf("DocumentLimits: %w", err)
+	}
+	if err := validateInputLimits(config.QueryLimits, model.Dimensions); err != nil {
+		return nil, fmt.Errorf("QueryLimits: %w", err)
 	}
 	return &Pipeline{
 		splitter:       config.Splitter,
@@ -77,14 +80,22 @@ func NewPipeline(config PipelineConfig) (*Pipeline, error) {
 }
 
 func validateInputLimits(limits InputLimits, dimensions int) error {
-	if limits.MaxFields <= 0 || limits.MaxSourceBytes == 0 || limits.MaxChunks <= 0 ||
-		limits.MaxEmbeddingBytes == 0 || dimensions <= 0 || uint64(dimensions) > math.MaxUint64/4 {
-		return ErrInvalidConfig
+	switch {
+	case limits.MaxFields <= 0:
+		return fmt.Errorf("%w: MaxFields=%d must be positive", ErrInvalidConfig, limits.MaxFields)
+	case limits.MaxSourceBytes == 0:
+		return fmt.Errorf("%w: MaxSourceBytes=0 (min 1)", ErrInvalidConfig)
+	case limits.MaxChunks <= 0:
+		return fmt.Errorf("%w: MaxChunks=%d must be positive", ErrInvalidConfig, limits.MaxChunks)
+	case dimensions <= 0 || uint64(dimensions) > math.MaxUint64/4:
+		return fmt.Errorf("%w: invalid vector dimensions %d", ErrInvalidConfig, dimensions)
 	}
 	bytesPerVector := uint64(dimensions) * 4
-	if limits.MaxEmbeddingBytes < bytesPerVector ||
-		uint64(limits.MaxChunks) > math.MaxUint64/bytesPerVector {
-		return ErrInvalidConfig
+	if limits.MaxEmbeddingBytes < bytesPerVector {
+		return fmt.Errorf("%w: MaxEmbeddingBytes=%d cannot fit one vector of %d bytes", ErrInvalidConfig, limits.MaxEmbeddingBytes, bytesPerVector)
+	}
+	if uint64(limits.MaxChunks) > math.MaxUint64/bytesPerVector {
+		return fmt.Errorf("%w: MaxChunks=%d overflows the byte count for %d dimensions", ErrInvalidConfig, limits.MaxChunks, dimensions)
 	}
 	return nil
 }
@@ -146,8 +157,11 @@ func (e *Pipeline) EncodeQuery(
 	if ctx == nil {
 		return nil, vector.ErrNilContext
 	}
-	if text == "" || !utf8.ValidString(text) {
-		return nil, ErrInvalidQuery
+	if text == "" {
+		return nil, fmt.Errorf("%w: empty text", ErrInvalidQuery)
+	}
+	if !utf8.ValidString(text) {
+		return nil, fmt.Errorf("%w: invalid UTF-8", ErrInvalidQuery)
 	}
 	inputs, err := queryInputs(ctx, e.splitter, e.queryLimits, text)
 	if err != nil {

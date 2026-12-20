@@ -20,13 +20,13 @@ func checkSameIndex(
 		return ErrIndexIdentityMismatch
 	}
 	if current.Config != candidateConfig {
-		return ErrImmutableConfigMismatch
+		return fmt.Errorf("%w: index settings differ", ErrImmutableConfigMismatch)
 	}
 	if (current.Pipeline == nil) != (candidatePipeline == nil) {
 		return ErrPersistenceModeMismatch
 	}
 	if current.Pipeline != nil && *current.Pipeline != *candidatePipeline {
-		return ErrImmutableConfigMismatch
+		return fmt.Errorf("%w: pipeline settings differ", ErrImmutableConfigMismatch)
 	}
 	return nil
 }
@@ -37,7 +37,7 @@ func validateStoredPipeline(config Config, pipeline *PipelineContract) error {
 		return nil
 	}
 	if pipeline.EncodingBehaviorVersion != CurrentEncodingBehaviorVersion {
-		return ErrUnsupportedVersion
+		return fmt.Errorf("%w: EncodingBehaviorVersion=%d, supported %d", ErrUnsupportedVersion, pipeline.EncodingBehaviorVersion, CurrentEncodingBehaviorVersion)
 	}
 	if err := pipeline.ValidateCanonical(config); err != nil {
 		return fmt.Errorf("%w: pipeline: %w", ErrCorrupt, err)
@@ -67,10 +67,9 @@ func validateGenerationLoadBudget(manifestBytes uint64, value manifestcodec.Mani
 
 func estimateLoadBytes(manifestBytes uint64, value manifestcodec.Manifest, limits Limits) (uint64, error) {
 	if value.MetadataRef.Size > limits.MaxFileBytes {
-		return 0, ErrLimitExceeded
+		return 0, fmt.Errorf("%w: metadata size %d bytes exceeds MaxFileBytes=%d", ErrLimitExceeded, value.MetadataRef.Size, limits.MaxFileBytes)
 	}
 	estimatedLoadBytes := manifestBytes
-	vectorsLimit, graphLimit := limits.maxVectorFileBytes(), limits.maxGraphFileBytes()
 	add := func(size, multiplier uint64) bool {
 		estimatedFileBytes, ok := binio.CheckedMultiplyUint64(size, multiplier)
 		if !ok {
@@ -80,41 +79,47 @@ func estimateLoadBytes(manifestBytes uint64, value manifestcodec.Manifest, limit
 		return ok
 	}
 	if !add(value.MetadataRef.Size, 16) {
-		return 0, ErrLimitExceeded
+		return 0, fmt.Errorf("%w: metadata load estimate overflows uint64 (MaxLoadBytes=%d)", ErrLimitExceeded, limits.MaxLoadBytes)
 	}
-	for _, segment := range value.Segments {
-		if segment.VectorsFile.Size > vectorsLimit || segment.GraphFile.Size > graphLimit {
-			return 0, ErrLimitExceeded
+	for i, segment := range value.Segments {
+		if err := limits.checkVectorFileSize(segment.VectorsFile.Size); err != nil {
+			return 0, fmt.Errorf("segment %d: %w", i, err)
+		}
+		if err := limits.checkGraphFileSize(segment.GraphFile.Size); err != nil {
+			return 0, fmt.Errorf("segment %d: %w", i, err)
 		}
 		if !add(segment.VectorsFile.Size, 4) || !add(segment.GraphFile.Size, 8) {
-			return 0, ErrLimitExceeded
+			return 0, fmt.Errorf("%w: load estimate overflows uint64 at segment %d (MaxLoadBytes=%d)", ErrLimitExceeded, i, limits.MaxLoadBytes)
 		}
 	}
 	if estimatedLoadBytes > limits.MaxLoadBytes {
-		return 0, ErrLimitExceeded
+		return 0, fmt.Errorf("%w: estimated load %d bytes exceeds MaxLoadBytes=%d", ErrLimitExceeded, estimatedLoadBytes, limits.MaxLoadBytes)
 	}
 	return estimatedLoadBytes, nil
 }
 
 func checkLoadScratch(estimatedLoadBytes uint64, dimensions int, limits Limits) error {
 	if dimensions < 0 || dimensions > limits.MaxDimensions {
-		return ErrLimitExceeded
+		return fmt.Errorf("%w: dimensions %d outside [0, MaxDimensions=%d]", ErrLimitExceeded, dimensions, limits.MaxDimensions)
 	}
 	scratchBytes, ok := binio.CheckedMultiplyUint64(uint64(dimensions), 8)
 	if !ok {
-		return ErrLimitExceeded
+		return fmt.Errorf("%w: scratch size overflows uint64 for %d dimensions", ErrLimitExceeded, dimensions)
 	}
 	estimatedLoadBytes, ok = binio.CheckedAddUint64(estimatedLoadBytes, scratchBytes)
-	if !ok || estimatedLoadBytes > limits.MaxLoadBytes {
-		return ErrLimitExceeded
+	if !ok {
+		return fmt.Errorf("%w: load estimate including scratch overflows uint64 (MaxLoadBytes=%d)", ErrLimitExceeded, limits.MaxLoadBytes)
+	}
+	if estimatedLoadBytes > limits.MaxLoadBytes {
+		return fmt.Errorf("%w: estimated load including scratch %d bytes exceeds MaxLoadBytes=%d", ErrLimitExceeded, estimatedLoadBytes, limits.MaxLoadBytes)
 	}
 	return nil
 }
 
 func validateSegmentRefs(refs []manifestcodec.SegmentRef) error {
-	for _, ref := range refs {
+	for i, ref := range refs {
 		if !validSegmentRef(ref) {
-			return ErrCorrupt
+			return fmt.Errorf("%w: invalid object reference at manifest position %d", ErrCorrupt, i)
 		}
 	}
 	return nil
@@ -124,7 +129,7 @@ func validateSegmentRefs(refs []manifestcodec.SegmentRef) error {
 // without opening a file; Open still checks spec, graph binding and topology.
 func validateVectorFileSizes(ctx context.Context, metadata indexMetadata, refs []manifestcodec.SegmentRef) error {
 	if len(metadata.Segments) != len(refs) {
-		return ErrCorrupt
+		return fmt.Errorf("%w: %d segments in metadata, %d in manifest", ErrCorrupt, len(metadata.Segments), len(refs))
 	}
 	for i, segment := range metadata.Segments {
 		if err := contextcheck.PeriodicError(ctx, i); err != nil {

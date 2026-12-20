@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,99 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
+func TestModelSearchLifecycle(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		disk        bool
+		build, load vector.Representation
+	}{
+		{"memory-float32", false, vector.Float32, vector.Float32},
+		{"memory-int8", false, vector.Int8, vector.Int8},
+		{"float32-to-int8", true, vector.Float32, vector.Int8},
+		{"int8-to-float32", true, vector.Int8, vector.Float32},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			client := persistentTestClient(t, "v1")
+			cfg := persistentTestConfig(t, client)
+			cfg.Index.Representation = tc.build
+			if tc.disk {
+				cfg.Persistence = &service.PersistenceConfig{Path: t.TempDir()}
+			}
+			svc, err := service.New(ctx, client, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := func(want document.ID, pending bool) {
+				t.Helper()
+				stats := svc.Statistics()
+				if stats.Pending != pending || (stats.Storage != nil) != tc.disk {
+					t.Fatal(stats)
+				}
+				got, err := svc.Search(ctx, "alpha", service.SearchOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want == "" {
+					if len(got.Hits) != 0 || stats.Documents != 0 {
+						t.Fatalf("want empty index, got %+v, %+v", got, stats)
+					}
+					return
+				}
+				tolerance := 0.0
+				if tc.load == vector.Int8 {
+					// The quantized row's inverse norm is rounded to float32.
+					tolerance = 1e-7
+				}
+				if len(got.Hits) != 2 || got.Hits[0].BestChunk.DocID != want ||
+					!(math.Abs(got.Hits[0].BestChunkDistance) <= tolerance) || got.Hits[1].BestChunkDistance != 1 {
+					t.Fatalf("want %q first, got %+v", want, got.Hits)
+				}
+			}
+			for _, doc := range []document.Document{testDocument("a", "alpha"), testDocument("b", "beta")} {
+				if err := svc.AddDocument(ctx, doc); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check("", true)
+			if err := svc.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if tc.disk {
+				svc, err = service.Open(ctx, client, service.OpenOptions{Path: cfg.Persistence.Path, Representation: tc.load})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			check("a", false)
+			for _, doc := range []document.Document{testDocument("a", "beta"), testDocument("b", "alpha")} {
+				if err := svc.ReplaceDocument(ctx, doc); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check("a", true)
+			if err := svc.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.Compact(ctx, index.CompactOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			check("b", false)
+			for _, id := range []document.ID{"a", "b"} {
+				if err := svc.DeleteDocument(ctx, id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check("b", true)
+			if err := svc.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			check("", false)
+		})
+	}
+}
+
 func TestServiceOpenRejectsInvalidArguments(t *testing.T) {
 	client := persistentTestClient(t, "v1")
 	tests := []struct {
@@ -26,7 +120,7 @@ func TestServiceOpenRejectsInvalidArguments(t *testing.T) {
 		want   error
 	}{
 		{name: "nil context", root: t.TempDir(), client: client, want: vector.ErrNilContext},
-		{name: "empty root", ctx: t.Context(), client: client, want: index.ErrCorrupt},
+		{name: "empty root", ctx: t.Context(), client: client, want: os.ErrInvalid},
 
 		{name: "invalid client model", ctx: t.Context(), root: t.TempDir(), client: invalidPersistenceClient{}, want: service.ErrModelServiceUnavailable},
 	}
@@ -221,8 +315,9 @@ func TestServiceOpenChecksModelBeforeSegmentObjects(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := service.Open(ctx, persistentTestClient(t, "v2"), service.OpenOptions{Path: root}); !errors.Is(err, service.ErrModelServiceUnavailable) {
-		t.Fatalf("Open() mismatch error = %v, want service.ErrModelServiceUnavailable", err)
+	if _, err := service.Open(ctx, persistentTestClient(t, "v2"), service.OpenOptions{Path: root}); !errors.Is(err, service.ErrModelServiceUnavailable) ||
+		!errors.Is(err, index.ErrImmutableConfigMismatch) || !strings.Contains(err.Error(), "revision") {
+		t.Fatalf("Open() lost model revision mismatch: %v", err)
 	}
 	if _, err := service.Open(ctx, client, service.OpenOptions{Path: root}); !errors.Is(err, index.ErrCorrupt) {
 		t.Fatalf("Open() segment error = %v, want ErrCorrupt", err)

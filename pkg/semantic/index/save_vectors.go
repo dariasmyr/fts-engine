@@ -67,11 +67,11 @@ func (d *lockedDirectory) vectorsFromCurrentGeneration(ctx context.Context, curr
 			}
 			dir, err := existingObjectPath(d.layout, ref)
 			if err != nil {
-				yield(vector.Vector{}, corruptMissingReference(err))
+				yield(vector.Vector{}, err)
 				return
 			}
 			stopped := false
-			meta, err := storage.ReadFile(filepath.Join(dir, storage.VectorsFileName), ref.VectorsFile, d.limits.maxVectorFileBytes(), func(file io.Reader) (vector.FileMetadata, error) {
+			meta, err := readReferencedFile(filepath.Join(dir, storage.VectorsFileName), ref.VectorsFile, d.limits.maxVectorFileBytes(), func(file io.Reader) (vector.FileMetadata, error) {
 				return vector.Scan(ctx, file, ref.VectorsFile.Size, d.limits.vectorFileLimits(), func(ord vector.Ordinal, v vector.Vector) error {
 					if int(ord) >= len(source.Rows) {
 						return ErrCorrupt
@@ -94,7 +94,7 @@ func (d *lockedDirectory) vectorsFromCurrentGeneration(ctx context.Context, curr
 				return
 			}
 			if err != nil {
-				yield(vector.Vector{}, mapReferencedReadError(err))
+				yield(vector.Vector{}, err)
 				return
 			}
 			if meta.FileRef != ref.VectorsFile {
@@ -103,7 +103,7 @@ func (d *lockedDirectory) vectorsFromCurrentGeneration(ctx context.Context, curr
 				err = d.checkpoints.after(checkpointReadCanonical)
 			}
 			if err != nil {
-				yield(vector.Vector{}, mapFormatError(err))
+				yield(vector.Vector{}, err)
 				return
 			}
 		}

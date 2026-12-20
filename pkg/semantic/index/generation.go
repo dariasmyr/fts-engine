@@ -54,7 +54,7 @@ func (d *lockedDirectory) writeGeneration(
 
 	tempDir, err := os.MkdirTemp(d.layout.Generations, ".tmp-gen-")
 	if err != nil {
-		return binio.FileRef{}, fmt.Errorf("semantic/persistence: create generation temp: %w", err)
+		return binio.FileRef{}, err
 	}
 	renamed := false
 	defer func() {
@@ -94,7 +94,7 @@ func (d *lockedDirectory) writeGeneration(
 		return binio.FileRef{}, err
 	}
 	if err := os.Rename(tempDir, generationDir); err != nil {
-		return binio.FileRef{}, fmt.Errorf("semantic/persistence: install generation: %w", err)
+		return binio.FileRef{}, err
 	}
 	renamed = true
 	if err := fsio.SyncDirectory(d.layout.Generations); err != nil {
@@ -114,7 +114,7 @@ func (d *lockedDirectory) writeMetadata(ctx context.Context, path string, state 
 		return state.Write(ctx, writer)
 	})
 	if err != nil {
-		return binio.FileRef{}, mapFormatError(err)
+		return binio.FileRef{}, err
 	}
 	if err := d.checkpoints.after(checkpointWriteState); err != nil {
 		return binio.FileRef{}, err
@@ -129,7 +129,7 @@ func (d *lockedDirectory) writeManifest(ctx context.Context, path string, manife
 	}
 	manifestData, manifestRef, err := manifestcodec.Encode(manifest, d.limits.manifestConfig())
 	if err != nil {
-		return binio.FileRef{}, mapFormatError(err)
+		return binio.FileRef{}, err
 	}
 	if err := validateGenerationLoadBudget(uint64(len(manifestData)), manifest, dimensions, d.limits); err != nil {
 		return binio.FileRef{}, err
@@ -169,7 +169,7 @@ func (d *lockedDirectory) syncSegments(ctx context.Context, manifest manifestcod
 		}
 		path := d.layout.Segment(segment.SegmentDirName)
 		for _, name := range []string{storage.VectorsFileName, storage.GraphFileName} {
-			if err := mapPersistFSError(fsio.SyncRegularFile(filepath.Join(path, name))); err != nil {
+			if err := fsio.SyncRegularFile(filepath.Join(path, name)); err != nil {
 				return err
 			}
 		}
@@ -183,7 +183,7 @@ func (d *lockedDirectory) syncSegments(ctx context.Context, manifest manifestcod
 func (d *lockedDirectory) syncGeneration(ctx context.Context, id uint64) error {
 	l := d.layout
 	for _, file := range []string{l.Metadata(id), l.Manifest(id)} {
-		if err := mapPersistFSError(fsio.SyncRegularFile(file)); err != nil {
+		if err := fsio.SyncRegularFile(file); err != nil {
 			return err
 		}
 	}
@@ -209,7 +209,7 @@ type storedGeneration struct {
 func readGeneration(ctx context.Context, layout storage.Layout, limits Limits, id uint64) (storedGeneration, error) {
 	data, ref, err := layout.ReadManifest(ctx, id, limits.MaxFileBytes)
 	if err != nil {
-		return storedGeneration{}, mapPersistFSError(err)
+		return storedGeneration{}, err
 	}
 	return readGenerationFromManifest(ctx, layout, limits, id, data, ref)
 }
@@ -217,10 +217,10 @@ func readGeneration(ctx context.Context, layout storage.Layout, limits Limits, i
 func readGenerationFromManifest(ctx context.Context, layout storage.Layout, limits Limits, id uint64, data []byte, manifestRef binio.FileRef) (storedGeneration, error) {
 	manifest, err := manifestcodec.Decode(data, limits.manifestConfig())
 	if err != nil {
-		return storedGeneration{}, mapFormatError(err)
+		return storedGeneration{}, fmt.Errorf("generation %d manifest: %w", id, err)
 	}
 	if manifest.GenerationID != id {
-		return storedGeneration{}, ErrCorrupt
+		return storedGeneration{}, fmt.Errorf("%w: generation %d contains manifest for %d", ErrCorrupt, id, manifest.GenerationID)
 	}
 	if err := validateSegmentRefs(manifest.Segments); err != nil {
 		return storedGeneration{}, err
@@ -229,13 +229,13 @@ func readGenerationFromManifest(ctx context.Context, layout storage.Layout, limi
 	if err != nil {
 		return storedGeneration{}, err
 	}
-	metadata, err := storage.ReadFile(layout.Metadata(id), manifest.MetadataRef, limits.MaxFileBytes, func(reader io.Reader) (storedState, error) {
+	metadata, err := readReferencedFile(layout.Metadata(id), manifest.MetadataRef, limits.MaxFileBytes, func(reader io.Reader) (storedState, error) {
 		var state storedState
 		err := statecodec.Read(ctx, reader, manifest.MetadataRef, limits.stateConfig(), &state)
 		return state, err
 	})
 	if err != nil {
-		return storedGeneration{}, mapReferencedReadError(err)
+		return storedGeneration{}, fmt.Errorf("generation %d: %w", id, err)
 	}
 	generation := storedGeneration{
 		manifest:    manifest,

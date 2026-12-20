@@ -3,7 +3,6 @@ package index
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"iter"
 	"os"
@@ -33,7 +32,7 @@ func (d *lockedDirectory) writeSegment(ctx context.Context, index *hnsw.Index, c
 
 	segmentTemp, err := os.MkdirTemp(d.layout.Segments, ".tmp-seg-")
 	if err != nil {
-		return manifestcodec.SegmentRef{}, fmt.Errorf("semantic/persistence: create segment temp: %w", err)
+		return manifestcodec.SegmentRef{}, err
 	}
 	owned := true
 	defer func() {
@@ -50,10 +49,10 @@ func (d *lockedDirectory) writeSegment(ctx context.Context, index *hnsw.Index, c
 		return meta.FileRef, err
 	})
 	if err != nil {
-		return manifestcodec.SegmentRef{}, mapFormatError(err)
+		return manifestcodec.SegmentRef{}, err
 	}
-	if vectorsRef.Size > d.limits.maxVectorFileBytes() {
-		return manifestcodec.SegmentRef{}, ErrLimitExceeded
+	if err := d.limits.checkVectorFileSize(vectorsRef.Size); err != nil {
+		return manifestcodec.SegmentRef{}, err
 	}
 	if err := d.checkpoints.after(checkpointWriteVectors); err != nil {
 		return manifestcodec.SegmentRef{}, err
@@ -100,7 +99,7 @@ func (d *lockedDirectory) writeSegment(ctx context.Context, index *hnsw.Index, c
 		return manifestcodec.SegmentRef{}, err
 	} else {
 		if err := os.Rename(segmentTemp, storedPath); err != nil {
-			return manifestcodec.SegmentRef{}, fmt.Errorf("semantic/persistence: install segment: %w", err)
+			return manifestcodec.SegmentRef{}, err
 		}
 		owned = false
 		if err := fsio.SyncDirectory(d.layout.Segments); err != nil {
@@ -120,7 +119,7 @@ func verifyGraphIdentity(ctx context.Context, checkpoints checkpoints, index *hn
 	}
 	graph, err := encodeGraph(ctx, io.Discard, index, candidate.VectorsFile)
 	if err != nil {
-		return mapFormatError(err)
+		return err
 	}
 	if graph != candidate.GraphFile {
 		return ErrStaleGeneration
@@ -145,11 +144,11 @@ func writeGraph(ctx context.Context, limits Limits, path string, index *hnsw.Ind
 		return encodeGraph(ctx, writer, index, vectors)
 	})
 	if err != nil {
-		return binio.FileRef{}, mapFormatError(err)
+		return binio.FileRef{}, err
 	}
 
-	if ref.Size > limits.maxGraphFileBytes() {
-		return binio.FileRef{}, ErrLimitExceeded
+	if err := limits.checkGraphFileSize(ref.Size); err != nil {
+		return binio.FileRef{}, err
 	}
 	return ref, nil
 }

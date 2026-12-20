@@ -111,13 +111,13 @@ func TestValidatePersistedConfigRejectsRuntimeContractMismatch(t *testing.T) {
 		ID: IndexID{1}, Config: config.Index, NextSegmentID: 1,
 	}}
 	pipeline.EncodingBehaviorVersion++
-	if _, err := prepareState(t.Context(), snapshot, &pipeline, DefaultLimits()); !errors.Is(err, ErrUnsupportedVersion) {
-		t.Fatalf("prepareState() error = %v, want ErrUnsupportedVersion", err)
+	if _, err := prepareState(t.Context(), snapshot, &pipeline, DefaultLimits()); !errors.Is(err, ErrUnsupportedEncodingBehavior) || errors.Is(err, ErrCorrupt) {
+		t.Fatalf("prepareState() error = %v, want unsupported encoding behavior", err)
 	}
 	pipeline.EncodingBehaviorVersion = CurrentEncodingBehaviorVersion
 	snapshot.Revision.Config.Dimensions = 0
-	if _, err := prepareState(t.Context(), snapshot, &pipeline, DefaultLimits()); !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("prepareState() error = %v, want ErrCorrupt", err)
+	if _, err := prepareState(t.Context(), snapshot, &pipeline, DefaultLimits()); !errors.Is(err, ErrInvalidConfig) || errors.Is(err, ErrCorrupt) {
+		t.Fatalf("prepareState() error = %v, want invalid candidate configuration", err)
 	}
 }
 
@@ -156,40 +156,40 @@ func TestSaveValidatesRevisionBeforeCreatingStorage(t *testing.T) {
 			mutate: func(candidate *indexSnapshot) {
 				candidate.Segments[0].Rows[0].Chunk.ID = ""
 			},
-			want: ErrCorrupt,
+			want: ErrInvalidChunkID,
 		},
 		{
 			name: "missing physical index",
 			mutate: func(candidate *indexSnapshot) {
 				candidate.Segments[0].Index = nil
 			},
-			want: ErrCorrupt,
+			want: ErrInvalidSegment,
 		},
 		{
 			name:   "invalid watermark",
 			mutate: func(candidate *indexSnapshot) { candidate.Revision.MaxAllocatedVectorID = 0 },
-			want:   ErrCorrupt,
+			want:   ErrInternalState,
 		},
 		{
 			name: "duplicate segment",
 			mutate: func(candidate *indexSnapshot) {
 				candidate.Segments = append(candidate.Segments, candidate.Segments[0])
 			},
-			want: ErrCorrupt,
+			want: ErrInvalidSegment,
 		},
 		{
 			name: "rows disagree with vector storage",
 			mutate: func(candidate *indexSnapshot) {
 				candidate.Segments[0].Rows, candidate.Segments[0].LivenessWords = nil, nil
 			},
-			want: ErrCorrupt,
+			want: ErrInvalidSegment,
 		},
 		{
 			name: "malformed liveness",
 			mutate: func(candidate *indexSnapshot) {
 				candidate.Segments[0].LivenessWords = []uint64{2}
 			},
-			want: ErrCorrupt,
+			want: ErrInvalidSegment,
 		},
 	}
 	for _, tt := range tests {
@@ -201,7 +201,7 @@ func TestSaveValidatesRevisionBeforeCreatingStorage(t *testing.T) {
 			tt.mutate(&candidate)
 			root := filepath.Join(t.TempDir(), "store")
 
-			if _, err := saveSnapshot(ctx, root, candidate, nil, Generation{}, cfg); !errors.Is(err, tt.want) {
+			if _, err := saveSnapshot(ctx, root, candidate, nil, Generation{}, cfg); !errors.Is(err, tt.want) || errors.Is(err, ErrCorrupt) {
 				t.Fatalf("saveSnapshot() error = %v, want %v", err, tt.want)
 			}
 			if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {

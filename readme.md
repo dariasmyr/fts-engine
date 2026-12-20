@@ -840,7 +840,8 @@ A raw root has no model pipeline and cannot be opened as a service. Supplying
 `CreateOptions.Pipeline` asserts the provenance of every row; raw writers must
 honor that contract because the index cannot infer the model from vector values.
 `index.Inspect(ctx, root, index.Limits{})`
-checks metadata without loading segments or confirming durability.
+decodes row metadata without loading vectors or graphs. Its work grows with
+the row count. Inspection does not confirm durability.
 
 #### Writes and recovery
 
@@ -874,8 +875,10 @@ Float32 rows from disk; searches use RAM only. There is no semantic mmap mode.
 
 Set `Limits` on creation, open and administrative operations for large indexes.
 `MaxFileBytes` must cover the largest compacted file; `MaxLoadBytes` is a
-validation budget, not a heap cap. Operation-scoped locking requires Linux,
-macOS or FreeBSD and a filesystem supporting atomic rename and directory sync.
+conservative validation estimate, not a cap on heap usage or process RSS.
+Operation-scoped locking requires Linux, macOS or FreeBSD and a filesystem
+supporting atomic rename and directory sync. On Windows, semantic storage
+operations return `ErrLockUnsupported` when acquiring the lock.
 
 ### Stream Bundles
 

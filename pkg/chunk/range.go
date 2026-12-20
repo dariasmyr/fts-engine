@@ -20,7 +20,7 @@ func (r Range) Validate(text string) error {
 		return ErrInvalidUTF8
 	}
 	if !utf8.RuneStart(text[r.StartByte]) || (r.EndByte < len(text) && !utf8.RuneStart(text[r.EndByte])) {
-		return fmt.Errorf("%w: range splits UTF-8 rune", ErrInvalidRange)
+		return fmt.Errorf("%w: [%d,%d) splits UTF-8 rune", ErrInvalidRange, r.StartByte, r.EndByte)
 	}
 	return nil
 }
@@ -28,7 +28,7 @@ func (r Range) Validate(text string) error {
 // Whole describes a complete nonempty field without retaining its text.
 func Whole(text string) (Range, error) {
 	if text == "" {
-		return Range{}, ErrInvalidRange
+		return Range{}, fmt.Errorf("%w: empty text", ErrInvalidRange)
 	}
 	if !utf8.ValidString(text) {
 		return Range{}, ErrInvalidUTF8

@@ -3,9 +3,9 @@ package encoding
 import "errors"
 
 var (
-	ErrInvalidConfig          = errors.New("semantic encoding: invalid configuration")
-	ErrInvalidQuery           = errors.New("semantic encoding: invalid query")
-	ErrInvalidDocument        = errors.New("semantic encoding: invalid document")
-	ErrInputLimitExceeded     = errors.New("semantic encoding: input limit exceeded")
-	ErrEmbeddingCountMismatch = errors.New("semantic encoding: embedding count mismatch")
+	ErrInvalidConfig          = errors.New("invalid encoder config")
+	ErrInvalidQuery           = errors.New("invalid query text")
+	ErrInvalidDocument        = errors.New("invalid document")
+	ErrInputLimitExceeded     = errors.New("input limit exceeded")
+	ErrEmbeddingCountMismatch = errors.New("embedding count mismatch")
 )

@@ -1,6 +1,10 @@
 package hnsw
 
-import "github.com/dariasmyr/fts-engine/v2/pkg/vector"
+import (
+	"fmt"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+)
 
 const (
 	TerminationComplete   = "complete"
@@ -17,8 +21,11 @@ type QueryConfig struct {
 // Validate checks request-local HNSW tuning independently of index size and
 // result-filter cardinality. Zero values select the index defaults.
 func (c QueryConfig) Validate() error {
-	if c.EfSearch < 0 || c.VisitLimit < 0 {
-		return ErrInvalidQueryConfig
+	if c.EfSearch < 0 {
+		return fmt.Errorf("%w: EfSearch=%d (min 0)", ErrInvalidQueryConfig, c.EfSearch)
+	}
+	if c.VisitLimit < 0 {
+		return fmt.Errorf("%w: VisitLimit=%d (min 0)", ErrInvalidQueryConfig, c.VisitLimit)
 	}
 	return nil
 }

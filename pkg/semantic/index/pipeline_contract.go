@@ -2,13 +2,14 @@ package index
 
 import (
 	"errors"
+	"fmt"
 	"math"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 )
 
-var ErrUnsupportedEncodingBehavior = errors.New("semantic encoding: unsupported encoding behavior version")
+var ErrUnsupportedEncodingBehavior = errors.New("unsupported encoding version")
 
 const (
 	// CurrentEncodingBehaviorVersion identifies the built-in field ordering,
@@ -39,13 +40,20 @@ func (p PipelineContract) NormalizeForNew(indexConfig Config) (PipelineContract,
 		p.EncodingBehaviorVersion = CurrentEncodingBehaviorVersion
 	}
 	if p.EncodingBehaviorVersion != CurrentEncodingBehaviorVersion {
-		return PipelineContract{}, ErrUnsupportedEncodingBehavior
+		return PipelineContract{}, fmt.Errorf("%w: got %d, supported %d", ErrUnsupportedEncodingBehavior, p.EncodingBehaviorVersion, CurrentEncodingBehaviorVersion)
 	}
-	if p.Model.Validate() != nil || p.Model.Dimensions != indexConfig.Dimensions ||
-		p.Chunking.TargetBytes < 0 || p.Chunking.MaxBytes < 0 || p.Chunking.OverlapBytes < 0 ||
-		uint64(p.Chunking.TargetBytes) > math.MaxUint32 || uint64(p.Chunking.MaxBytes) > math.MaxUint32 ||
-		uint64(p.Chunking.OverlapBytes) > math.MaxUint32 || p.Chunking.Validate() != nil {
-		return PipelineContract{}, ErrInvalidConfig
+	if err := p.Model.Validate(); err != nil {
+		return PipelineContract{}, classifiedError{ErrInvalidConfig, err}
+	}
+	if p.Model.Dimensions != indexConfig.Dimensions {
+		return PipelineContract{}, fmt.Errorf("%w: model dimensions %d differ from index dimensions %d",
+			ErrInvalidConfig, p.Model.Dimensions, indexConfig.Dimensions)
+	}
+	if err := p.Chunking.Validate(); err != nil {
+		return PipelineContract{}, classifiedError{ErrInvalidConfig, err}
+	}
+	if uint64(p.Chunking.MaxBytes) > math.MaxUint32 {
+		return PipelineContract{}, fmt.Errorf("%w: chunking MaxBytes=%d exceeds uint32", ErrInvalidConfig, p.Chunking.MaxBytes)
 	}
 	maxChunks := max(
 		indexConfig.Operational.Ingestion.MaxChunksPerDocument,
@@ -62,19 +70,28 @@ func (p PipelineContract) NormalizeForNew(indexConfig Config) (PipelineContract,
 // ValidateCanonical checks a persisted pipeline without applying defaults.
 func (p PipelineContract) ValidateCanonical(indexConfig Config) error {
 	n, err := p.NormalizeForNew(indexConfig)
-	if err != nil || n != p {
-		return ErrInvalidConfig
+	if errors.Is(err, ErrUnsupportedEncodingBehavior) {
+		return classifiedError{ErrInvalidConfig, err}
+	}
+	if err != nil {
+		return err
+	}
+	if n != p {
+		return fmt.Errorf("%w: pipeline defaults have not been applied", ErrInvalidConfig)
 	}
 	return nil
 }
 
 func (c EncodingLimits) normalized(dimensions, maxChunks int) (EncodingLimits, error) {
-	if c.MaxFields < 0 || dimensions <= 0 || maxChunks <= 0 || uint64(dimensions) > math.MaxUint64/4 {
-		return EncodingLimits{}, ErrInvalidConfig
+	if c.MaxFields < 0 {
+		return EncodingLimits{}, fmt.Errorf("%w: MaxFields=%d must not be negative", ErrInvalidConfig, c.MaxFields)
 	}
-	bpv := uint64(dimensions) * 4
-	if uint64(maxChunks) > math.MaxUint64/bpv {
-		return EncodingLimits{}, ErrInvalidConfig
+	if dimensions <= 0 || maxChunks <= 0 || uint64(dimensions) > math.MaxUint64/4 {
+		return EncodingLimits{}, fmt.Errorf("%w: invalid embedding shape (%d chunks, %d dimensions)", ErrInvalidConfig, maxChunks, dimensions)
+	}
+	bytesPerVector := uint64(dimensions) * 4
+	if uint64(maxChunks) > math.MaxUint64/bytesPerVector {
+		return EncodingLimits{}, fmt.Errorf("%w: embedding size overflows for %d chunks of %d bytes", ErrInvalidConfig, maxChunks, bytesPerVector)
 	}
 	if c.MaxFields == 0 {
 		c.MaxFields = defaultMaxFields
@@ -83,10 +100,10 @@ func (c EncodingLimits) normalized(dimensions, maxChunks int) (EncodingLimits, e
 		c.MaxSourceBytes = defaultMaxSourceBytes
 	}
 	if c.MaxEmbeddingBytes == 0 {
-		c.MaxEmbeddingBytes = uint64(maxChunks) * bpv
+		c.MaxEmbeddingBytes = uint64(maxChunks) * bytesPerVector
 	}
-	if c.MaxEmbeddingBytes < bpv {
-		return EncodingLimits{}, ErrInvalidConfig
+	if c.MaxEmbeddingBytes < bytesPerVector {
+		return EncodingLimits{}, fmt.Errorf("%w: MaxEmbeddingBytes=%d cannot fit one vector of %d bytes", ErrInvalidConfig, c.MaxEmbeddingBytes, bytesPerVector)
 	}
 	return c, nil
 }

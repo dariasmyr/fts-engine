@@ -1,6 +1,7 @@
 package index
 
 import (
+	"fmt"
 	"math"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
@@ -103,50 +104,56 @@ func (c Config) ValidateCanonical() error {
 	case vector.Float32:
 	case vector.Int8:
 		if c.Dimensions > vector.MaxInt8Dimensions {
-			return ErrInvalidConfig
+			return fmt.Errorf("%w: Int8 dimensions %d exceed %d", ErrInvalidConfig, c.Dimensions, vector.MaxInt8Dimensions)
 		}
 	default:
-		return ErrInvalidConfig
+		return fmt.Errorf("%w: unknown vector representation %d", ErrInvalidConfig, c.Representation)
 	}
 	capacity := c.Operational.Capacity
 	ingestion := c.Operational.Ingestion
 	search := c.Operational.Search
 	defaults := c.Operational.SearchDefaults
 
-	values := [...]int{
-		c.Dimensions,
-		capacity.MaxLiveVectors,
-		capacity.MaxStaleVectors,
-		capacity.MaxSegments,
-		ingestion.MaxChunksPerDocument,
-		search.MaxResults,
-		search.MaxCandidateChunks,
-		search.MaxQueryChunks,
-		search.MaxEfSearch,
-		search.MaxVisitLimit,
-		c.Build.MaxNeighbors,
-		c.Build.EfConstruction,
-		defaults.EfSearch,
-		defaults.VisitLimit,
+	if err := c.hnswConfig().Validate(); err != nil {
+		return classifiedError{ErrInvalidConfig, err}
 	}
-	for _, value := range values {
-		if value <= 0 || uint64(value) > math.MaxUint32 {
-			return ErrInvalidConfig
+	for _, field := range [...]struct {
+		name  string
+		value int
+	}{
+		{"Dimensions", c.Dimensions},
+		{"MaxLiveVectors", capacity.MaxLiveVectors},
+		{"MaxStaleVectors", capacity.MaxStaleVectors},
+		{"MaxSegments", capacity.MaxSegments},
+		{"MaxChunksPerDocument", ingestion.MaxChunksPerDocument},
+		{"MaxResults", search.MaxResults},
+		{"MaxCandidateChunks", search.MaxCandidateChunks},
+		{"MaxQueryChunks", search.MaxQueryChunks},
+		{"MaxEfSearch", search.MaxEfSearch},
+		{"MaxVisitLimit", search.MaxVisitLimit},
+		{"EfSearch", defaults.EfSearch},
+		{"VisitLimit", defaults.VisitLimit},
+	} {
+		if field.value <= 0 || uint64(field.value) > math.MaxUint32 {
+			return fmt.Errorf("%w: %s=%d must be a positive uint32", ErrInvalidConfig, field.name, field.value)
 		}
 	}
-	if ingestion.MaxChunksPerDocument > capacity.MaxLiveVectors ||
-		search.MaxCandidateChunks < search.MaxResults ||
-		search.MaxCandidateChunks > capacity.MaxLiveVectors ||
-		defaults.EfSearch > search.MaxEfSearch || defaults.VisitLimit > search.MaxVisitLimit {
-		return ErrInvalidConfig
+	switch {
+	case ingestion.MaxChunksPerDocument > capacity.MaxLiveVectors:
+		return fmt.Errorf("%w: MaxChunksPerDocument=%d exceeds MaxLiveVectors=%d", ErrInvalidConfig, ingestion.MaxChunksPerDocument, capacity.MaxLiveVectors)
+	case search.MaxCandidateChunks < search.MaxResults:
+		return fmt.Errorf("%w: MaxResults=%d exceeds MaxCandidateChunks=%d", ErrInvalidConfig, search.MaxResults, search.MaxCandidateChunks)
+	case search.MaxCandidateChunks > capacity.MaxLiveVectors:
+		return fmt.Errorf("%w: MaxCandidateChunks=%d exceeds MaxLiveVectors=%d", ErrInvalidConfig, search.MaxCandidateChunks, capacity.MaxLiveVectors)
+	case defaults.EfSearch > search.MaxEfSearch:
+		return fmt.Errorf("%w: EfSearch=%d exceeds MaxEfSearch=%d", ErrInvalidConfig, defaults.EfSearch, search.MaxEfSearch)
+	case defaults.VisitLimit > search.MaxVisitLimit:
+		return fmt.Errorf("%w: VisitLimit=%d exceeds MaxVisitLimit=%d", ErrInvalidConfig, defaults.VisitLimit, search.MaxVisitLimit)
 	}
-	if err := c.hnswConfig().Validate(); err != nil {
-		return ErrInvalidConfig
-	}
-	maxInt := int(^uint(0) >> 1)
-	if capacity.MaxLiveVectors > maxInt-capacity.MaxStaleVectors ||
+	if capacity.MaxLiveVectors > math.MaxInt-capacity.MaxStaleVectors ||
 		!validVectorCapacity(c.Dimensions, capacity.MaxLiveVectors+capacity.MaxStaleVectors) {
-		return ErrInvalidConfig
+		return fmt.Errorf("%w: vector storage overflows for Dimensions=%d, MaxLiveVectors=%d, MaxStaleVectors=%d",
+			ErrInvalidConfig, c.Dimensions, capacity.MaxLiveVectors, capacity.MaxStaleVectors)
 	}
 	return nil
 }

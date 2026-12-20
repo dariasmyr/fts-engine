@@ -3,6 +3,7 @@ package index
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -188,7 +189,7 @@ func Open(ctx context.Context, root string, opts OpenOptions) (Store, error) {
 
 func (s *storeState) open(ctx context.Context, opts OpenOptions) (Store, error) {
 	if opts.Representation != vector.Float32 && opts.Representation != vector.Int8 {
-		return Store{}, os.ErrInvalid
+		return Store{}, fmt.Errorf("%w: unknown vector representation %d", os.ErrInvalid, opts.Representation)
 	}
 	var model embedding.Model
 	if opts.ExpectedModel != nil {
@@ -203,12 +204,28 @@ func (s *storeState) open(ctx context.Context, opts OpenOptions) (Store, error) 
 			return nil, err
 		}
 		s.info = current.info()
-		if opts.ExpectedModel != nil && (!s.info.HasPipeline || s.info.Pipeline.Model != model) {
-			return nil, ErrImmutableConfigMismatch
+		if opts.ExpectedModel != nil {
+			stored := s.info.Pipeline.Model
+			switch {
+			case !s.info.HasPipeline:
+				return nil, fmt.Errorf("%w: raw index has no model pipeline", ErrImmutableConfigMismatch)
+			case stored.ID != model.ID:
+				return nil, fmt.Errorf("%w: model %q, requested %q", ErrImmutableConfigMismatch, stored.ID, model.ID)
+			case stored.Revision != model.Revision:
+				return nil, fmt.Errorf("%w: revision %q, requested %q", ErrImmutableConfigMismatch, stored.Revision, model.Revision)
+			case stored.Dimensions != model.Dimensions:
+				return nil, fmt.Errorf("%w: dimensions %d, requested %d", ErrImmutableConfigMismatch, stored.Dimensions, model.Dimensions)
+			case stored.ContextTokens != model.ContextTokens:
+				return nil, fmt.Errorf("%w: ContextTokens=%d, requested %d", ErrImmutableConfigMismatch, stored.ContextTokens, model.ContextTokens)
+			case stored.DocumentPrefix != model.DocumentPrefix:
+				return nil, fmt.Errorf("%w: DocumentPrefix differs", ErrImmutableConfigMismatch)
+			case stored.QueryPrefix != model.QueryPrefix:
+				return nil, fmt.Errorf("%w: QueryPrefix differs", ErrImmutableConfigMismatch)
+			}
 		}
 		idx, segments, err := d.restoreGeneration(ctx, current, opts.Representation)
 		if err != nil {
-			return nil, corruptMissingReference(err)
+			return nil, err
 		}
 		if err := d.syncSegments(ctx, current.manifest); err != nil {
 			return nil, err

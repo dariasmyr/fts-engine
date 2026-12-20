@@ -4,6 +4,7 @@ package hnswgraph
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
@@ -13,7 +14,7 @@ const maxLevel = 63
 
 // ErrInvalidGraph indicates that graph data violates an HNSW structural
 // invariant.
-var ErrInvalidGraph = errors.New("vector/hnswgraph: invalid graph")
+var ErrInvalidGraph = errors.New("invalid HNSW topology")
 
 // BuildInfo identifies the algorithm and parameters that produced a graph.
 type BuildInfo struct {
@@ -225,13 +226,17 @@ func (g *Graph) validate(ctx context.Context) error {
 		g.build.MaxNeighbors < 2 || g.build.MaxNeighbors > math.MaxInt/2 ||
 		g.build.LevelZeroMaxNeighbors != g.build.MaxNeighbors*2 ||
 		g.build.EfConstruction < g.build.MaxNeighbors
-	if g.spec.Dimensions() <= 0 || invalidBuild || len(g.level0Offsets) != nodes+1 ||
+	if g.spec.Dimensions() <= 0 || invalidBuild {
+		return fmt.Errorf("%w: dimensions=%d, build=%+v", ErrInvalidGraph, g.spec.Dimensions(), g.build)
+	}
+	if len(g.level0Offsets) != nodes+1 ||
 		len(g.upperNodeOffsets) != nodes+1 || len(g.upperLinkOffsets) == 0 {
-		return ErrInvalidGraph
+		return fmt.Errorf("%w: nodes=%d, level0 offsets=%d, upper node offsets=%d, upper link offsets=%d",
+			ErrInvalidGraph, nodes, len(g.level0Offsets), len(g.upperNodeOffsets), len(g.upperLinkOffsets))
 	}
 	if nodes == 0 {
 		if g.hasEntry || g.entry != 0 {
-			return ErrInvalidGraph
+			return fmt.Errorf("%w: empty graph with entry=%d, hasEntry=%t", ErrInvalidGraph, g.entry, g.hasEntry)
 		}
 		if err := validateOffsets(ctx, g.level0Offsets, 0); err != nil {
 			return err
@@ -245,7 +250,7 @@ func (g *Graph) validate(ctx context.Context) error {
 		return ctx.Err()
 	}
 	if !g.hasEntry || uint64(g.entry) >= uint64(nodes) {
-		return ErrInvalidGraph
+		return fmt.Errorf("%w: entry=%d, hasEntry=%t, nodes=%d", ErrInvalidGraph, g.entry, g.hasEntry, nodes)
 	}
 
 	var placements uint64
@@ -257,17 +262,18 @@ func (g *Graph) validate(ctx context.Context) error {
 			}
 		}
 		if level > maxLevel || uint64(g.upperNodeOffsets[node]) != placements {
-			return ErrInvalidGraph
+			return fmt.Errorf("%w: node=%d, level=%d (max %d), offset=%d, expected %d", ErrInvalidGraph, node, level, maxLevel, g.upperNodeOffsets[node], placements)
 		}
 		placements += uint64(level)
 		if placements >= math.MaxUint32 {
-			return ErrInvalidGraph
+			return fmt.Errorf("%w: upper placements=%d exceed offset capacity", ErrInvalidGraph, placements)
 		}
 		graphMaxLevel = max(graphMaxLevel, level)
 	}
 	if uint64(g.upperNodeOffsets[nodes]) != placements ||
 		placements != uint64(len(g.upperLinkOffsets)-1) || g.levels[g.entry] != graphMaxLevel {
-		return ErrInvalidGraph
+		return fmt.Errorf("%w: upper placements=%d, final offset=%d, link groups=%d, entry level=%d, max level=%d",
+			ErrInvalidGraph, placements, g.upperNodeOffsets[nodes], len(g.upperLinkOffsets)-1, g.levels[g.entry], graphMaxLevel)
 	}
 	if err := validateOffsets(ctx, g.level0Offsets, len(g.level0Neighbors)); err != nil {
 		return err
@@ -287,7 +293,7 @@ func (g *Graph) validate(ctx context.Context) error {
 				limit = g.build.LevelZeroMaxNeighbors
 			}
 			if neighbors.Len() > limit {
-				return ErrInvalidGraph
+				return fmt.Errorf("%w: node=%d level=%d neighbors=%d (max %d)", ErrInvalidGraph, node, level, neighbors.Len(), limit)
 			}
 			epoch++
 			for position := range neighbors.Len() {
@@ -298,9 +304,15 @@ func (g *Graph) validate(ctx context.Context) error {
 					}
 				}
 				neighbor := neighbors.At(position)
-				if uint64(neighbor) >= uint64(nodes) || int(neighbor) == node ||
-					int(g.levels[neighbor]) < level || marks[neighbor] == epoch {
-					return ErrInvalidGraph
+				switch {
+				case uint64(neighbor) >= uint64(nodes):
+					return fmt.Errorf("%w: node=%d level=%d neighbor=%d, nodes=%d", ErrInvalidGraph, node, level, neighbor, nodes)
+				case int(neighbor) == node:
+					return fmt.Errorf("%w: self-link at node=%d level=%d", ErrInvalidGraph, node, level)
+				case int(g.levels[neighbor]) < level:
+					return fmt.Errorf("%w: node=%d level=%d neighbor=%d has level %d", ErrInvalidGraph, node, level, neighbor, g.levels[neighbor])
+				case marks[neighbor] == epoch:
+					return fmt.Errorf("%w: node=%d level=%d duplicate neighbor=%d", ErrInvalidGraph, node, level, neighbor)
 				}
 				marks[neighbor] = epoch
 			}
@@ -337,14 +349,14 @@ func (g *Graph) validate(ctx context.Context) error {
 		}
 	}
 	if visited != nodes {
-		return ErrInvalidGraph
+		return fmt.Errorf("%w: entry %d reaches %d of %d nodes", ErrInvalidGraph, g.entry, visited, nodes)
 	}
 	return ctx.Err()
 }
 
 func validateOffsets(ctx context.Context, offsets []uint32, values int) error {
 	if len(offsets) == 0 || offsets[0] != 0 || uint64(offsets[len(offsets)-1]) != uint64(values) {
-		return ErrInvalidGraph
+		return fmt.Errorf("%w: offsets must span [0,%d]", ErrInvalidGraph, values)
 	}
 	for i := 1; i < len(offsets); i++ {
 		if i&0x3fff == 0 {
@@ -353,7 +365,7 @@ func validateOffsets(ctx context.Context, offsets []uint32, values int) error {
 			}
 		}
 		if offsets[i] < offsets[i-1] || uint64(offsets[i]) > uint64(values) {
-			return ErrInvalidGraph
+			return fmt.Errorf("%w: offset[%d]=%d outside [%d,%d]", ErrInvalidGraph, i, offsets[i], offsets[i-1], values)
 		}
 	}
 	return ctx.Err()

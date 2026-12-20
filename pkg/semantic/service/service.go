@@ -44,8 +44,23 @@ func New(ctx context.Context, client embedding.Client, config Config) (*Service,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if client == nil || client.Model() != config.Pipeline.Model {
-		return nil, ErrInvalidConfig
+	if client == nil {
+		return nil, fmt.Errorf("%w: missing embedding client", ErrInvalidConfig)
+	}
+	model, expected := client.Model(), config.Pipeline.Model
+	switch {
+	case model.ID != expected.ID:
+		return nil, fmt.Errorf("%w: client model %q, expected %q", ErrInvalidConfig, model.ID, expected.ID)
+	case model.Revision != expected.Revision:
+		return nil, fmt.Errorf("%w: client revision %q, expected %q", ErrInvalidConfig, model.Revision, expected.Revision)
+	case model.Dimensions != expected.Dimensions:
+		return nil, fmt.Errorf("%w: client Dimensions=%d, expected %d", ErrInvalidConfig, model.Dimensions, expected.Dimensions)
+	case model.ContextTokens != expected.ContextTokens:
+		return nil, fmt.Errorf("%w: client ContextTokens=%d, expected %d", ErrInvalidConfig, model.ContextTokens, expected.ContextTokens)
+	case model.DocumentPrefix != expected.DocumentPrefix:
+		return nil, fmt.Errorf("%w: client DocumentPrefix differs from Pipeline.Model", ErrInvalidConfig)
+	case model.QueryPrefix != expected.QueryPrefix:
+		return nil, fmt.Errorf("%w: client QueryPrefix differs from Pipeline.Model", ErrInvalidConfig)
 	}
 	config, err := config.normalized()
 	if err != nil {
@@ -91,11 +106,11 @@ func Open(ctx context.Context, client embedding.Client, opts OpenOptions) (*Serv
 		return nil, err
 	}
 	if client == nil {
-		return nil, ErrModelServiceUnavailable
+		return nil, fmt.Errorf("%w: missing embedding client", ErrModelServiceUnavailable)
 	}
 	model := client.Model()
-	if model.Validate() != nil {
-		return nil, ErrModelServiceUnavailable
+	if err := model.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: client model: %w", ErrModelServiceUnavailable, err)
 	}
 	store, err := index.Open(ctx, opts.Path, index.OpenOptions{
 		Limits: opts.Limits, Representation: opts.Representation, ExpectedModel: &model,
@@ -122,8 +137,15 @@ func NewWithEncoders(
 	documentEncoder DocumentEncoder,
 	queryEncoder QueryEncoder,
 ) (*Service, error) {
-	if idx == (index.Index{}) || idx.HasPersistence() || documentEncoder == nil || queryEncoder == nil {
-		return nil, ErrInvalidConfig
+	switch {
+	case idx == (index.Index{}):
+		return nil, fmt.Errorf("%w: uninitialized index", ErrInvalidConfig)
+	case idx.HasPersistence():
+		return nil, fmt.Errorf("%w: custom encoders require an in-memory index", ErrInvalidConfig)
+	case documentEncoder == nil:
+		return nil, fmt.Errorf("%w: missing document encoder", ErrInvalidConfig)
+	case queryEncoder == nil:
+		return nil, fmt.Errorf("%w: missing query encoder", ErrInvalidConfig)
 	}
 	return &Service{
 		index:           idx,
@@ -138,7 +160,7 @@ func NewWithEncoders(
 func newBuiltInPipeline(client embedding.Client, config Config) (*encoding.Pipeline, error) {
 	splitter, err := chunk.NewSplitter(config.Pipeline.Chunking)
 	if err != nil {
-		return nil, fmt.Errorf("%w: chunking config: %w", ErrInvalidConfig, err)
+		return nil, err
 	}
 	return encoding.NewPipeline(encoding.PipelineConfig{
 		Client:   client,

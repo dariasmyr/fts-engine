@@ -37,17 +37,17 @@ func buildSegment(
 	}
 
 	if id == 0 || spec.Dimensions() <= 0 {
-		return nil, ErrInvalidSegment
+		return nil, fmt.Errorf("%w: ID=%d, Dimensions=%d (min 1)", ErrInvalidSegment, id, spec.Dimensions())
 	}
 
 	index, err := hnsw.Build(ctx, source, config)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("build segment %d: %w", id, err)
 	}
 
 	vectors := index.Vectors()
 	if vectors == nil || len(rows) != vectors.Len() || index.Len() != vectors.Len() || vectors.Spec() != spec {
-		return nil, ErrInvalidSegment
+		return nil, fmt.Errorf("%w: segment %d, rows=%d, nodes=%d, expected dimensions=%d", ErrInvalidSegment, id, len(rows), index.Len(), spec.Dimensions())
 	}
 	return &segment{
 		id:    id,
@@ -75,27 +75,33 @@ func (s *segment) len() int {
 func validateSegmentCompatibility(index *hnsw.Index, config Config, rowCount int) error {
 	spec, err := vector.NewSpec(config.Dimensions)
 	if err != nil {
-		return ErrInvalidConfig
+		return classifiedError{ErrInvalidConfig, err}
+	}
+	if index == nil {
+		return fmt.Errorf("%w: missing HNSW index", ErrInvalidSegment)
 	}
 	vectors := index.Vectors()
 	switch m := vectors.(type) {
 	case *vector.Float32Matrix:
 		if m == nil || config.Representation != vector.Float32 {
-			return ErrInvalidSegment
+			return fmt.Errorf("%w: incompatible Float32 matrix", ErrInvalidSegment)
 		}
 	case *vector.Int8Matrix:
 		if m == nil || config.Representation != vector.Int8 {
-			return ErrInvalidSegment
+			return fmt.Errorf("%w: incompatible Int8 matrix", ErrInvalidSegment)
 		}
 	default:
-		return ErrInvalidSegment
+		return fmt.Errorf("%w: unexpected vector matrix %T", ErrInvalidSegment, vectors)
 	}
-	if vectors.Len() != rowCount || index.Len() != rowCount || vectors.Spec() != spec {
-		return ErrInvalidSegment
+	if vectors.Len() != rowCount || index.Len() != rowCount {
+		return fmt.Errorf("%w: %d rows, %d vectors, %d graph nodes", ErrInvalidSegment, rowCount, vectors.Len(), index.Len())
+	}
+	if vectors.Spec() != spec {
+		return fmt.Errorf("%w: vector dimensions %d, expected %d", ErrInvalidSegment, vectors.Spec().Dimensions(), config.Dimensions)
 	}
 	info := index.BuildInfo()
 	if info.MaxNeighbors != config.Build.MaxNeighbors || info.EfConstruction != config.Build.EfConstruction || info.Seed != config.Build.Seed {
-		return ErrInvalidSegment
+		return fmt.Errorf("%w: HNSW build settings differ from index configuration", ErrInvalidSegment)
 	}
 	return nil
 }
@@ -147,7 +153,7 @@ func (view segmentView) search(ctx context.Context, query vector.Vector, k int, 
 		return chunkSearchResult{}, err
 	}
 	if view.segment == nil || view.segment.index == nil {
-		return chunkSearchResult{}, ErrInvalidSegment
+		return chunkSearchResult{}, fmt.Errorf("%w: missing segment or HNSW index", ErrInvalidSegment)
 	}
 	if view.liveness.AllowedOrdinalCount() == 0 {
 		return chunkSearchResult{Hits: []chunkHit{}}, nil
@@ -161,7 +167,7 @@ func (view segmentView) search(ctx context.Context, query vector.Vector, k int, 
 	for i, hit := range result.Hits {
 		row, ok := view.segment.rowAt(int(hit.Ordinal))
 		if !ok {
-			return chunkSearchResult{}, ErrInternalState
+			return chunkSearchResult{}, fmt.Errorf("%w: ordinal=%d, rows=%d", ErrInternalState, hit.Ordinal, len(view.segment.rows))
 		}
 		hits[i] = chunkHit{Ref: row.Chunk, Distance: hit.Distance}
 	}

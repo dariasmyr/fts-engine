@@ -157,7 +157,7 @@ func decodeStateRecord(d *record.Input, limits Limits, dst Destination) error {
 		return err
 	}
 	if countValue > uint64(limits.MaxSegments) {
-		return record.ErrLimitExceeded
+		return record.CodecErrorf(record.ErrLimitExceeded, "state segment count %d exceeds limit %d", countValue, limits.MaxSegments)
 	}
 	if countValue > uint64(d.Remaining()/stateSegmentFixedSize) {
 		return record.ErrCorrupt
@@ -172,7 +172,7 @@ func decodeStateRecord(d *record.Input, limits Limits, dst Destination) error {
 			return err
 		}
 		if rowCountValue > uint64(limits.MaxVectors-totalRows) {
-			return record.ErrLimitExceeded
+			return record.CodecErrorf(record.ErrLimitExceeded, "state row count %d exceeds MaxVectors=%d at segment %d", uint64(totalRows)+rowCountValue, limits.MaxVectors, i)
 		}
 		if wordCountValue != (rowCountValue+63)/64 || wordCountValue > uint64(d.Remaining()/record.Uint64Size) {
 			return record.ErrCorrupt

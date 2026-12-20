@@ -3,6 +3,7 @@ package index
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -11,25 +12,18 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/fsio"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/manifestcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/storage"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 // Prune removes generations outside the retention set, segment objects not
 // reachable from any retained manifest, and recognized save temporary entries.
 // It holds the operation lock throughout. Unknown entries and symlinks are never removed.
 func Prune(ctx context.Context, dst string, options PruneOptions) (PruneResult, error) {
-	cfg, err := newSettings(options.Limits)
+	cfg, err := loadSettings(ctx, dst, options.Limits)
 	if err != nil {
 		return PruneResult{}, err
 	}
-	if ctx == nil {
-		return PruneResult{}, vector.ErrNilContext
-	}
-	if err := ctx.Err(); err != nil {
-		return PruneResult{}, err
-	}
-	if dst == "" || options.RetainGenerations <= 0 {
-		return PruneResult{}, ErrCorrupt
+	if options.RetainGenerations <= 0 {
+		return PruneResult{}, fmt.Errorf("%w: RetainGenerations=%d must be positive", os.ErrInvalid, options.RetainGenerations)
 	}
 	return withLockedDirectory(dst, requireExisting, cfg, func(operation *lockedDirectory) (PruneResult, error) {
 		return operation.prune(ctx, options.RetainGenerations)
@@ -53,7 +47,7 @@ func (d *lockedDirectory) prune(ctx context.Context, retainGenerations int) (Pru
 		verified = make(map[manifestcodec.SegmentRef]struct{})
 	}
 	if err := d.verifyPruneSegments(ctx, current.manifest.Segments, verified); err != nil {
-		return result, corruptMissingReference(err)
+		return result, err
 	}
 
 	retained := map[uint64]struct{}{current.manifest.GenerationID: {}}
@@ -74,16 +68,16 @@ func (d *lockedDirectory) prune(ctx context.Context, retainGenerations int) (Pru
 			return result, corruptMissingReference(err)
 		}
 		if parent.manifestRef.SHA256 != child.ParentManifestHash {
-			return result, ErrCorrupt
+			return result, fmt.Errorf("%w: generation %d references a different manifest for parent %d", ErrCorrupt, child.GenerationID, id)
 		}
 		if err := checkSameIndex(current.metadata, parent.metadata.ID, parent.metadata.Config, parent.metadata.Pipeline); err != nil {
-			return result, errors.Join(ErrCorrupt, err)
+			return result, fmt.Errorf("%w: parent generation %d: %w", ErrCorrupt, parent.manifest.GenerationID, err)
 		}
 		if err := validateMetadata(ctx, parent.metadata.indexMetadata); err != nil {
 			return result, mapDomainError(err)
 		}
 		if err := d.verifyPruneSegments(ctx, parent.manifest.Segments, verified); err != nil {
-			return result, corruptMissingReference(err)
+			return result, err
 		}
 		retained[id] = struct{}{}
 		addReachable(reachable, parent.manifest)

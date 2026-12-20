@@ -18,8 +18,9 @@ type QueryConfig struct {
 
 // Validate checks request-local query values independently of index ceilings.
 func (c QueryConfig) Validate() error {
-	if err := (hnsw.QueryConfig{EfSearch: c.EfSearch, VisitLimit: c.VisitLimit}).Validate(); err != nil {
-		return ErrInvalidQueryConfig
+	query := hnsw.QueryConfig{EfSearch: c.EfSearch, VisitLimit: c.VisitLimit}
+	if err := query.Validate(); err != nil {
+		return classifiedError{ErrInvalidQueryConfig, err}
 	}
 	return nil
 }
@@ -84,7 +85,7 @@ func (i Index) Search(
 // ValidateSearchRequest checks request-local search budgets without executing a search.
 func (i Index) ValidateSearchRequest(ctx context.Context, k int, config QueryConfig) error {
 	if i.state == nil {
-		return ErrInvalidConfig
+		return fmt.Errorf("%w: uninitialized index", ErrInvalidConfig)
 	}
 	_, err := resolveSearchRequest(ctx, k, config, i.state.config.Operational.Search, i.state.config.Operational.SearchDefaults)
 	return err
@@ -99,14 +100,14 @@ func (s *IndexView) Search(
 	config QueryConfig,
 ) (DocumentSearchResult, error) {
 	if s == nil || s.spec.Dimensions() == 0 {
-		return DocumentSearchResult{}, ErrInvalidSegment
+		return DocumentSearchResult{}, fmt.Errorf("%w: uninitialized index view", ErrInvalidConfig)
 	}
 	request, err := resolveSearchRequest(ctx, k, config, s.searchLimits, s.searchConfig)
 	if err != nil {
 		return DocumentSearchResult{}, err
 	}
 	if len(queries) == 0 || len(queries) > s.searchLimits.MaxQueryChunks {
-		return DocumentSearchResult{}, ErrInvalidQuery
+		return DocumentSearchResult{}, fmt.Errorf("%w: count=%d, MaxQueryChunks=%d", ErrInvalidQuery, len(queries), s.searchLimits.MaxQueryChunks)
 	}
 
 	values := make([]vector.Vector, len(queries))
@@ -116,7 +117,8 @@ func (s *IndexView) Search(
 		}
 		value, err := s.spec.Prepare(query)
 		if err != nil {
-			return DocumentSearchResult{}, err
+			cause := fmt.Errorf("query vector %d: %w", i, err)
+			return DocumentSearchResult{}, classifiedError{ErrInvalidQuery, cause}
 		}
 		values[i] = value
 	}
@@ -149,13 +151,13 @@ func resolveSearchRequest(ctx context.Context, maxResultCount int, config QueryC
 		return searchRequest{}, err
 	}
 	if maxResultCount <= 0 || maxResultCount > limits.MaxResults {
-		return searchRequest{}, fmt.Errorf("%w: result count %d, max %d", ErrInvalidQueryConfig, maxResultCount, limits.MaxResults)
+		return searchRequest{}, fmt.Errorf("%w: k=%d, MaxResults=%d", ErrInvalidQueryConfig, maxResultCount, limits.MaxResults)
 	}
 	configuredEfSearch := resolveEfSearch(config.EfSearch, defaults)
 	requiredEfSearch := max(maxResultCount, configuredEfSearch)
 	if requiredEfSearch > limits.MaxEfSearch {
 		return searchRequest{}, fmt.Errorf(
-			"%w: required ef search %d (configured %d, results %d), max %d",
+			"%w: required EfSearch=%d (configured=%d, k=%d), MaxEfSearch=%d",
 			ErrInvalidQueryConfig,
 			requiredEfSearch,
 			configuredEfSearch,
@@ -165,7 +167,7 @@ func resolveSearchRequest(ctx context.Context, maxResultCount int, config QueryC
 	}
 	if config.VisitLimit > limits.MaxVisitLimit {
 		return searchRequest{}, fmt.Errorf(
-			"%w: visit limit %d, max %d",
+			"%w: VisitLimit=%d, MaxVisitLimit=%d",
 			ErrInvalidQueryConfig,
 			config.VisitLimit,
 			limits.MaxVisitLimit,

@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"io"
 	"path/filepath"
 	"strings"
@@ -65,7 +67,7 @@ func getSegment(
 		return nil, err
 	}
 
-	vectors, err := storage.ReadFile(
+	vectors, err := readReferencedFile(
 		filepath.Join(path, storage.VectorsFileName),
 		ref.VectorsFile,
 		limits.maxVectorFileBytes(),
@@ -75,13 +77,13 @@ func getSegment(
 				return nil, err
 			}
 			if metadata.FileRef != ref.VectorsFile {
-				return nil, ErrCorrupt
+				return nil, fmt.Errorf("%w: vector file disagrees with manifest", ErrCorrupt)
 			}
 			return vectors, nil
 		},
 	)
 	if err != nil {
-		return nil, mapReferencedReadError(err)
+		return nil, err
 	}
 	if vectors == nil {
 		return nil, ErrCorrupt
@@ -91,23 +93,27 @@ func getSegment(
 		MaxGraphBytes: graphLimit, MaxVectorBytes: limits.MaxVectorBytes, MaxLinks: limits.MaxGraphLinks,
 		MaxDimensions: limits.MaxDimensions, MaxVectors: limits.MaxVectors,
 	}
-	index, err := storage.ReadFile(
+	index, err := readReferencedFile(
 		filepath.Join(path, storage.GraphFileName),
 		ref.GraphFile,
 		graphLimit,
 		func(reader io.Reader) (*hnsw.Index, error) {
 			index, metadata, err := hnsw.ReadGraph(ctx, reader, ref.GraphFile.Size, vectors, ref.VectorsFile, graphLimits, config)
+			// Both the build config and the graph came from this generation.
+			if errors.Is(err, hnsw.ErrInvalidConfig) {
+				return nil, classifiedError{ErrCorrupt, err}
+			}
 			if err != nil {
 				return nil, err
 			}
 			if metadata.FileRef != ref.GraphFile {
-				return nil, ErrCorrupt
+				return nil, fmt.Errorf("%w: graph file disagrees with manifest", ErrCorrupt)
 			}
 			return index, nil
 		},
 	)
 	if err != nil {
-		return nil, mapReferencedReadError(err)
+		return nil, err
 	}
 	if err := validateSegmentLimits(index, limits); err != nil {
 		return nil, err
@@ -123,30 +129,31 @@ func validateSegmentLimits(index *hnsw.Index, limits Limits) error {
 	dimensions := index.Dimensions()
 	length := index.Len()
 	graphStats := index.Stats()
-	if dimensions <= 0 || dimensions > limits.MaxDimensions || length < 0 || length > limits.MaxVectors {
-		return ErrLimitExceeded
+	if dimensions <= 0 || dimensions > limits.MaxDimensions {
+		return fmt.Errorf("%w: dimensions %d outside [1, MaxDimensions=%d]", ErrLimitExceeded, dimensions, limits.MaxDimensions)
 	}
-	components, ok := binio.CheckedMultiplyUint64(uint64(length), uint64(dimensions))
-	if !ok {
-		return ErrLimitExceeded
-	}
-	vectorBytes, ok := binio.CheckedMultiplyUint64(components, 4)
-	if !ok || vectorBytes > limits.MaxVectorBytes {
-		return ErrLimitExceeded
+	if length < 0 || length > limits.MaxVectors {
+		return fmt.Errorf("%w: vector count %d outside [0, MaxVectors=%d]", ErrLimitExceeded, length, limits.MaxVectors)
 	}
 	vectorFileBytes, err := vector.FileSize(length, dimensions)
-	if err != nil || vectorFileBytes > limits.MaxFileBytes {
-		return ErrLimitExceeded
+	if err != nil {
+		return fmt.Errorf("vector file size: %w", err)
+	}
+	if err := limits.checkVectorFileSize(vectorFileBytes); err != nil {
+		return err
 	}
 	directedLinks, ok := binio.CheckedAddUint64(uint64(graphStats.Level0LinkCount), uint64(graphStats.UpperLinkCount))
-	if !ok || directedLinks > limits.MaxGraphLinks {
-		return ErrLimitExceeded
+	if !ok {
+		return fmt.Errorf("%w: directed link count overflows uint64", ErrLimitExceeded)
+	}
+	if directedLinks > limits.MaxGraphLinks {
+		return fmt.Errorf("%w: directed links %d exceed MaxGraphLinks=%d", ErrLimitExceeded, directedLinks, limits.MaxGraphLinks)
 	}
 	graphBytes, err := hnsw.GraphFileSize(graphStats)
-	if err != nil || graphBytes > limits.maxGraphFileBytes() {
-		return ErrLimitExceeded
+	if err != nil {
+		return fmt.Errorf("graph file size: %w", err)
 	}
-	return nil
+	return limits.checkGraphFileSize(graphBytes)
 }
 
 const segmentObjectIdentityDomain = "semantic-segment-object-v1"
@@ -193,7 +200,7 @@ func existingObjectPath(layout storage.Layout, ref manifestcodec.SegmentRef) (st
 		return "", ErrPathEscape
 	}
 	if err := fsio.ValidateDirectory(path); err != nil {
-		return "", corruptMissingReference(mapPersistFSError(err))
+		return "", corruptMissingReference(err)
 	}
 	return path, nil
 }

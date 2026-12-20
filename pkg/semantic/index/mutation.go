@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"sort"
-	"unicode/utf8"
 
 	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
@@ -55,13 +54,9 @@ func (i Index) AddDocument(ctx context.Context, docID document.ID, batch []Chunk
 	if err != nil {
 		return err
 	}
-	err = i.applyMutation(ctx, func() error {
+	return i.applyMutation(ctx, func() error {
 		return i.addDocument(docID, chunks)
 	})
-	if err == ErrDocumentExists {
-		return fmt.Errorf("%w: %s", err, docID)
-	}
-	return err
 }
 
 // ReplaceDocument stages an in-memory replacement for the current document
@@ -71,13 +66,9 @@ func (i Index) ReplaceDocument(ctx context.Context, docID document.ID, batch []C
 	if err != nil {
 		return err
 	}
-	err = i.applyMutation(ctx, func() error {
+	return i.applyMutation(ctx, func() error {
 		return i.replaceDocument(docID, chunks)
 	})
-	if err == ErrDocumentNotFound {
-		return fmt.Errorf("%w: %s", err, docID)
-	}
-	return err
 }
 
 // DeleteDocument stages an in-memory deletion. The committed view is unchanged
@@ -89,16 +80,12 @@ func (i Index) DeleteDocument(ctx context.Context, docID document.ID) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if docID == "" {
-		return ErrInvalidDocID
+	if err := validateDocID(docID); err != nil {
+		return err
 	}
-	err := i.applyMutation(ctx, func() error {
+	return i.applyMutation(ctx, func() error {
 		return i.deleteDocument(docID)
 	})
-	if err == ErrDocumentNotFound {
-		return fmt.Errorf("%w: %s", err, docID)
-	}
-	return err
 }
 
 type chunkValue struct {
@@ -108,7 +95,7 @@ type chunkValue struct {
 
 func (i Index) prepareBatch(ctx context.Context, docID document.ID, batch []ChunkEmbedding) ([]chunkValue, error) {
 	if i.state == nil {
-		return nil, ErrInvalidConfig
+		return nil, fmt.Errorf("%w: uninitialized index", ErrInvalidConfig)
 	}
 	if ctx == nil {
 		return nil, vector.ErrNilContext
@@ -116,14 +103,12 @@ func (i Index) prepareBatch(ctx context.Context, docID document.ID, batch []Chun
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if len(batch) == 0 || len(batch) > i.state.config.Operational.Ingestion.MaxChunksPerDocument {
-		return nil, ErrInvalidBatch
+	maxChunks := i.state.config.Operational.Ingestion.MaxChunksPerDocument
+	if len(batch) == 0 || len(batch) > maxChunks {
+		return nil, fmt.Errorf("%w: chunks=%d, MaxChunksPerDocument=%d", ErrInvalidBatch, len(batch), maxChunks)
 	}
-	if docID == "" {
-		return nil, ErrInvalidDocID
-	}
-	if !utf8.ValidString(string(docID)) {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidDocID, ErrInvalidUTF8)
+	if err := validateDocID(docID); err != nil {
+		return nil, err
 	}
 	seenChunks := make(map[ChunkID]struct{}, len(batch))
 	chunks := make([]chunkValue, len(batch))
@@ -132,18 +117,19 @@ func (i Index) prepareBatch(ctx context.Context, docID document.ID, batch []Chun
 			return nil, err
 		}
 		if err := item.Ref.ValidateMetadata(); err != nil {
-			return nil, fmt.Errorf("%w: chunk %d metadata: %w", ErrInvalidBatch, n, err)
+			return nil, fmt.Errorf("%w: chunk %d: %w", ErrInvalidBatch, n, err)
 		}
 		if item.Ref.DocID != docID {
-			return nil, ErrInvalidBatch
+			return nil, fmt.Errorf("%w: chunk %d DocID=%q, expected %q", ErrInvalidBatch, n, item.Ref.DocID, docID)
 		}
 		if _, exists := seenChunks[item.Ref.ID]; exists {
-			return nil, ErrInvalidBatch
+			return nil, fmt.Errorf("%w: chunk %d repeats ID %q", ErrInvalidBatch, n, item.Ref.ID)
 		}
 		seenChunks[item.Ref.ID] = struct{}{}
 		value, err := i.state.spec.Prepare(item.Embedding)
 		if err != nil {
-			return nil, err
+			cause := fmt.Errorf("chunk %d embedding: %w", n, err)
+			return nil, classifiedError{ErrInvalidBatch, cause}
 		}
 		chunks[n] = chunkValue{ref: item.Ref, vector: value}
 	}
@@ -167,7 +153,7 @@ func (i Index) applyMutation(ctx context.Context, apply func() error) error {
 
 func (i Index) addDocument(docID document.ID, chunks []chunkValue) error {
 	if _, exists := i.state.documents[docID]; exists {
-		return ErrDocumentExists
+		return fmt.Errorf("%w: %q", ErrDocumentExists, docID)
 	}
 	return i.replaceVersion(docID, chunks, documentVectors{})
 }
@@ -175,7 +161,7 @@ func (i Index) addDocument(docID document.ID, chunks []chunkValue) error {
 func (i Index) replaceDocument(docID document.ID, chunks []chunkValue) error {
 	old, exists := i.state.documents[docID]
 	if !exists {
-		return ErrDocumentNotFound
+		return fmt.Errorf("%w: %q", ErrDocumentNotFound, docID)
 	}
 	return i.replaceVersion(docID, chunks, old)
 }
@@ -183,7 +169,7 @@ func (i Index) replaceDocument(docID document.ID, chunks []chunkValue) error {
 func (i Index) deleteDocument(docID document.ID) error {
 	current, exists := i.state.documents[docID]
 	if !exists {
-		return ErrDocumentNotFound
+		return fmt.Errorf("%w: %q", ErrDocumentNotFound, docID)
 	}
 	if i.state.version == IndexVersion(math.MaxUint64) {
 		return ErrRevisionExhausted
@@ -202,8 +188,8 @@ func (i Index) deleteDocument(docID document.ID) error {
 
 func (i Index) replaceVersion(docID document.ID, chunks []chunkValue, old documentVectors) error {
 	nextLiveCount := i.state.liveVectorCount - old.count + len(chunks)
-	if nextLiveCount > i.state.config.Operational.Capacity.MaxLiveVectors {
-		return ErrCapacityExceeded
+	if limit := i.state.config.Operational.Capacity.MaxLiveVectors; nextLiveCount > limit {
+		return fmt.Errorf("%w: live=%d, MaxLiveVectors=%d", ErrCapacityExceeded, nextLiveCount, limit)
 	}
 	if i.state.version == IndexVersion(math.MaxUint64) {
 		return ErrRevisionExhausted

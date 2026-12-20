@@ -62,8 +62,11 @@ func startSVEC(ctx context.Context, writer io.Writer, dimensions, rows int, limi
 	if writer == nil || dimensions <= 0 {
 		return nil, fmt.Errorf("%w: vector source is invalid", ErrCorruptFile)
 	}
-	if dimensions > limits.MaxDimensions || rows > limits.MaxVectors {
-		return nil, ErrLimitExceeded
+	if dimensions > limits.MaxDimensions {
+		return nil, fmt.Errorf("%w: dimensions=%d, MaxDimensions=%d", ErrLimitExceeded, dimensions, limits.MaxDimensions)
+	}
+	if rows > limits.MaxVectors {
+		return nil, fmt.Errorf("%w: rows=%d, MaxVectors=%d", ErrLimitExceeded, rows, limits.MaxVectors)
 	}
 	size, err := FileSize(rows, dimensions)
 	if err != nil {
@@ -71,7 +74,7 @@ func startSVEC(ctx context.Context, writer io.Writer, dimensions, rows int, limi
 	}
 	vectorBytes := size - FileOverhead
 	if vectorBytes > limits.MaxVectorBytes {
-		return nil, ErrLimitExceeded
+		return nil, fmt.Errorf("%w: bytes=%d, MaxVectorBytes=%d", ErrLimitExceeded, vectorBytes, limits.MaxVectorBytes)
 	}
 
 	header := make([]byte, vectorHeaderSize)

@@ -3,7 +3,14 @@ package fsio
 import (
 	"errors"
 	"os"
+	"runtime"
 )
+
+// SupportsStoreLock reports whether the platform is supported for exclusive,
+// nonblocking store locks with symlink rejection. AcquireFileLock also serves
+// callers with weaker requirements on other platforms.
+const SupportsStoreLock = runtime.GOOS == "linux" || runtime.GOOS == "android" ||
+	runtime.GOOS == "darwin" || runtime.GOOS == "ios" || runtime.GOOS == "freebsd"
 
 type LockOptions struct {
 	Shared        bool

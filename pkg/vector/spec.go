@@ -7,7 +7,7 @@ import (
 )
 
 var (
-	ErrInvalidDimensions = errors.New("vector: dimensions must be positive")
+	ErrInvalidDimensions = errors.New("vector: invalid dimensions")
 	ErrDimensionMismatch = errors.New("vector: dimension mismatch")
 	ErrNonFinite         = errors.New("vector: vector contains a non-finite value")
 	ErrZeroNorm          = errors.New("vector: zero-norm vector is invalid for cosine distance")
@@ -23,7 +23,7 @@ type Spec struct {
 // NewSpec creates a cosine vector specification for a positive dimension count.
 func NewSpec(dimensions int) (Spec, error) {
 	if dimensions <= 0 {
-		return Spec{}, ErrInvalidDimensions
+		return Spec{}, fmt.Errorf("%w: Dimensions=%d (min 1)", ErrInvalidDimensions, dimensions)
 	}
 	return Spec{dimensions: dimensions}, nil
 }
@@ -45,8 +45,11 @@ func (s Spec) Prepare(value []float32) (Vector, error) {
 
 // ValidateVector checks the dimensions without rescanning the prepared components.
 func (s Spec) ValidateVector(value Vector) error {
-	if s.dimensions <= 0 || len(value.components) != s.dimensions {
-		return ErrDimensionMismatch
+	if s.dimensions <= 0 {
+		return fmt.Errorf("%w: uninitialized spec", ErrDimensionMismatch)
+	}
+	if len(value.components) != s.dimensions {
+		return fmt.Errorf("%w: got %d, want %d", ErrDimensionMismatch, len(value.components), s.dimensions)
 	}
 	return nil
 }
@@ -83,7 +86,7 @@ func (s Spec) Distance(a, b []float32) (float64, error) {
 
 func (s Spec) validate(value []float32) (float64, error) {
 	if s.dimensions <= 0 {
-		return 0, ErrInvalidDimensions
+		return 0, fmt.Errorf("%w: uninitialized spec", ErrInvalidDimensions)
 	}
 	if len(value) != s.dimensions {
 		return 0, fmt.Errorf("%w: got %d, want %d", ErrDimensionMismatch, len(value), s.dimensions)

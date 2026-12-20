@@ -11,7 +11,6 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/internal/fsio"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/currentcodec"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/storage"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 // RestoreGeneration validates and installs an exact generation. Reopen writers afterwards.
@@ -20,21 +19,15 @@ func RestoreGeneration(
 	dst string,
 	options RestoreGenerationOptions,
 ) error {
-	if ctx == nil {
-		return vector.ErrNilContext
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if options.Generation.ManifestHash == [32]byte{} {
-		return ErrStaleGeneration
-	}
-	if dst == "" || options.Generation.ID == 0 {
-		return ErrCorrupt
-	}
-	cfg, err := newSettings(options.Limits)
+	cfg, err := loadSettings(ctx, dst, options.Limits)
 	if err != nil {
 		return err
+	}
+	if options.Generation.ID == 0 {
+		return fmt.Errorf("%w: generation ID must be positive", os.ErrInvalid)
+	}
+	if options.Generation.ManifestHash == [32]byte{} {
+		return fmt.Errorf("%w: missing manifest hash for generation %d", ErrStaleGeneration, options.Generation.ID)
 	}
 	_, err = withLockedDirectory(dst, requireExisting, cfg, func(op *lockedDirectory) (struct{}, error) {
 		return struct{}{}, op.setCurrentGeneration(ctx, options.Generation)
@@ -50,13 +43,12 @@ func readCurrentGeneration(ctx context.Context, layout storage.Layout, limits Li
 	}
 	data, ref, err := layout.ReadManifest(ctx, current.GenerationID, limits.MaxFileBytes)
 	if err != nil {
-		return storedGeneration{}, corruptMissingReference(mapPersistFSError(err))
+		return storedGeneration{}, fmt.Errorf("read manifest for generation %d: %w", current.GenerationID, corruptMissingReference(err))
 	}
 	if ref.SHA256 != current.ManifestHash {
-		return storedGeneration{}, ErrCorrupt
+		return storedGeneration{}, fmt.Errorf("%w: manifest hash for generation %d disagrees with CURRENT", ErrCorrupt, current.GenerationID)
 	}
-	persisted, err := readGenerationFromManifest(ctx, layout, limits, current.GenerationID, data, ref)
-	return persisted, corruptMissingReference(err)
+	return readGenerationFromManifest(ctx, layout, limits, current.GenerationID, data, ref)
 }
 
 func readCurrent(ctx context.Context, layout storage.Layout, limits Limits) (currentcodec.Current, error) {
@@ -68,11 +60,11 @@ func readCurrent(ctx context.Context, layout storage.Layout, limits Limits) (cur
 		return currentcodec.Current{}, ErrCurrentMissing
 	}
 	if err != nil {
-		return currentcodec.Current{}, mapPersistFSError(err)
+		return currentcodec.Current{}, err
 	}
 	current, err := currentcodec.Decode(data, limits.recordLimits())
 	if err != nil {
-		return currentcodec.Current{}, mapFormatError(err)
+		return currentcodec.Current{}, fmt.Errorf("CURRENT: %w", err)
 	}
 	return current, nil
 }
@@ -90,7 +82,7 @@ func (operation *lockedDirectory) setCurrentGeneration(ctx context.Context, gene
 		return err
 	}
 	if generation != candidate.locator() {
-		return ErrStaleGeneration
+		return fmt.Errorf("%w: generation %d has a different manifest hash", ErrStaleGeneration, id)
 	}
 
 	current, err := readCurrentGeneration(ctx, operation.layout, operation.limits)
@@ -127,7 +119,7 @@ func (d *lockedDirectory) confirmCurrent(ctx context.Context, current storedGene
 		return err
 	}
 	if err := fsio.SyncRegularFile(d.layout.Current); err != nil {
-		return mapPersistFSError(err)
+		return err
 	}
 	return d.syncGeneration(ctx, current.manifest.GenerationID)
 }
@@ -149,7 +141,7 @@ func (o *lockedDirectory) writeCurrent(ctx context.Context, current currentcodec
 	}
 	data, err := currentcodec.Encode(current, o.limits.recordLimits())
 	if err != nil {
-		return mapFormatError(err)
+		return fmt.Errorf("CURRENT: %w", err)
 	}
 	name, err := fsio.WriteTempFile(layout.Root, tempPrefix, fsio.TempFileOptions{Sync: true}, func(writer io.Writer) error {
 		return binio.WriteAll(writer, data)
@@ -167,20 +159,17 @@ func (o *lockedDirectory) writeCurrent(ctx context.Context, current currentcodec
 	// An operation can only be opened on platforms where we support locking
 	// and same-directory atomic rename: Linux, macOS, and FreeBSD.
 	if err := os.Rename(name, layout.Current); err != nil {
-		return fmt.Errorf("semantic/persistence: replace CURRENT: %w", err)
+		return fmt.Errorf("replace CURRENT: %w", err)
 	}
 	o.currentReplaced = true
 	if err := checkpoints.after(checkpointReplaceCurrent); err != nil {
-		return indeterminateError(err)
+		return err
 	}
 	if err := checkpoints.before(context.Background(), checkpointSyncRoot); err != nil {
-		return indeterminateError(err)
+		return err
 	}
 	if err := fsio.SyncDirectory(layout.Root); err != nil {
-		return indeterminateError(err)
+		return fmt.Errorf("sync root after replacing CURRENT: %w", err)
 	}
-	if err := checkpoints.after(checkpointSyncRoot); err != nil {
-		return indeterminateError(err)
-	}
-	return nil
+	return checkpoints.after(checkpointSyncRoot)
 }

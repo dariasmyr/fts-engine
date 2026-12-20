@@ -60,17 +60,22 @@ func New(ctx context.Context, config Config) (*Client, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if config.BaseURL == "" || strings.TrimSpace(config.Model) == "" ||
-		config.Dimensions <= 0 || config.ContextTokens <= 0 ||
-		config.MaxResponseBytes < 0 || config.MaxResponseBytes == math.MaxInt64 {
-		return nil, ErrInvalidConfig
+	switch {
+	case strings.TrimSpace(config.Model) == "":
+		return nil, fmt.Errorf("%w: empty Model", ErrInvalidConfig)
+	case config.Dimensions <= 0:
+		return nil, fmt.Errorf("%w: Dimensions=%d (min 1)", ErrInvalidConfig, config.Dimensions)
+	case config.ContextTokens <= 0:
+		return nil, fmt.Errorf("%w: ContextTokens=%d (min 1)", ErrInvalidConfig, config.ContextTokens)
+	case config.MaxResponseBytes < 0 || config.MaxResponseBytes == math.MaxInt64:
+		return nil, fmt.Errorf("%w: MaxResponseBytes=%d (0..%d)", ErrInvalidConfig, config.MaxResponseBytes, int64(math.MaxInt64-1))
 	}
 	baseURL, err := url.Parse(config.BaseURL)
 	if err != nil || (baseURL.Scheme != "http" && baseURL.Scheme != "https") || baseURL.Host == "" {
-		return nil, ErrInvalidConfig
+		return nil, fmt.Errorf("%w: BaseURL requires HTTP(S) and a host", ErrInvalidConfig)
 	}
 	if baseURL.RawQuery != "" || baseURL.Fragment != "" {
-		return nil, ErrInvalidConfig
+		return nil, fmt.Errorf("%w: BaseURL contains query or fragment", ErrInvalidConfig)
 	}
 	baseURL.Path = strings.TrimRight(baseURL.Path, "/")
 	client := config.HTTPClient
@@ -147,7 +152,7 @@ func (c *Client) Embed(ctx context.Context, texts []string) ([][]float32, error)
 		return nil, fmt.Errorf("embedding/ollama: read response: %w", err)
 	}
 	if int64(len(body)) > c.maxResponseBytes {
-		return nil, errors.New("embedding/ollama: response exceeds configured limit")
+		return nil, fmt.Errorf("embedding/ollama: response exceeds MaxResponseBytes=%d", c.maxResponseBytes)
 	}
 	if response.StatusCode != http.StatusOK {
 		return nil, &APIError{StatusCode: response.StatusCode, Body: strings.TrimSpace(string(body))}
@@ -159,15 +164,15 @@ func (c *Client) Embed(ctx context.Context, texts []string) ([][]float32, error)
 		return nil, fmt.Errorf("embedding/ollama: decode response: %w", err)
 	}
 	if len(decoded.Embeddings) != len(texts) {
-		return nil, fmt.Errorf("embedding/ollama: returned %d embeddings for %d inputs", len(decoded.Embeddings), len(texts))
+		return nil, fmt.Errorf("%w: ollama returned %d embeddings for %d inputs", embedding.ErrInvalidResult, len(decoded.Embeddings), len(texts))
 	}
 	for row, vector := range decoded.Embeddings {
 		if len(vector) != c.model.Dimensions {
-			return nil, fmt.Errorf("embedding/ollama: embedding %d has %d dimensions, want %d", row, len(vector), c.model.Dimensions)
+			return nil, fmt.Errorf("%w: ollama vector %d has %d dimensions, want %d", embedding.ErrInvalidResult, row, len(vector), c.model.Dimensions)
 		}
 		for column, value := range vector {
 			if math.IsNaN(float64(value)) || math.IsInf(float64(value), 0) {
-				return nil, fmt.Errorf("embedding/ollama: embedding %d contains non-finite value at dimension %d", row, column)
+				return nil, fmt.Errorf("%w: ollama vector %d contains non-finite value at dimension %d", embedding.ErrInvalidResult, row, column)
 			}
 		}
 	}
@@ -198,11 +203,17 @@ func (c *Client) resolveAndValidateModel(ctx context.Context, baseURL string) er
 		return fmt.Errorf("%w: missing model architecture", ErrModelMismatch)
 	}
 	dimensions, err := modelInfoInteger(shown.ModelInfo, architecture+".embedding_length")
-	if err != nil || dimensions != c.model.Dimensions {
+	if err != nil {
+		return err
+	}
+	if dimensions != c.model.Dimensions {
 		return fmt.Errorf("%w: dimensions %d, want %d", ErrModelMismatch, dimensions, c.model.Dimensions)
 	}
 	contextTokens, err := modelInfoInteger(shown.ModelInfo, architecture+".context_length")
-	if err != nil || contextTokens != c.model.ContextTokens {
+	if err != nil {
+		return err
+	}
+	if contextTokens != c.model.ContextTokens {
 		return fmt.Errorf("%w: context tokens %d, want %d", ErrModelMismatch, contextTokens, c.model.ContextTokens)
 	}
 	verifiedDigest, err := c.resolveDigest(ctx, baseURL)
@@ -214,7 +225,7 @@ func (c *Client) resolveAndValidateModel(ctx context.Context, baseURL string) er
 	}
 	c.model.Revision = digest
 	if err := c.model.Validate(); err != nil {
-		return fmt.Errorf("%w: resolved model is invalid", ErrModelMismatch)
+		return fmt.Errorf("%w: %w", ErrModelMismatch, err)
 	}
 	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -391,6 +392,15 @@ func TestPipelineUsesSemanticErrorsAndCancellation(t *testing.T) {
 	}}
 	if _, err := encoder.EncodeDocument(t.Context(), invalidUTF8); !errors.Is(err, ErrInvalidDocument) {
 		t.Fatalf("EncodeDocument(invalid UTF-8) error = %v, want ErrInvalidDocument", err)
+	}
+
+	if _, err := encoder.EncodeQuery(t.Context(), "\xff"); !errors.Is(err, ErrInvalidQuery) || !strings.Contains(err.Error(), "UTF-8") {
+		t.Fatalf("EncodeQuery(invalid UTF-8) error = %v", err)
+	}
+	text := strings.Repeat("x", 1025)
+	if _, err := encoder.EncodeQuery(t.Context(), text); !errors.Is(err, ErrInputLimitExceeded) ||
+		!strings.Contains(err.Error(), "MaxSourceBytes=1024") || !strings.Contains(err.Error(), "1025") || strings.Contains(err.Error(), text) {
+		t.Fatalf("EncodeQuery(oversized) error = %v", err)
 	}
 
 	canceled, cancel := context.WithCancel(t.Context())

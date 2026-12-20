@@ -2,6 +2,7 @@ package index
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
@@ -73,7 +74,7 @@ func collectCandidates(
 					hnsw.QueryConfig{EfSearch: request.efSearch, VisitLimit: visitLimit},
 				)
 				if err != nil {
-					return nil, DocumentSearchResult{}, err
+					return nil, DocumentSearchResult{}, fmt.Errorf("query vector %d, segment %d: %w", queryIndex, view.segment.id, err)
 				}
 				result.HNSWSearches++
 				mergeSearchStats(&result.Stats, partial.Stats)

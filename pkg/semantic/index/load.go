@@ -2,6 +2,8 @@ package index
 
 import (
 	"context"
+	"fmt"
+	"os"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
@@ -21,7 +23,7 @@ func (d *lockedDirectory) restoreGeneration(ctx context.Context, persisted store
 	for i, ref := range persisted.manifest.Segments {
 		physical, err := getSegment(ctx, d.layout, d.limits, ref, graphConfig, representation)
 		if err != nil {
-			return Index{}, nil, err
+			return Index{}, nil, fmt.Errorf("load generation %d segment %d: %w", persisted.manifest.GenerationID, metadata.Segments[i].ID, err)
 		}
 		snapshot.Segments[i] = segmentSnapshot{segmentMetadata: metadata.Segments[i], Index: physical}
 	}
@@ -84,7 +86,7 @@ func loadSettings(ctx context.Context, dst string, limits Limits) (settings, err
 		return settings{}, err
 	}
 	if dst == "" {
-		return settings{}, ErrCorrupt
+		return settings{}, fmt.Errorf("%w: empty storage path", os.ErrInvalid)
 	}
 	return newSettings(limits)
 }

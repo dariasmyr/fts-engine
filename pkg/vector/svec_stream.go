@@ -31,10 +31,10 @@ func WriteVectors(ctx context.Context, w io.Writer, spec Spec, count int, rows i
 			return FileMetadata{}, err
 		}
 		if i >= count {
-			return FileMetadata{}, ErrDimensionMismatch
+			return FileMetadata{}, fmt.Errorf("%w: more than %d rows", ErrDimensionMismatch, count)
 		}
 		if err := spec.ValidateVector(row); err != nil {
-			return FileMetadata{}, err
+			return FileMetadata{}, fmt.Errorf("row %d: %w", i, err)
 		}
 		raw = raw[:0]
 		for _, v := range row.components {
@@ -46,7 +46,7 @@ func WriteVectors(ctx context.Context, w io.Writer, spec Spec, count int, rows i
 		i++
 	}
 	if i != count {
-		return FileMetadata{}, ErrDimensionMismatch
+		return FileMetadata{}, fmt.Errorf("%w: got %d rows, want %d", ErrDimensionMismatch, i, count)
 	}
 	if err := ctx.Err(); err != nil {
 		return FileMetadata{}, err
@@ -125,7 +125,7 @@ func scanRows(ctx context.Context, frame io.Reader, spec Spec, count int, visit 
 		}
 		decodeFloats(row, raw)
 		if err := validateStoredRow(spec, row); err != nil {
-			return fmt.Errorf("%w: vector row %d: %v", ErrCorruptFile, i, err)
+			return fmt.Errorf("%w: row %d: %w", ErrCorruptFile, i, err)
 		}
 		if err := visit(Ordinal(i), Vector{components: row}); err != nil {
 			return err

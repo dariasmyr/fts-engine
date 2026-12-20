@@ -14,15 +14,13 @@ func embedTexts(
 	prefix string,
 	limits InputLimits,
 ) ([][]float32, error) {
+	if dimensions <= 0 || uint64(dimensions) > math.MaxUint64/4 {
+		return nil, fmt.Errorf("%w: invalid vector dimensions %d", ErrInputLimitExceeded, dimensions)
+	}
 	bytesPerVector := uint64(dimensions) * 4
-	if dimensions <= 0 || uint64(dimensions) > math.MaxUint64/4 ||
-		uint64(len(inputs)) > math.MaxUint64/bytesPerVector ||
-		uint64(len(inputs))*bytesPerVector > limits.MaxEmbeddingBytes {
-		return nil, fmt.Errorf(
-			"%w: embeddings exceed %d bytes",
-			ErrInputLimitExceeded,
-			limits.MaxEmbeddingBytes,
-		)
+	if uint64(len(inputs)) > limits.MaxEmbeddingBytes/bytesPerVector {
+		return nil, fmt.Errorf("%w: %d vectors of %d bytes exceed MaxEmbeddingBytes=%d",
+			ErrInputLimitExceeded, len(inputs), bytesPerVector, limits.MaxEmbeddingBytes)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

@@ -210,14 +210,14 @@ func TestReadVectorFileExactLengthAndIntegrityPriority(t *testing.T) {
 	limits.MaxVectorBytes--
 	badCRC := slices.Clone(valid)
 	badCRC[len(badCRC)-1] ^= 1
-	if _, _, err := read(badCRC, limits); err != ErrCorruptFile {
+	if _, _, err := read(badCRC, limits); !errors.Is(err, ErrCorruptFile) || errors.Is(err, ErrLimitExceeded) {
 		t.Fatalf("CRC should take priority over limits: %v", err)
 	}
 	binary.LittleEndian.PutUint16(badCRC[vectorHeaderVersionOffset:], vectorVersion+1)
-	if _, _, err := read(badCRC, limits); err != ErrUnsupportedVersion {
+	if _, _, err := read(badCRC, limits); !errors.Is(err, ErrUnsupportedVersion) || errors.Is(err, ErrCorruptFile) {
 		t.Fatalf("version should take priority over CRC: %v", err)
 	}
-	if _, _, err := read(append(badCRC, 0), limits); err != ErrCorruptFile {
+	if _, _, err := read(append(badCRC, 0), limits); !errors.Is(err, ErrCorruptFile) || errors.Is(err, ErrUnsupportedVersion) {
 		t.Fatalf("trailing byte should take priority over version: %v", err)
 	}
 }

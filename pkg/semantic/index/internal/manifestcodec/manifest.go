@@ -106,7 +106,7 @@ func Decode(data []byte, limits Config) (Manifest, error) {
 	d.ReadInto(value.ParentManifestHash[:])
 	countValue := uint64(d.ReadUint32())
 	if countValue > uint64(limits.MaxSegments) {
-		return Manifest{}, record.ErrLimitExceeded
+		return Manifest{}, record.CodecErrorf(record.ErrLimitExceeded, "manifest segment count %d exceeds limit %d", countValue, limits.MaxSegments)
 	}
 
 	Remaining := d.Remaining() - fileReferenceEncodedSize

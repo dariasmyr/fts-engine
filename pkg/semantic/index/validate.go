@@ -28,13 +28,16 @@ func validateMetadataHeader(metadata indexMetadata) error {
 
 func validateHeader(header indexRevision, segments int) error {
 	if err := header.Config.ValidateCanonical(); err != nil {
-		return ErrInvalidConfig
+		return err
 	}
-	if header.ID == (IndexID{}) || header.NextSegmentID == 0 {
-		return ErrInternalState
+	if header.ID == (IndexID{}) {
+		return fmt.Errorf("%w: empty index ID", ErrInternalState)
 	}
-	if segments > header.Config.Operational.Capacity.MaxSegments {
-		return ErrCapacityExceeded
+	if header.NextSegmentID == 0 {
+		return fmt.Errorf("%w: zero NextSegmentID", ErrInternalState)
+	}
+	if limit := header.Config.Operational.Capacity.MaxSegments; segments > limit {
+		return fmt.Errorf("%w: %d segments exceed MaxSegments=%d", ErrCapacityExceeded, segments, limit)
 	}
 	return nil
 }
@@ -70,10 +73,10 @@ func scanSegments(ctx context.Context, metadata indexRevision, count int, segmen
 			}
 		}
 		if segment.ID == 0 || uint64(len(segment.Rows)) > math.MaxUint32 {
-			return nil, ErrInvalidSegment
+			return nil, fmt.Errorf("%w: position %d has ID %d and %d rows", ErrInvalidSegment, i, segment.ID, len(segment.Rows))
 		}
 		if _, exists := segmentIDs[segment.ID]; exists {
-			return nil, ErrInvalidSegment
+			return nil, fmt.Errorf("%w: duplicate segment ID %d", ErrInvalidSegment, segment.ID)
 		}
 		segmentIDs[segment.ID] = struct{}{}
 		maxSegmentID = max(maxSegmentID, segment.ID)
@@ -87,7 +90,7 @@ func scanSegments(ctx context.Context, metadata indexRevision, count int, segmen
 				return nil, err
 			}
 			if row.VectorID <= previousVectorID {
-				return nil, ErrInvalidSegment
+				return nil, fmt.Errorf("%w: segment %d row %d has VectorID %d after %d", ErrInvalidSegment, segment.ID, j, row.VectorID, previousVectorID)
 			}
 			previousVectorID = row.VectorID
 			if err := row.Chunk.ValidateMetadata(); err != nil {
@@ -95,20 +98,20 @@ func scanSegments(ctx context.Context, metadata indexRevision, count int, segmen
 			}
 			key := chunkKey{docID: row.Chunk.DocID, chunk: row.Chunk.ID}
 			if _, exists := seenChunks[key]; exists {
-				return nil, ErrInvalidSegment
+				return nil, fmt.Errorf("%w: segment %d row %d repeats a document chunk", ErrInvalidSegment, segment.ID, j)
 			}
 			seenChunks[key] = struct{}{}
 
 			ordinal := vector.Ordinal(j)
 			if !ordinalset.AllowsWord(segment.LivenessWords, ordinal) {
 				if stale == capacity.MaxStaleVectors {
-					return nil, ErrCapacityExceeded
+					return nil, fmt.Errorf("%w: segment %d row %d exceeds MaxStaleVectors=%d", ErrCapacityExceeded, segment.ID, j, capacity.MaxStaleVectors)
 				}
 				stale++
 				continue
 			}
 			if live == capacity.MaxLiveVectors {
-				return nil, ErrCapacityExceeded
+				return nil, fmt.Errorf("%w: segment %d row %d exceeds MaxLiveVectors=%d", ErrCapacityExceeded, segment.ID, j, capacity.MaxLiveVectors)
 			}
 			live++
 			version := documents[key.docID]
@@ -117,10 +120,10 @@ func scanSegments(ctx context.Context, metadata indexRevision, count int, segmen
 			} else if version.first < segment.Rows[0].VectorID || row.VectorID-version.first != VectorID(version.count) {
 				// Globally increasing IDs make the first row a segment boundary.
 				// Subtraction cannot wrap: first was already scanned.
-				return nil, ErrInvalidSegment
+				return nil, fmt.Errorf("%w: non-contiguous document vectors at segment %d row %d", ErrInvalidSegment, segment.ID, j)
 			}
 			if version.count == metadata.Config.Operational.Ingestion.MaxChunksPerDocument {
-				return nil, ErrInvalidSegment
+				return nil, fmt.Errorf("%w: segment %d row %d exceeds MaxChunksPerDocument=%d", ErrInvalidSegment, segment.ID, j, version.count)
 			}
 			version.count++
 			documents[key.docID] = version
@@ -131,8 +134,11 @@ func scanSegments(ctx context.Context, metadata indexRevision, count int, segmen
 			}
 		}
 	}
-	if metadata.MaxAllocatedVectorID < previousVectorID || metadata.NextSegmentID <= maxSegmentID {
-		return nil, ErrInternalState
+	if metadata.MaxAllocatedVectorID < previousVectorID {
+		return nil, fmt.Errorf("%w: VectorID %d exceeds MaxAllocatedVectorID=%d", ErrInternalState, previousVectorID, metadata.MaxAllocatedVectorID)
+	}
+	if metadata.NextSegmentID <= maxSegmentID {
+		return nil, fmt.Errorf("%w: NextSegmentID=%d must exceed %d", ErrInternalState, metadata.NextSegmentID, maxSegmentID)
 	}
 	return documents, ctx.Err()
 }

@@ -81,6 +81,35 @@ func TestGraphFileV2Compatibility(t *testing.T) {
 	}
 }
 
+func TestPackGraphPreservesCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	vectors, _, config, _ := graphV2GoldenDependencies(t)
+	_, err := packGraph(ctx, vectors.Spec(), config.Build.info(), mutableGraph{})
+	if !errors.Is(err, context.Canceled) || errors.Is(err, errInvalidGraph) {
+		t.Fatalf("packGraph: %v", err)
+	}
+}
+
+func TestReadGraphRejectsCallerConfigWithoutReportingCorruption(t *testing.T) {
+	vectors, binding, config, limits := graphV2GoldenDependencies(t)
+	data, err := os.ReadFile(filepath.Join("testdata", graphV2GoldenFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalidSearch, differentSeed := config, config
+	invalidSearch.Search.VisitLimit = 0
+	differentSeed.Build.Seed++
+	for name, cfg := range map[string]Config{"invalid search defaults": invalidSearch, "different seed": differentSeed} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := DecodeGraph(t.Context(), data, vectors, binding, limits, cfg)
+			if !errors.Is(err, ErrInvalidConfig) || errors.Is(err, ErrCorruptGraph) {
+				t.Fatalf("DecodeGraph: %v", err)
+			}
+		})
+	}
+}
+
 func TestReadGraphExactSizeAndIntegrity(t *testing.T) {
 	t.Parallel()
 	vectors, binding, config, limits := graphV2GoldenDependencies(t)

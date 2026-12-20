@@ -57,7 +57,7 @@ func packGraph(
 	}
 	upperLinkOffsets[placement] = uint32(len(upperNeighbors))
 
-	packed, err := hnswgraph.New(
+	return hnswgraph.New(
 		ctx,
 		spec,
 		build,
@@ -70,8 +70,4 @@ func packGraph(
 		upperLinkOffsets,
 		upperNeighbors,
 	)
-	if err != nil {
-		return nil, errInvalidGraph
-	}
-	return packed, nil
 }

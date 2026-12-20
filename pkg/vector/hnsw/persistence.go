@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 
@@ -52,6 +53,8 @@ func DecodeGraph(
 
 // ReadGraph decodes and validates a complete persisted graph. Size includes
 // its CRC footer. The reader must reach EOF at that length and is not closed.
+// ErrInvalidConfig identifies invalid caller settings or a build configuration
+// that differs from the one recorded in the graph.
 func ReadGraph(
 	ctx context.Context,
 	reader io.Reader,
@@ -67,12 +70,18 @@ func ReadGraph(
 	if err := ctx.Err(); err != nil {
 		return nil, GraphMetadata{}, err
 	}
-	if vectors == nil || !binding.Valid() {
-		return nil, GraphMetadata{}, ErrCorruptGraph
+	if err := config.Validate(); err != nil {
+		return nil, GraphMetadata{}, err
+	}
+	if vectors == nil {
+		return nil, GraphMetadata{}, fmt.Errorf("%w: nil matrix", ErrInvalidSource)
+	}
+	if !binding.Valid() {
+		return nil, GraphMetadata{}, fmt.Errorf("%w: invalid vector binding", ErrCorruptGraph)
 	}
 	if limits.MaxGraphBytes == 0 || limits.MaxVectorBytes == 0 || limits.MaxLinks == 0 ||
 		limits.MaxDimensions <= 0 || limits.MaxVectors <= 0 {
-		return nil, GraphMetadata{}, ErrGraphLimitExceeded
+		return nil, GraphMetadata{}, fmt.Errorf("%w: limits must be positive: %+v", ErrGraphLimitExceeded, limits)
 	}
 
 	record, metadata, err := graphcodec.ReadFrom(ctx, reader, size, graphcodec.Limits{
@@ -86,19 +95,26 @@ func ReadGraph(
 		return nil, GraphMetadata{}, err
 	}
 	if record.Vectors != binding {
-		return nil, GraphMetadata{}, ErrCorruptGraph
+		return nil, GraphMetadata{}, fmt.Errorf("%w: vector binding mismatch", ErrCorruptGraph)
 	}
 	spec, err := vector.NewSpec(int(record.Dimensions))
-	if err != nil || vectors.Len() != len(record.Levels) || vectors.Spec() != spec {
-		return nil, GraphMetadata{}, ErrCorruptGraph
+	if err != nil {
+		return nil, GraphMetadata{}, fmt.Errorf("%w: %w", ErrCorruptGraph, err)
+	}
+	if vectors.Len() != len(record.Levels) || vectors.Spec() != spec {
+		return nil, GraphMetadata{}, fmt.Errorf("%w: matrix %d x %d, graph %d x %d",
+			ErrCorruptGraph, vectors.Len(), vectors.Spec().Dimensions(), len(record.Levels), record.Dimensions)
 	}
 	components, ok := binio.CheckedMultiplyUint64(uint64(len(record.Levels)), uint64(record.Dimensions))
 	if !ok {
-		return nil, GraphMetadata{}, ErrGraphLimitExceeded
+		return nil, GraphMetadata{}, fmt.Errorf("%w: component count overflows for %d x %d", ErrGraphLimitExceeded, len(record.Levels), record.Dimensions)
 	}
 	vectorBytes, ok := binio.CheckedMultiplyUint64(components, 4)
-	if !ok || vectorBytes > limits.MaxVectorBytes {
-		return nil, GraphMetadata{}, ErrGraphLimitExceeded
+	if !ok {
+		return nil, GraphMetadata{}, fmt.Errorf("%w: byte count overflows for %d components", ErrGraphLimitExceeded, components)
+	}
+	if vectorBytes > limits.MaxVectorBytes {
+		return nil, GraphMetadata{}, fmt.Errorf("%w: bytes=%d, MaxVectorBytes=%d", ErrGraphLimitExceeded, vectorBytes, limits.MaxVectorBytes)
 	}
 	build, err := buildInfoFromWire(record.Build)
 	if err != nil {
@@ -118,11 +134,15 @@ func ReadGraph(
 		vectors,
 		config,
 	)
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, ErrInvalidConfig) || errors.Is(err, ErrUnsupportedGraphVersion) {
 		return nil, GraphMetadata{}, err
 	}
-	if err != nil || index.graph.MaxLevel() != record.MaxLevel {
-		return nil, GraphMetadata{}, ErrCorruptGraph
+	if err != nil {
+		return nil, GraphMetadata{}, fmt.Errorf("%w: %w", ErrCorruptGraph, err)
+	}
+	if index.graph.MaxLevel() != record.MaxLevel {
+		return nil, GraphMetadata{}, fmt.Errorf("%w: MaxLevel=%d, expected %d", ErrCorruptGraph, record.MaxLevel, index.graph.MaxLevel())
 	}
 	return index, GraphMetadata{FileRef: metadata.FileRef, CRC32: metadata.CRC32}, nil
 }

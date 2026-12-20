@@ -41,7 +41,7 @@ func TestRestoreGenerationRequiresExclusiveOperationLock(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	generation := saveTestGenerations(t, ctx, root, newStoreTestIndex(t), 1)[0]
-	lock, err := storage.NewLayout(root).AcquireLock()
+	lock, err := acquireStoreLock(storage.NewLayout(root))
 	if err != nil {
 		t.Fatal(err)
 	}

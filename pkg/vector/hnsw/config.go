@@ -2,6 +2,7 @@ package hnsw
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/hnswgraph"
 )
@@ -43,10 +44,10 @@ type BuildConfig struct {
 // the HNSW implementation.
 func (c BuildConfig) Validate() error {
 	if c.MaxNeighbors < 2 || c.MaxNeighbors > maxSupportedNeighbors {
-		return ErrInvalidConfig
+		return fmt.Errorf("%w: MaxNeighbors=%d (2..%d)", ErrInvalidConfig, c.MaxNeighbors, maxSupportedNeighbors)
 	}
 	if c.EfConstruction < c.MaxNeighbors || c.EfConstruction > maxEfConstruction {
-		return ErrInvalidConfig
+		return fmt.Errorf("%w: EfConstruction=%d (min MaxNeighbors=%d, max %d)", ErrInvalidConfig, c.EfConstruction, c.MaxNeighbors, maxEfConstruction)
 	}
 	return nil
 }
@@ -71,8 +72,11 @@ type SearchConfig struct {
 
 // Validate checks whether the runtime search defaults are valid for HNSW.
 func (c SearchConfig) Validate() error {
-	if c.EfSearch <= 0 || c.VisitLimit <= 0 {
-		return ErrInvalidConfig
+	if c.EfSearch <= 0 {
+		return fmt.Errorf("%w: EfSearch=%d (min 1)", ErrInvalidConfig, c.EfSearch)
+	}
+	if c.VisitLimit <= 0 {
+		return fmt.Errorf("%w: VisitLimit=%d (min 1)", ErrInvalidConfig, c.VisitLimit)
 	}
 	return nil
 }

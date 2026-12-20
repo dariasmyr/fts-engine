@@ -25,8 +25,8 @@ const (
 
 // Layout names the files and directories under a semantic store root.
 type Layout struct {
-	Root, Segments, Generations, Current string
-	objects, lock                        string
+	Root, Segments, Generations, Current, Lock string
+	objects                                    string
 }
 
 func NewLayout(dst string) Layout {
@@ -37,7 +37,7 @@ func NewLayout(dst string) Layout {
 		Segments:    filepath.Join(objects, segmentsDirectory),
 		Generations: filepath.Join(dst, generationsDirectory),
 		Current:     filepath.Join(dst, currentFileName),
-		lock:        filepath.Join(dst, lockFileName),
+		Lock:        filepath.Join(dst, lockFileName),
 	}
 }
 

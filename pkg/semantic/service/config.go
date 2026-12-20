@@ -1,7 +1,7 @@
 package service
 
 import (
-	"errors"
+	"fmt"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
@@ -63,23 +63,26 @@ func DefaultConfig(model embedding.Model) (Config, error) {
 }
 
 // Validate checks whether c can be normalized into a valid new service config.
+// Index, pipeline and storage errors retain their index package categories.
 func (c Config) Validate() error { _, err := c.normalized(); return err }
 
 func (c Config) normalized() (Config, error) {
-	if p := c.Persistence; p != nil && (p.Path == "" || p.Limits.Validate() != nil) {
-		return Config{}, ErrInvalidConfig
+	if p := c.Persistence; p != nil {
+		if p.Path == "" {
+			return Config{}, fmt.Errorf("%w: persistence path is empty", ErrInvalidConfig)
+		}
+		if err := p.Limits.Validate(); err != nil {
+			return Config{}, err
+		}
 	}
 	indexConfig, err := c.Index.NormalizeForNew()
 	if err != nil {
-		return Config{}, ErrInvalidConfig
+		return Config{}, err
 	}
 	c.Index = indexConfig
 	pipeline, err := c.Pipeline.NormalizeForNew(indexConfig)
-	if errors.Is(err, index.ErrUnsupportedEncodingBehavior) {
-		return Config{}, ErrUnsupportedEncodingBehavior
-	}
 	if err != nil {
-		return Config{}, ErrInvalidConfig
+		return Config{}, err
 	}
 	c.Pipeline = pipeline
 	return c, nil

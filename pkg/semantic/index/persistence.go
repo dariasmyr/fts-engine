@@ -7,7 +7,7 @@ import (
 
 // ErrIndeterminate means Save installed the candidate but could not confirm
 // durability. The new view is visible. Reopen before making further changes.
-var ErrIndeterminate = errors.New("semantic/persistence: save outcome is indeterminate")
+var ErrIndeterminate = errors.New("save outcome uncertain; reopen index")
 
 // storageWriter is bound to one index at construction. Calls run under the
 // writer gate; they must not re-enter mutations, Commit or Compact.

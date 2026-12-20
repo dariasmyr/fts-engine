@@ -3,6 +3,7 @@ package graphcodec
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"math"
 
@@ -23,7 +24,7 @@ func ReadFrom(ctx context.Context, reader io.Reader, size uint64, limits Limits)
 		return Record{}, Metadata{}, ErrLimitExceeded
 	}
 	if size > limits.MaxGraphBytes {
-		return Record{}, Metadata{}, ErrLimitExceeded
+		return Record{}, Metadata{}, fmt.Errorf("%w: bytes=%d, MaxGraphBytes=%d", ErrLimitExceeded, size, limits.MaxGraphBytes)
 	}
 	if reader == nil || size < graphHeaderSize+graphFooterSize {
 		return Record{}, Metadata{}, ErrCorrupt
@@ -50,7 +51,7 @@ func ReadFrom(ctx context.Context, reader io.Reader, size uint64, limits Limits)
 		return Record{}, Metadata{}, headerErr
 	}
 	if err == binio.ErrChecksum {
-		return Record{}, Metadata{}, ErrCorrupt
+		return Record{}, Metadata{}, fmt.Errorf("%w: checksum mismatch", ErrCorrupt)
 	}
 	if decodeErr != nil {
 		return Record{}, Metadata{}, decodeErr
@@ -62,8 +63,8 @@ func validateReadHeader(data []byte) error {
 	if string(data[:4]) != graphMagic {
 		return ErrCorrupt
 	}
-	if binary.LittleEndian.Uint16(data[4:6]) != graphVersion {
-		return ErrUnsupportedVersion
+	if version := binary.LittleEndian.Uint16(data[4:6]); version != graphVersion {
+		return fmt.Errorf("%w: VHNG %d, supported %d", ErrUnsupportedVersion, version, graphVersion)
 	}
 	if data[12] != binio.VectorMetricCosine || data[13] != binio.VectorNormalizationUnitLength {
 		return ErrCorrupt
@@ -92,9 +93,15 @@ func readGraph(reader io.Reader, data []byte, size uint64, limits Limits) (Recor
 	level0 := uint64(binary.LittleEndian.Uint32(data[96:100]))
 	placements := uint64(binary.LittleEndian.Uint32(data[100:104]))
 	upper := uint64(binary.LittleEndian.Uint32(data[104:108]))
-	if nodes > limits.MaxVectors || decoded.Dimensions == 0 || uint64(decoded.Dimensions) > limits.MaxDimensions ||
-		level0 > limits.MaxLinks || upper > limits.MaxLinks || level0+upper > limits.MaxLinks {
-		return Record{}, ErrLimitExceeded
+	if nodes > limits.MaxVectors {
+		return Record{}, fmt.Errorf("%w: nodes %d exceed MaxVectors=%d", ErrLimitExceeded, nodes, limits.MaxVectors)
+	}
+	if decoded.Dimensions == 0 || uint64(decoded.Dimensions) > limits.MaxDimensions {
+		return Record{}, fmt.Errorf("%w: dimensions %d outside [1, MaxDimensions=%d]", ErrLimitExceeded, decoded.Dimensions, limits.MaxDimensions)
+	}
+	links := level0 + upper
+	if links > limits.MaxLinks {
+		return Record{}, fmt.Errorf("%w: directed links %d exceed MaxLinks=%d", ErrLimitExceeded, links, limits.MaxLinks)
 	}
 	if nodes == 0 {
 		if decoded.HasEntry || decoded.Entry != 0 || decoded.MaxLevel != 0xff {

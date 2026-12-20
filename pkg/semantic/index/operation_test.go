@@ -3,6 +3,7 @@ package index
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/currentcodec"
@@ -67,7 +68,7 @@ func TestWithStorageOperationRejectsLockedStore(t *testing.T) {
 	if err := withTestLock(root, createIfMissing, settings, func(*lockedDirectory) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	lock, err := storage.NewLayout(root).AcquireLock()
+	lock, err := acquireStoreLock(storage.NewLayout(root))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,8 +99,8 @@ func TestWithStorageOperationRejectsInvalidSetup(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if err := withTestLock(tt.root, tt.mode, settings{}, tt.run); !errors.Is(err, ErrCorrupt) {
-				t.Fatalf("operation error = %v, want ErrCorrupt", err)
+			if err := withTestLock(tt.root, tt.mode, settings{}, tt.run); !errors.Is(err, ErrInternalState) || errors.Is(err, ErrCorrupt) {
+				t.Fatalf("operation error = %v, want invalid internal setup, not corrupt storage", err)
 			}
 		})
 	}
@@ -131,9 +132,16 @@ func TestReleasePreservesCloseErrorAndPublicationStatus(t *testing.T) {
 	if err := op.release(failingLock{}, nil); err != nil {
 		t.Fatal(err)
 	}
-	syncErr := indeterminateError(errors.New("sync failed"))
-	if err := op.release(failingLock{closeErr}, syncErr); !errors.Is(err, syncErr) || !errors.Is(err, closeErr) {
-		t.Fatal(err)
+	syncErr := errors.New("sync failed")
+	err := op.release(failingLock{closeErr}, syncErr)
+	if !errors.Is(err, ErrIndeterminate) || errors.Is(err, syncErr) || errors.Is(err, closeErr) ||
+		!strings.Contains(err.Error(), syncErr.Error()) || !strings.Contains(err.Error(), closeErr.Error()) {
+		t.Fatalf("after publication: %v", err)
+	}
+	op.currentReplaced = false
+	err = op.release(failingLock{closeErr}, syncErr)
+	if errors.Is(err, ErrIndeterminate) || !errors.Is(err, syncErr) || !errors.Is(err, closeErr) {
+		t.Fatalf("before publication: %v", err)
 	}
 }
 

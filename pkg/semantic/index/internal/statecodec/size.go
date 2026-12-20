@@ -22,28 +22,28 @@ func indexStateSize(value Source, limits Limits) (uint64, error) {
 		return 0, err
 	}
 	if c.Dimensions > limits.MaxDimensions {
-		return 0, record.CodecErrorf(record.ErrLimitExceeded, "state dimensions %d exceed limit %d", c.Dimensions, limits.MaxDimensions)
+		return 0, record.CodecErrorf(record.ErrLimitExceeded, "stored dimensions %d exceed MaxDimensions=%d", c.Dimensions, limits.MaxDimensions)
 	}
 	if c.MaxLiveVectors > limits.MaxVectors {
-		return 0, record.CodecErrorf(record.ErrLimitExceeded, "state max live vectors %d exceed limit %d", c.MaxLiveVectors, limits.MaxVectors)
+		return 0, record.CodecErrorf(record.ErrLimitExceeded, "stored MaxLiveVectors=%d exceeds MaxVectors=%d", c.MaxLiveVectors, limits.MaxVectors)
 	}
 	if c.MaxStaleVectors > limits.MaxVectors-c.MaxLiveVectors {
-		return 0, record.CodecErrorf(record.ErrLimitExceeded, "state physical vector limit exceeds %d", limits.MaxVectors)
+		return 0, record.CodecErrorf(record.ErrLimitExceeded, "stored MaxLiveVectors=%d plus MaxStaleVectors=%d exceeds MaxVectors=%d", c.MaxLiveVectors, c.MaxStaleVectors, limits.MaxVectors)
 	}
 	if c.MaxSegments > limits.MaxSegments {
 		return 0, record.CodecErrorf(record.ErrLimitExceeded, "state max segments %d exceed limit %d", c.MaxSegments, limits.MaxSegments)
 	}
 	if c.MaxChunksPerDocument > limits.MaxChunksPerDocument {
-		return 0, record.CodecErrorf(record.ErrLimitExceeded, "state max chunks per document %d exceed limit %d", c.MaxChunksPerDocument, limits.MaxChunksPerDocument)
+		return 0, record.CodecErrorf(record.ErrLimitExceeded, "stored chunks per document limit %d exceeds MaxChunksPerDocument=%d", c.MaxChunksPerDocument, limits.MaxChunksPerDocument)
 	}
 	if c.MaxQueryChunks > limits.MaxQueryChunks {
-		return 0, record.CodecErrorf(record.ErrLimitExceeded, "state max query chunks %d exceed limit %d", c.MaxQueryChunks, limits.MaxQueryChunks)
+		return 0, record.CodecErrorf(record.ErrLimitExceeded, "stored query chunk limit %d exceeds MaxQueryChunks=%d", c.MaxQueryChunks, limits.MaxQueryChunks)
 	}
 	if c.MaxResults > limits.MaxK {
-		return 0, record.CodecErrorf(record.ErrLimitExceeded, "state max documents per search %d exceed limit %d", c.MaxResults, limits.MaxK)
+		return 0, record.CodecErrorf(record.ErrLimitExceeded, "stored MaxResults=%d exceeds MaxK=%d", c.MaxResults, limits.MaxK)
 	}
 	if c.MaxCandidateChunks > limits.MaxK {
-		return 0, record.CodecErrorf(record.ErrLimitExceeded, "state max chunk candidates %d exceed limit %d", c.MaxCandidateChunks, limits.MaxK)
+		return 0, record.CodecErrorf(record.ErrLimitExceeded, "stored MaxCandidateChunks=%d exceeds MaxK=%d", c.MaxCandidateChunks, limits.MaxK)
 	}
 	dimensions := uint64(c.Dimensions)
 	maxPhysicalVectors := uint64(c.MaxLiveVectors) + uint64(c.MaxStaleVectors)
@@ -52,13 +52,13 @@ func indexStateSize(value Source, limits Limits) (uint64, error) {
 	}
 	vectorBytes := maxPhysicalVectors * dimensions * 4
 	if vectorBytes > limits.MaxVectorBytes {
-		return 0, record.CodecErrorf(record.ErrLimitExceeded, "state maximum vector bytes %d exceed limit %d", vectorBytes, limits.MaxVectorBytes)
+		return 0, record.CodecErrorf(record.ErrLimitExceeded, "stored vector capacity %d bytes exceeds MaxVectorBytes=%d", vectorBytes, limits.MaxVectorBytes)
 	}
 	if c.MaxEfSearch > limits.MaxEfSearch {
-		return 0, record.CodecErrorf(record.ErrLimitExceeded, "state HNSW max ef search %d exceeds limit %d", c.MaxEfSearch, limits.MaxEfSearch)
+		return 0, record.CodecErrorf(record.ErrLimitExceeded, "stored EfSearch ceiling %d exceeds MaxEfSearch=%d", c.MaxEfSearch, limits.MaxEfSearch)
 	}
 	if c.MaxVisitLimit > limits.MaxVisitLimit {
-		return 0, record.CodecErrorf(record.ErrLimitExceeded, "state HNSW max visit limit %d exceeds limit %d", c.MaxVisitLimit, limits.MaxVisitLimit)
+		return 0, record.CodecErrorf(record.ErrLimitExceeded, "stored VisitLimit ceiling %d exceeds MaxVisitLimit=%d", c.MaxVisitLimit, limits.MaxVisitLimit)
 	}
 	totalRows := 0
 	documents := make(map[string]struct{})
@@ -91,7 +91,7 @@ func indexStateSize(value Source, limits Limits) (uint64, error) {
 			}
 			if _, exists := documents[documentID]; !exists {
 				if len(documents) >= limits.MaxDocuments {
-					return 0, record.CodecErrorf(record.ErrLimitExceeded, "state document count exceeds limit %d at segment %d row %d", limits.MaxDocuments, segmentIndex, rowIndex)
+					return 0, record.CodecErrorf(record.ErrLimitExceeded, "at least %d distinct documents exceed MaxDocuments=%d at segment %d row %d", uint64(len(documents))+1, limits.MaxDocuments, segmentIndex, rowIndex)
 				}
 				documents[documentID] = struct{}{}
 			}
@@ -99,7 +99,7 @@ func indexStateSize(value Source, limits Limits) (uint64, error) {
 		totalRows += segment.RowCount
 	}
 	if encodedSize > limits.MaxFileBytes {
-		return 0, record.ErrLimitExceeded
+		return 0, record.CodecErrorf(record.ErrLimitExceeded, "metadata size %d bytes exceeds MaxFileBytes=%d", encodedSize, limits.MaxFileBytes)
 	}
 	return encodedSize, nil
 }

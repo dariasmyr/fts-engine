@@ -296,7 +296,7 @@ func (d *Input) ReadString() string {
 		return ""
 	}
 	if d.maxStringBytes <= 0 || size > uint64(d.maxStringBytes) {
-		d.decodeErr = ErrLimitExceeded
+		d.decodeErr = CodecErrorf(ErrLimitExceeded, "string size %d bytes exceeds MaxStringBytes=%d", size, d.maxStringBytes)
 		return ""
 	}
 	if size > uint64(len(d.data)+d.unread) {

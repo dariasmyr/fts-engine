@@ -275,7 +275,7 @@ func TestStoreLockedCommitRetryAndIndeterminateCompaction(t *testing.T) {
 	if err := stageTestDocument(ctx, s.Index(), "two", []float32{2, 1}); err != nil {
 		t.Fatal(err)
 	}
-	lock, err := storage.NewLayout(s.state.root).AcquireLock()
+	lock, err := acquireStoreLock(storage.NewLayout(s.state.root))
 	if err != nil {
 		t.Fatal(err)
 	}

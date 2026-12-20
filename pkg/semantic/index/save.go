@@ -3,6 +3,7 @@ package index
 import (
 	"context"
 	"errors"
+	"fmt"
 	"iter"
 	"os"
 	"slices"
@@ -22,7 +23,7 @@ func readSaveBase(ctx context.Context, d *lockedDirectory, expected Generation, 
 	current, err := readCurrentGeneration(ctx, d.layout, d.limits)
 	if errors.Is(err, ErrCurrentMissing) {
 		if expected.ID != 0 {
-			return storedGeneration{}, ErrStaleGeneration
+			return storedGeneration{}, fmt.Errorf("%w: expected generation %d, CURRENT is missing", ErrStaleGeneration, expected.ID)
 		}
 		return storedGeneration{}, nil
 	}
@@ -32,8 +33,12 @@ func readSaveBase(ctx context.Context, d *lockedDirectory, expected Generation, 
 	if err := validateMetadata(ctx, current.metadata.indexMetadata); err != nil {
 		return storedGeneration{}, mapDomainError(err)
 	}
-	if current.locator() != expected {
-		return storedGeneration{}, ErrStaleGeneration
+	actual := current.locator()
+	if actual.ID != expected.ID {
+		return storedGeneration{}, fmt.Errorf("%w: expected generation %d, got %d", ErrStaleGeneration, expected.ID, actual.ID)
+	}
+	if actual.ManifestHash != expected.ManifestHash {
+		return storedGeneration{}, fmt.Errorf("%w: manifest hash changed for generation %d", ErrStaleGeneration, actual.ID)
 	}
 	diskConfig := revision.Config
 	diskConfig.Representation = vector.Float32
@@ -69,7 +74,7 @@ func (s *storeState) writeRows(
 	// Validate the detached domain state before acquiring filesystem resources.
 	state, err := prepareState(ctx, snapshot, pipeline, cfg.limits)
 	if err != nil {
-		return Generation{}, err
+		return Generation{}, classifyStorageError(err)
 	}
 	if expectedCurrentGeneration.ID != 0 {
 		if _, err := os.Lstat(dst); errors.Is(err, os.ErrNotExist) {
@@ -192,22 +197,23 @@ func prepareState(
 	// Check the domain even for a candidate supplied directly to the private
 	// write helper. The SSTA codec enforces separate external budgets.
 	if err := validateMetadata(ctx, metadata); err != nil {
-		return statecodec.Prepared[*storedState]{}, mapDomainError(err)
-	}
-	if err := validateStoredPipeline(metadata.Config, pipeline); err != nil {
 		return statecodec.Prepared[*storedState]{}, err
+	}
+	if pipeline != nil {
+		if err := pipeline.ValidateCanonical(metadata.Config); err != nil {
+			return statecodec.Prepared[*storedState]{}, err
+		}
 	}
 	for i, segment := range snapshot.Segments {
 		if err := contextcheck.PeriodicError(ctx, i); err != nil {
 			return statecodec.Prepared[*storedState]{}, err
 		}
 		if err := validateSegmentCompatibility(segment.Index, snapshot.Revision.Config, len(segment.Rows)); err != nil {
-			return statecodec.Prepared[*storedState]{}, mapDomainError(err)
+			return statecodec.Prepared[*storedState]{}, fmt.Errorf("segment %d: %w", segment.ID, err)
 		}
 		if err := validateSegmentLimits(segment.Index, limits); err != nil {
 			return statecodec.Prepared[*storedState]{}, err
 		}
 	}
-	state, err := statecodec.Prepare(&record, limits.stateConfig())
-	return state, mapFormatError(err)
+	return statecodec.Prepare(&record, limits.stateConfig())
 }
