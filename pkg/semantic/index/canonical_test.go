@@ -461,7 +461,7 @@ func TestInt8SemanticCommitRetryAndCompaction(t *testing.T) {
 	}
 }
 
-func TestSemanticInt8PrototypeFixture(t *testing.T) {
+func TestInt8GraphAndSearchFixture(t *testing.T) {
 	ctx := t.Context()
 	cfg := newStoreTestIndex(t).Config()
 	cfg.Representation = vector.Int8
@@ -490,8 +490,7 @@ func TestSemanticInt8PrototypeFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	graph := testSnapshot(t, ctx, idx).Segments[0].Index
-	// Generated independently with compact.go convert("per-invNorm-x4"),
-	// the compact research overlay, and the same fixed vector FileRef.
+	// Fix the vector FileRef so the digest covers the graph independently of the store.
 	meta, err := graph.WriteGraph(ctx, io.Discard, hnsw.FileRef{Size: 1, SHA256: sha256.Sum256([]byte("compact-build"))})
 	if err != nil {
 		t.Fatal(err)

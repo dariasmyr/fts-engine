@@ -243,7 +243,7 @@ func runQueries(ctx context.Context, config Config, dataset Dataset, reader *hns
 		BuildInfo: indexStats.build,
 		SearchParameters: SearchParameters{
 			DefaultEfSearch: hnswConfig.Search.EfSearch, MaxEfSearch: slices.Max(config.EfSearch),
-			DefaultVisitLimit: hnswConfig.Search.VisitLimit, MaxVisitLimit: config.VisitLimit, MaxK: config.K,
+			DefaultVisitLimit: hnswConfig.Search.VisitLimit, MaxVisitLimit: config.VisitLimit,
 		},
 		Request: RequestParameters{
 			K: config.K, ConfiguredEfSearch: configuredEfSearch, AppliedEfSearch: appliedEfSearch,

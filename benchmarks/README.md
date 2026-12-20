@@ -2,37 +2,43 @@
 
 Cross-engine benchmark suite for `fts-engine`, `bleve`, and `bluge`.
 
-For the production Float32/Int8 HNSW corpus regression suite, see
-[scalar-baseline](scalar-baseline/README.md).
+For document-level HNSW recall, latency, and allocations, see
+[Semantic document search](#semantic-document-search).
 
 This module is the repository benchmark layer under `benchmarks/`.
 
 It is intended to run inside the repository root workspace defined by `../go.work`. Its `go.mod` also keeps a local `replace ../` fallback so module-local commands keep resolving the root library module.
 
-Current default baseline:
+Current lexical baseline:
 
 - `-concurrency=1`
 - `fts-engine -persist=snapshot`
 
 ## What It Can Run
 
-Datasets:
+Lexical datasets (`./cmd/bench`):
 
 - `synthetic`: deterministic synthetic corpus
 - `msmarco`: natural-language quality benchmark
 - `wiki-typed`: real-data typed query benchmark
 
-Engines:
+Lexical engines:
 
 - `fts-engine`
 - `bleve`
 - `bluge`
 - `mock`: internal-only, useful only for harness bring-up
 
-Output:
+Lexical output:
 
 - plain-text summary table
 - JSON report via `-out`
+
+Semantic search (`go test ./benchmarks/internal/semanticbench`):
+
+- `-dataset`: build and discard a temporary index
+- `-artifact`: reuse a prepared index
+- Go test logs and benchmark output; neither mode calls Ollama
 
 `results/` contains local benchmark artifacts and is ignored by git. Keep
 summaries in documentation or PR descriptions; attach raw output separately as
@@ -137,7 +143,26 @@ Wiki typed run:
   -k=10)
 ```
 
-Write JSON output:
+Semantic Recall@20 on a [prepared Wikipedia dataset](#semantic-document-search)
+from the repository root, without Ollama:
+
+```bash
+go test ./benchmarks/internal/semanticbench \
+  -run '^TestRecall$' -count=1 -cpu=1 -timeout=45m -v -args \
+  -dataset="$PWD/benchmarks/data/semantic/wiki-25k" \
+  -segments=1 -build-repr=float32 -ef-search=96 -max-results=20
+```
+
+If you already have the index, skip the build:
+
+```bash
+go test ./benchmarks/internal/semanticbench \
+  -run '^TestRecall$' -count=1 -cpu=1 -v -args \
+  -artifact="$PWD/benchmarks/work/semantic/wiki-25k-f32-1seg" \
+  -load-repr=float32 -ef-search=96 -max-results=20
+```
+
+Write lexical benchmark JSON output:
 
 ```bash
 (cd benchmarks && go run ./cmd/bench \
@@ -265,9 +290,129 @@ Important notes:
 - the benchmark builds each engine index once per run, then executes all query classes on that ready index
 - `BUILD(s)`, `docs/s`, `INDEX(MB)`, `HEAP(MB)`, and `HEAP_OBJS` are therefore shared across query classes for the same engine in the same run
 
+## Semantic document search
+
+Run these commands from the **repository root**. Use this suite to compare
+document search against exact Float32 cosine neighbors. Unlike MS MARCO,
+it measures how closely ANN reproduces exact search, not human relevance.
+
+On a fresh checkout, run the self-contained tests first:
+
+```bash
+go test ./pkg/semantic/... ./benchmarks/internal/semanticbench -count=1
+```
+
+No dump, model, or network service is required. `TestArtifact` and `TestRecall`
+skip without an input path. Local datasets and indexes are ignored by Git.
+
+| What you have | Where to start | Ollama |
+|---|---|---|
+| Wikipedia abstracts XML and query text | [Generate a dataset](#generate-a-dataset) | Required once per generation |
+| A directory containing `dataset.json` | [Quick Start](#quick-start) or [Prepare an index](#prepare-an-index) | No |
+| A directory containing `artifact.json` | [Run search benchmarks](#run-search-benchmarks) | No |
+
+### Generate a dataset
+
+Use the demo's `demo/data/enwiki-latest-abstract1.xml.gz` or set `WIKI` to
+another Wikipedia Abstracts `.xml.gz` shard with `doc`, `title`, `url`, and
+`abstract` elements. The `wiki-typed` pages/articles `.xml.bz2` dump has a
+different format. The [256 query texts](internal/semanticbench/testdata/wiki-queries-v1.txt)
+are checked in.
+
+With the Ollama server running (`ollama serve` in another terminal if needed):
+
+```bash
+ollama pull nomic-embed-text
+WIKI="$PWD/demo/data/enwiki-latest-abstract1.xml.gz"
+go run ./benchmarks/cmd/semantic-dataset \
+  -wiki="$WIKI" \
+  -queries=benchmarks/internal/semanticbench/testdata/wiki-queries-v1.txt \
+  -dataset=benchmarks/data/semantic/wiki-25k \
+  -limit=25000 -depth=100
+```
+
+The destination must be new. The command embeds documents and queries,
+computes the exact top 100 documents per query, and prints the dataset SHA-256.
+Expected files: `source.json`, `chunks.jsonl`, `vectors.f32le`, `queries.f32le`,
+and `dataset.json`. Keep the same dataset for all variants in a comparison.
+
+- Smoke run: `-limit=32 -depth=20 -dataset=benchmarks/data/semantic/wiki-smoke`.
+- Full input shard: `-limit=0 -depth=100 -dataset=benchmarks/data/semantic/wiki-full`.
+- For either variant, use the matching dataset and artifact paths below.
+
+### Prepare an index
+
+For a one-off run, use `-dataset` as in [Quick Start](#quick-start). The
+test builds, reopens, and deletes its own temporary index. For repeated runs,
+build once into a **new** directory:
+
+```bash
+go run -buildvcs=true ./benchmarks/cmd/semantic-prepare \
+  -dataset=benchmarks/data/semantic/wiki-25k \
+  -out=benchmarks/work/semantic/wiki-25k-f32-1seg \
+  -segments=1 -build-repr=float32 -m=16 -ef-construction=128 -seed=0
+```
+
+The output contains `artifact.json`, `store/`, and `queries/`. Verify the
+artifact before a series of measurements:
+
+```bash
+go test ./benchmarks/internal/semanticbench \
+  -run '^TestArtifact$' -count=1 -v -args \
+  -artifact="$PWD/benchmarks/work/semantic/wiki-25k-f32-1seg"
+```
+
+### Run search benchmarks
+
+Use absolute paths because Go runs tests from the package directory.
+Put Go test flags before `-args` and suite flags after it. Pass **one** of
+`-dataset` and `-artifact`. The latter needs only the artifact directory,
+not the source dataset or the original XML.
+
+```bash
+ART="$PWD/benchmarks/work/semantic/wiki-25k-f32-1seg"
+go test -buildvcs=true ./benchmarks/internal/semanticbench \
+  -run '^TestRecall$' -count=1 -cpu=1 -v -args \
+  -artifact="$ART" -load-repr=float32 \
+  -max-results=20 -ef-search=96 -visit-limit=1000000
+
+go test -buildvcs=true ./benchmarks/internal/semanticbench \
+  -run '^$' -bench '^BenchmarkSearch$' -benchmem \
+  -benchtime=2560x -count=10 -cpu=1 -timeout=45m -args \
+  -artifact="$ART" -load-repr=float32 \
+  -max-results=20 -ef-search=96 -visit-limit=1000000
+```
+
+Useful flags:
+
+- `-segments`: number of non-empty document batches, one commit each.
+- `-build-repr=float32|int8`: representation used to build the graph.
+  Build flags apply to `semantic-prepare` or `-dataset` only.
+- `-load-repr=float32|int8`: open the same graph with either representation.
+  Defaults to the build representation.
+- `-max-results`: document limit and Recall@K depth, at most `-depth`.
+- `-ef-search`: beam width per query vector and segment.
+- `-visit-limit`: total node visits allowed across the request.
+- `-raw-queries`: print individual timings and counters in `TestRecall`.
+
+Output:
+
+- `TestRecall` reports Recall@K, warm p50/p95/p99, work counters, and a
+  result hash. Missing hits count as misses. A passing test does not imply
+  a minimum recall score.
+- `BenchmarkSearch` reports `ns/op`, `B/op`, and `allocs/op` per query.
+  Preparation and warmup are outside the timer. `2560x` runs ten passes
+  over the 256 queries per sample.
+- To save raw logs, create `benchmarks/results/semantic/` and redirect
+  stdout, e.g. `> benchmarks/results/semantic/search.txt`. `semantic-prepare`
+  uses `-out` for the index directory, not a JSON report.
+
+See the [semantic benchmark reference](internal/semanticbench/README.md)
+for dataset layout, exact ranking, build time, Open, heap, RSS, and maintenance.
+
 ## Common Flags
 
-Available for all dataset modes:
+Available for all `./cmd/bench` dataset modes:
 
 - `-engines=fts-engine,bleve,bluge`
 - `-dataset=synthetic|msmarco|wiki-typed`
@@ -445,7 +590,7 @@ For `wiki-typed`:
 
 ## Practical Defaults
 
-If you do not pass overrides, this suite currently assumes:
+If you do not pass overrides, `./cmd/bench` assumes:
 
 - `-concurrency=1`
 - `-warmup=0.10`
@@ -459,6 +604,8 @@ Recommended starting points:
 - realistic synthetic baseline: `100000 docs`, `2000 queries`
 - MS MARCO baseline: `100000 docs`, `2000 queries`
 - wiki-typed baseline: `50000 docs`, `200 queries per class`
+- [semantic baseline](#semantic-document-search): `25000 docs`, `256 queries`,
+  one Float32 segment, `-ef-search=96 -max-results=20`
 
 ## Automation
 

@@ -12,12 +12,12 @@ import (
 
 // SSTA wire-format version. Semantic persistence predates production use, so
 // old semantic state versions are intentionally not migrated.
-const stateVersion = uint16(18)
+const stateVersion = uint16(19)
 
 const minimumRowBytes = record.Uint64Size + 3*record.StringLengthPrefixSize + record.Uint32Size + 2*record.Uint64Size
 
 const (
-	stateConfigUint32FieldCount   = 15
+	stateConfigUint32FieldCount   = 12
 	stateUint64MetadataFieldCount = 3
 	indexIDSize                   = 16
 

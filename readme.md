@@ -661,6 +661,8 @@ search lives in the benchmark module.
 
 `pkg/semantic/index` uses immutable HNSW segments and an explicit commit lifecycle.
 Ordinary semantic search is in-memory and does not require disk persistence.
+See [semantic document benchmarks](benchmarks/README.md#semantic-document-search)
+to run Recall@K and latency tests with a temporary or prebuilt index.
 
 ```go
 config := hnsw.Config{

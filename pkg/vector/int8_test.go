@@ -7,11 +7,8 @@ import (
 	"testing"
 )
 
-func TestInt8PrototypeFixture(t *testing.T) {
-	// Generated with compactRows.encode and compactRows.RowBatch from
-	// benchmarks/scalar-baseline/compact.go, padding the four lanes to 768
-	// with zeros and applying Spec.PrepareInto before encoding. The half-step
-	// in the first row is sensitive to rounding the prepared components.
+func TestInt8QuantizationFixture(t *testing.T) {
+	// The half-step in the first row is sensitive to rounding the prepared components.
 	input := [][]float32{{1, .5, -.5, 0}, {-1, 0, .5, -.25}, {0, 1, -1, 0}}
 	spec, err := NewSpec(4)
 	if err != nil {

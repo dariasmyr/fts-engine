@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	SchemaVersion = "vector-ann.synthetic-phase6-baseline.v4"
+	SchemaVersion = "vector-ann.synthetic-phase6-baseline.v5"
 	BenchmarkName = "synthetic_phase6_baseline"
 )
 
@@ -85,7 +85,6 @@ type SearchParameters struct {
 	MaxEfSearch       int `json:"max_ef_search"`
 	DefaultVisitLimit int `json:"default_visit_limit"`
 	MaxVisitLimit     int `json:"max_visit_limit"`
-	MaxK              int `json:"max_k"`
 }
 
 type RequestParameters struct {

@@ -23,9 +23,8 @@ import (
 )
 
 func TestStateWireCompatibility(t *testing.T) {
-	// Captured before moving the model contract out of service (22b065a).
-	const header = "53535441120000000102030405060708090a0b0c0d0e0f10020000000100000008000000070000000300000002000000" +
-		"020000000800000001000000030000000400000008000000040000000800000008000000080000006300000000000000"
+	const header = "53535441130000000102030405060708090a0b0c0d0e0f10020000000100000008000000070000000300000002000000" +
+		"030000000400000008000000040000000800000008000000080000006300000000000000"
 	const pipeline = "010000000200000010000000080000001000000002000000050000000100000000080000000000001800000000000000" +
 		"050000006d6f64656c0200000076310a000000646f63756d656e743a200700000071756572793a20"
 	const rows = "0b000000000000000200000000000000020000000000000001000000010000000000000002000000010000000300000000000000" +
@@ -35,8 +34,8 @@ func TestStateWireCompatibility(t *testing.T) {
 		name string
 		wire string
 	}{
-		{"raw", header + "00000000" + rows + "5a82f6e8"},
-		{"model", header + pipeline + rows + "3a203b19"},
+		{"raw", header + "00000000" + rows + "e8f18a2e"},
+		{"model", header + pipeline + rows + "ce0689d8"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			want := testIndexState(t)
@@ -51,50 +50,11 @@ func TestStateWireCompatibility(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(got, want) {
 				t.Fatalf("decoded state: %+v, err: %v", got, err)
 			}
-			// Only the retired MaxResults slot and checksum change on rewrite.
-			offset := record.HeaderSize + len(want.ID) + 6*record.Uint32Size
-			body := wire[:len(wire)-binio.CRC32Size]
-			binary.LittleEndian.PutUint32(body[offset:], 8)
-			binary.LittleEndian.PutUint32(wire[len(body):], binio.CRC32(body))
 			data, _, err := encodeState(got, testStateLimits())
 			if err != nil || !bytes.Equal(data, wire) {
 				t.Fatalf("unexpected SSTA bytes: %x, err: %v", data, err)
 			}
 		})
-	}
-}
-
-func TestStateReadsLegacySearchLimits(t *testing.T) {
-	want := testIndexState(t)
-	wire, _, err := encodeState(want, testStateLimits())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, field := range []struct {
-		name string
-		slot int
-		max  uint32
-	}{
-		{"MaxResults", 6, 8},
-		{"MaxCandidateChunks", 7, 8},
-		{"MaxChunksPerResult", 8, 2},
-	} {
-		offset := record.HeaderSize + len(want.ID) + field.slot*record.Uint32Size
-		for _, n := range []uint32{2, 0, field.max + 1} {
-			data := slices.Clone(wire)
-			body := data[:len(data)-binio.CRC32Size]
-			binary.LittleEndian.PutUint32(body[record.HeaderSize+len(want.ID)+6*record.Uint32Size:], 2)
-			binary.LittleEndian.PutUint32(body[offset:], n)
-			binary.LittleEndian.PutUint32(data[len(body):], binio.CRC32(body))
-			got, err := decodeState(data, testStateLimits())
-			if n == 2 {
-				if err != nil || !reflect.DeepEqual(got, want) {
-					t.Fatalf("legacy %s=%d: %+v, %v", field.name, n, got, err)
-				}
-			} else if !errors.Is(err, record.ErrCorrupt) {
-				t.Fatalf("invalid legacy %s=%d: %v, want record.ErrCorrupt", field.name, n, err)
-			}
-		}
 	}
 }
 
@@ -195,8 +155,8 @@ func TestStateVersionAndLifecycleLimitsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version := binary.LittleEndian.Uint16(data[4:6]); version != 18 {
-		t.Fatalf("state version = %d, want 18", version)
+	if version := binary.LittleEndian.Uint16(data[4:6]); version != 19 {
+		t.Fatalf("state version = %d, want 19", version)
 	}
 	decoded, err := decodeState(data, limits)
 	if err != nil {
@@ -209,7 +169,7 @@ func TestStateVersionAndLifecycleLimitsRoundTrip(t *testing.T) {
 		t.Fatalf("decoded index ID = %x, want %x", decoded.ID, value.ID)
 	}
 
-	binary.LittleEndian.PutUint16(data[4:6], 17)
+	binary.LittleEndian.PutUint16(data[4:6], 18)
 	if _, err := decodeState(data, limits); !errors.Is(err, record.ErrUnsupportedVersion) {
 		t.Fatalf("decodeState old version error = %v, want record.ErrUnsupportedVersion", err)
 	}
@@ -245,44 +205,6 @@ func TestStateChecksWireShapeAndPhysicalBudgets(t *testing.T) {
 				t.Fatalf("encodeState() = %v, want %v", err, tc.want)
 			}
 		})
-	}
-}
-
-func TestStateRoundTrip(t *testing.T) {
-	value := testIndexState(t)
-	data, _, err := encodeState(value, testStateLimits())
-	if err != nil {
-		t.Fatal(err)
-	}
-	decoded, err := decodeState(data, testStateLimits())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(decoded, value) {
-		t.Fatalf("decoded state = %+v, want %+v", decoded, value)
-	}
-}
-
-func TestStateWireLayoutIsReproducible(t *testing.T) {
-	value := testIndexState(t)
-	first, _, err := encodeState(value, testStateLimits())
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, _, err := encodeState(value, testStateLimits())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(first, second) {
-		t.Fatal("encodeState produced different bytes for the same value")
-	}
-	const wantSize = 353
-	const wantHash = "0b21ef791cf2551c842f0c3e8e4d69ce5a48a0fe4bb255f89d65096a6ff1242f"
-	if got := len(first); got != wantSize {
-		t.Fatalf("encoded size = %d, want %d", got, wantSize)
-	}
-	if got := hashString(first); got != wantHash {
-		t.Fatalf("encoded SHA-256 = %s, want %s", got, wantHash)
 	}
 }
 
@@ -427,15 +349,4 @@ func testStateLimits() statecodec.Limits {
 		MaxEfSearch:          128,
 		MaxVisitLimit:        128,
 	}
-}
-
-func hashString(data []byte) string {
-	const hex = "0123456789abcdef"
-	sum := sha256.Sum256(data)
-	result := make([]byte, len(sum)*2)
-	for i, value := range sum {
-		result[2*i] = hex[value>>4]
-		result[2*i+1] = hex[value&0x0f]
-	}
-	return string(result)
 }

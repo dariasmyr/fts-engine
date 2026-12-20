@@ -15,58 +15,28 @@ const (
 	benchmarkDocuments  = 4096
 )
 
-func BenchmarkIndexSearchSmallCandidateBudget(b *testing.B) {
-	index := newBenchmarkIndex(b, benchmarkDocuments, benchmarkDocuments, 16)
-	addBenchmarkDocuments(b, index, 0, benchmarkDocuments)
-	if err := index.Commit(context.Background()); err != nil {
-		b.Fatal(err)
-	}
-	query := [][]float32{benchmarkEmbedding(0)}
-
-	b.ReportAllocs()
-	b.ResetTimer()
-	for b.Loop() {
-		result, err := index.Search(context.Background(), query, 10, QueryConfig{
-			EfSearch: 16,
+func BenchmarkIndexSearch(b *testing.B) {
+	for _, segments := range []int{1, 8} {
+		b.Run(fmt.Sprintf("segments=%d/ef=16", segments), func(b *testing.B) {
+			ctx := b.Context()
+			idx := newBenchmarkIndex(b, benchmarkDocuments, benchmarkDocuments, segments+1)
+			size := benchmarkDocuments / segments
+			for i := range segments {
+				addBenchmarkDocuments(b, idx, i*size, size)
+				if err := idx.Commit(ctx); err != nil {
+					b.Fatal(err)
+				}
+			}
+			query := [][]float32{benchmarkEmbedding(0)}
+			cfg := QueryConfig{EfSearch: 16}
+			b.ReportAllocs()
+			for b.Loop() {
+				result, err := idx.Search(ctx, query, 10, cfg)
+				if err != nil || len(result.Hits) == 0 {
+					b.Fatalf("Search: %d hits, err=%v", len(result.Hits), err)
+				}
+			}
 		})
-		if err != nil {
-			b.Fatal(err)
-		}
-		if len(result.Hits) == 0 {
-			b.Fatal("Search() returned no hits")
-		}
-	}
-}
-
-func BenchmarkIndexSearchMultiSegmentSmallCandidateBudget(b *testing.B) {
-	const segmentCount = 8
-	index := newBenchmarkIndex(b, benchmarkDocuments, benchmarkDocuments, segmentCount+1)
-	documentsPerSegment := benchmarkDocuments / segmentCount
-	for segment := range segmentCount {
-		addBenchmarkDocuments(
-			b,
-			index,
-			segment*documentsPerSegment,
-			documentsPerSegment,
-		)
-		if err := index.Commit(context.Background()); err != nil {
-			b.Fatal(err)
-		}
-	}
-	query := [][]float32{benchmarkEmbedding(0)}
-
-	b.ReportAllocs()
-	b.ResetTimer()
-	for b.Loop() {
-		result, err := index.Search(context.Background(), query, 10, QueryConfig{
-			EfSearch: 16,
-		})
-		if err != nil {
-			b.Fatal(err)
-		}
-		if len(result.Hits) == 0 {
-			b.Fatal("Search() returned no hits")
-		}
 	}
 }
 
