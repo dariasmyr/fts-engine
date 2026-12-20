@@ -67,7 +67,7 @@ semantic:
     context_tokens: 2048
     document_prefix: "search_document: "
     query_prefix: "search_query: "
-    truncate: false
+    truncate: false # Let the pipeline split text; reject oversized inputs rather than truncate them.
   persistence:
     enabled: true
     path: "./data/semantic/local"

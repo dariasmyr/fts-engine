@@ -34,7 +34,9 @@ type Config struct {
 	// DocumentPrefix and QueryPrefix become part of the resolved model contract.
 	DocumentPrefix string
 	QueryPrefix    string
-	// Truncate permits Ollama to truncate inputs that exceed model limits.
+	// Truncate lets Ollama discard text beyond the context window. Leave it
+	// false when chunking inputs so oversized chunks fail instead of silently
+	// producing embeddings for only part of the referenced text.
 	Truncate bool
 
 	HTTPClient       *http.Client

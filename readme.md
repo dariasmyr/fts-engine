@@ -358,6 +358,18 @@ for `encoding.NewPipeline` with `service.NewWithEncoders`. The
 [`semantic-ollama` example](examples/client-library/semantic/help-center-search/main.go)
 shows the higher-level model-backed path.
 
+**Ollama:** Use the same model revision for indexing and queries. `ollama.New`
+checks the digest at startup, but `/api/embed` uses the model name or tag.
+Changing what a tag points to can silently mix incompatible vectors even if
+their dimensions match. To switch revisions, create a new client and rebuild
+the index from the source documents.
+
+With the built-in chunker, leave `ollama.Config.Truncate` at its default
+`false`. Chunk sizes are in bytes, while the model counts tokens, including
+the document or query prefix. If an input is too long, reduce the chunk size.
+With `Truncate: true`, Ollama may embed only part of the text while `BestChunk`
+still references the full range. The index does not store this client option.
+
 `vector.NewSpec(dimensions)` defines the row and query dimensions for cosine
 search. `vector.NewMatrix` takes that spec and constructs a
 Float32 matrix (the default representation) or a per-row Int8 matrix for cosine
@@ -826,7 +838,8 @@ or `index.Open(ctx, root, index.OpenOptions{})`. On success, use
 `store.Index()` for mutations, `Commit(ctx)`, `Compact(ctx, opts)` and search.
 A raw root has no model pipeline and cannot be opened as a service. Supplying
 `CreateOptions.Pipeline` asserts the provenance of every row; raw writers must
-honor that contract. `index.Inspect(ctx, root, index.Limits{})`
+honor that contract because the index cannot infer the model from vector values.
+`index.Inspect(ctx, root, index.Limits{})`
 checks metadata without loading segments or confirming durability.
 
 #### Writes and recovery

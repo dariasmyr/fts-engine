@@ -140,8 +140,12 @@ title/abstract/extract input, which keeps the current 244,014-document shard at
 roughly one vector per document instead of one vector per source field.
 
 The demo's model-backed service uses `encoding.Pipeline` for document and
-query preparation. The persisted semantic generation is model-bound. Changing the Ollama model,
-dimensions, prefixes, or chunking requires a fresh persistence path or rebuild.
+query preparation. Keep the Ollama tag on the same revision while the demo runs.
+The client checks the digest only at startup. After changing the revision,
+dimensions, prefixes, or chunking, restart and rebuild in a fresh persistence path.
+Leave `semantic.ollama.truncate: false` so oversized chunks fail instead of
+silently losing text.
+
 During a durable build, the demo commits a resumable checkpoint every
 `semantic.checkpoint_documents` source documents. On restart it reads committed
 document IDs from the saved generation and embeds only missing corpus documents.
