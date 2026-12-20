@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: ${{ matrix.os }} / Go ${{ matrix.go }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            go: '1.25.x'
+          - os: ubuntu-latest
+            go: stable
+            race: true
+          - os: macos-latest
+            go: stable
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check whitespace in incoming changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: git diff --check "$BASE" HEAD
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ matrix.go }}
+          cache-dependency-path: |
+            go.work.sum
+            go.sum
+            demo/go.sum
+            benchmarks/go.sum
+
+      - run: go test -count=1 ./... ./demo/... ./benchmarks/...
+      - run: go vet ./... ./demo/... ./benchmarks/...
+      - run: go run ./tools/depcheck
+      - if: matrix.race
+        run: go test -race -count=1 ./pkg/semantic/... ./pkg/vector/... ./pkg/embedding/...
