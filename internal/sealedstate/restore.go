@@ -6,6 +6,8 @@ package sealedstate
 import (
 	"fmt"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 )
 
@@ -15,7 +17,7 @@ type State struct {
 	MultiField      bool
 	Filter          fts.Filter
 	CollectionStats *fts.CollectionStatsSnapshot
-	Registry        []fts.DocID
+	Registry        []document.ID
 	Tombstones      []uint64
 	Pipelines       map[string]fts.PipelineDescriptor
 	KeyGenerator    *fts.KeyGeneratorDescriptor
@@ -57,7 +59,7 @@ func Restore(state State, keyGen fts.KeyGenerator, opts ...*fts.Option) (*fts.Se
 	if state.MultiField && len(state.Fields) == 0 {
 		service = fts.NewMultiFieldFromIndexes(map[string]fts.Index{}, keyGen, builtOpts...)
 	} else if !state.MultiField && len(state.Fields) == 1 {
-		if index := state.Fields[fts.DefaultField]; index != nil {
+		if index := state.Fields[document.DefaultField]; index != nil {
 			service = fts.New(index, keyGen, builtOpts...)
 		}
 	}

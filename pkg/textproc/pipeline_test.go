@@ -1,8 +1,10 @@
 package textproc
 
 import (
+	"os/exec"
 	"reflect"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -274,6 +276,19 @@ func TestSnowballSourceMatchesDependency(t *testing.T) {
 	buildInfo, ok := debug.ReadBuildInfo()
 	if !ok {
 		t.Fatal("ReadBuildInfo() = false")
+	}
+	// Go 1.25 omits dependencies from test binaries. Check the package's
+	// resolved dependency graph rather than just the requirements in go.mod.
+	if len(buildInfo.Deps) == 0 {
+		const format = `{{with .Module}}{{.Path}}@{{.Version}}{{end}}`
+		out, err := exec.CommandContext(t.Context(), "go", "list", "-deps", "-f", format, ".").CombinedOutput()
+		if err != nil {
+			t.Fatalf("go list -deps: %v\n%s", err, out)
+		}
+		if !slices.Contains(strings.Fields(string(out)), snowballSource) {
+			t.Fatalf("snowball source %q missing from resolved dependencies:\n%s", snowballSource, out)
+		}
+		return
 	}
 	for _, dependency := range buildInfo.Deps {
 		if dependency.Path != "github.com/kljensen/snowball" {

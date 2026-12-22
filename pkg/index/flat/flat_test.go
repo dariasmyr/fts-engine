@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 	"github.com/dariasmyr/fts-engine/v2/pkg/ftse"
 )
@@ -196,13 +198,13 @@ func TestIndexSearchPositional(t *testing.T) {
 func TestPhraseSearchWithFlat(t *testing.T) {
 	svc := fts.New(New(), fts.WordKeys)
 	ctx := context.Background()
-	for id, content := range map[fts.DocID]string{
+	for id, content := range map[document.ID]string{
 		"doc-a": "hotel barge gave a speech",
 		"doc-b": "barge speech today hotel was there",
 		"doc-c": "hotel barge said hotel barge again",
 	} {
-		if err := svc.Index(ctx, fts.Document{ID: id, Fields: map[string]fts.Field{
-			fts.DefaultField: {Value: content},
+		if err := svc.Index(ctx, document.Document{ID: id, Fields: map[string]document.FieldData{
+			document.DefaultField: {Text: content},
 		}}); err != nil {
 			t.Fatalf("Index(%q) error = %v", id, err)
 		}
@@ -212,7 +214,7 @@ func TestPhraseSearchWithFlat(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SearchQuery() error = %v", err)
 	}
-	hits := make(map[fts.DocID]int)
+	hits := make(map[document.ID]int)
 	for _, hit := range result.Results {
 		hits[hit.ID] = hit.TotalMatches
 	}

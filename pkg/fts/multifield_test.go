@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 )
 
 func TestIndexMultiFieldPopulatesPerFieldIndex(t *testing.T) {
@@ -16,11 +18,11 @@ func TestIndexMultiFieldPopulatesPerFieldIndex(t *testing.T) {
 
 	svc := NewMultiField(factory, WordKeys)
 
-	doc := Document{
+	doc := document.Document{
 		ID: "doc-1",
-		Fields: map[string]Field{
-			"title": {Value: "rosa"},
-			"body":  {Value: "barge"},
+		Fields: map[string]document.FieldData{
+			"title": {Text: "rosa"},
+			"body":  {Text: "barge"},
 		},
 	}
 	if err := svc.Index(context.Background(), doc); err != nil {
@@ -50,8 +52,8 @@ func TestIndexDocumentStillWorksAsSugar(t *testing.T) {
 	}
 
 	fields := svc.Fields()
-	if len(fields) != 1 || fields[0] != DefaultField {
-		t.Fatalf("Fields() = %v, want [%s]", fields, DefaultField)
+	if len(fields) != 1 || fields[0] != document.DefaultField {
+		t.Fatalf("Fields() = %v, want [%s]", fields, document.DefaultField)
 	}
 }
 
@@ -59,9 +61,9 @@ func TestSingleFieldServiceRejectsOtherFields(t *testing.T) {
 	idx := newMemoryIndex()
 	svc := New(idx, WordKeys)
 
-	err := svc.Index(context.Background(), Document{
+	err := svc.Index(context.Background(), document.Document{
 		ID:     "doc-1",
-		Fields: map[string]Field{"title": {Value: "oops"}},
+		Fields: map[string]document.FieldData{"title": {Text: "oops"}},
 	})
 	if err == nil {
 		t.Fatal("expected error for unknown field on single-field service")
@@ -107,20 +109,19 @@ func (pipeline *fixedOutputPipeline) Process(string) []string {
 	return append([]string(nil), pipeline.tokens...)
 }
 
-func TestConfiguredFieldPipelineOverridesDefault(t *testing.T) {
+func TestIndexWithFieldPipelinesOverridesDefault(t *testing.T) {
 	idx := newMemoryIndex()
 	svc := NewMultiField(
 		func(name string) (MutableIndex, error) { return idx, nil },
 		WordKeys,
-		WithFieldPipelines(map[string]Pipeline{"title": uppercasePipeline{}}),
 	)
 
-	err := svc.Index(context.Background(), Document{
+	err := svc.IndexWithFieldPipelines(context.Background(), document.Document{
 		ID: "doc-1",
-		Fields: map[string]Field{
-			"title": {Value: "abc"},
+		Fields: map[string]document.FieldData{
+			"title": {Text: "abc"},
 		},
-	})
+	}, map[string]Pipeline{"title": uppercasePipeline{}})
 	if err != nil {
 		t.Fatalf("Index() error = %v", err)
 	}
@@ -140,13 +141,13 @@ func TestIndexRejectsChangedConfiguredPipeline(t *testing.T) {
 		WithFieldPipelines(map[string]Pipeline{"title": pipeline}),
 	)
 
-	if err := svc.Index(context.Background(), Document{ID: "doc-1", Fields: map[string]Field{
+	if err := svc.Index(context.Background(), document.Document{ID: "doc-1", Fields: map[string]document.FieldData{
 		"title": {Value: "alpha"},
 	}}); err != nil {
 		t.Fatalf("first Index() error = %v", err)
 	}
 	pipeline.descriptor = second
-	if err := svc.Index(context.Background(), Document{ID: "doc-2", Fields: map[string]Field{
+	if err := svc.Index(context.Background(), document.Document{ID: "doc-2", Fields: map[string]document.FieldData{
 		"title": {Value: "beta"},
 	}}); err == nil {
 		t.Fatal("second Index() error = nil")
@@ -156,8 +157,8 @@ func TestIndexRejectsChangedConfiguredPipeline(t *testing.T) {
 func TestSearchRejectsChangedConfiguredPipeline(t *testing.T) {
 	pipeline := &fixedOutputPipeline{name: "mutable", tokens: []string{"first"}}
 	svc := New(newMemoryIndex(), WordKeys, WithPipeline(pipeline))
-	if err := svc.Index(context.Background(), Document{ID: "doc-1", Fields: map[string]Field{
-		DefaultField: {Value: "ignored"},
+	if err := svc.Index(context.Background(), document.Document{ID: "doc-1", Fields: map[string]document.FieldData{
+		document.DefaultField: {Value: "ignored"},
 	}}); err != nil {
 		t.Fatalf("Index() error = %v", err)
 	}
@@ -181,7 +182,7 @@ func TestPhraseUsesPhraseScoringAcrossPipelineGroups(t *testing.T) {
 			QueryTypeWeights: QueryTypeWeights{Term: 2, Phrase: 5},
 		}),
 	)
-	if err := svc.Index(context.Background(), Document{ID: "doc-1", Fields: map[string]Field{
+	if err := svc.Index(context.Background(), document.Document{ID: "doc-1", Fields: map[string]document.FieldData{
 		"title": {Value: "ignored"},
 		"body":  {Value: "ignored"},
 	}}); err != nil {
@@ -208,12 +209,12 @@ func TestSearchUsesConfiguredPipelinePerField(t *testing.T) {
 		WithFieldPipelines(map[string]Pipeline{"title": uppercasePipeline{}}),
 	)
 	ctx := context.Background()
-	if err := svc.Index(ctx, Document{ID: "title-doc", Fields: map[string]Field{
+	if err := svc.Index(ctx, document.Document{ID: "title-doc", Fields: map[string]document.FieldData{
 		"title": {Value: "Alpha Beta"},
 	}}); err != nil {
 		t.Fatalf("Index(title-doc) error = %v", err)
 	}
-	if err := svc.Index(ctx, Document{ID: "body-doc", Fields: map[string]Field{
+	if err := svc.Index(ctx, document.Document{ID: "body-doc", Fields: map[string]document.FieldData{
 		"body": {Value: "alpha beta"},
 	}}); err != nil {
 		t.Fatalf("Index(body-doc) error = %v", err)
@@ -281,7 +282,7 @@ func TestSearchTextAcrossFields(t *testing.T) {
 		t.Fatalf("expected matches across both fields, got %+v", res.Results)
 	}
 
-	ids := map[DocID]bool{}
+	ids := map[document.ID]bool{}
 	for _, r := range res.Results {
 		ids[r.ID] = true
 	}
@@ -402,7 +403,7 @@ func TestSearchFieldsRestrictsUnscopedQueryToSubset(t *testing.T) {
 	if len(res.Results) != 2 {
 		t.Fatalf("expected subset hits from title/body only, got %+v", res.Results)
 	}
-	ids := map[DocID]bool{}
+	ids := map[document.ID]bool{}
 	for _, result := range res.Results {
 		ids[result.ID] = true
 	}
@@ -488,15 +489,15 @@ func TestSearchQueryBooleanSupportsFieldSpecificPhraseAndExclusion(t *testing.T)
 	svc := NewMultiField(factory, WordKeys)
 
 	ctx := context.Background()
-	if err := svc.Index(ctx, Document{ID: "doc-a", Fields: map[string]Field{
-		"title": {Value: "james"},
-		"body":  {Value: "french hotel"},
+	if err := svc.Index(ctx, document.Document{ID: "doc-a", Fields: map[string]document.FieldData{
+		"title": {Text: "james"},
+		"body":  {Text: "french hotel"},
 	}}); err != nil {
 		t.Fatalf("Index() error = %v", err)
 	}
-	if err := svc.Index(ctx, Document{ID: "doc-b", Fields: map[string]Field{
-		"title": {Value: "james"},
-		"body":  {Value: "market hotel"},
+	if err := svc.Index(ctx, document.Document{ID: "doc-b", Fields: map[string]document.FieldData{
+		"title": {Text: "james"},
+		"body":  {Text: "market hotel"},
 	}}); err != nil {
 		t.Fatalf("Index() error = %v", err)
 	}
@@ -540,10 +541,10 @@ func TestSearchTextQuotedPhraseAcrossFields(t *testing.T) {
 	svc := NewMultiField(factory, WordKeys)
 
 	ctx := context.Background()
-	if err := svc.Index(ctx, Document{ID: "doc-a", Fields: map[string]Field{"title": {Value: "james doe"}}}); err != nil {
+	if err := svc.Index(ctx, document.Document{ID: "doc-a", Fields: map[string]document.FieldData{"title": {Text: "james doe"}}}); err != nil {
 		t.Fatalf("Index() error = %v", err)
 	}
-	if err := svc.Index(ctx, Document{ID: "doc-b", Fields: map[string]Field{"body": {Value: "james doe"}}}); err != nil {
+	if err := svc.Index(ctx, document.Document{ID: "doc-b", Fields: map[string]document.FieldData{"body": {Text: "james doe"}}}); err != nil {
 		t.Fatalf("Index() error = %v", err)
 	}
 
@@ -561,10 +562,10 @@ func TestSearchQueryNearPhraseAcrossFields(t *testing.T) {
 	svc := NewMultiField(factory, WordKeys)
 
 	ctx := context.Background()
-	if err := svc.Index(ctx, Document{ID: "doc-a", Fields: map[string]Field{"title": {Value: "james x doe"}}}); err != nil {
+	if err := svc.Index(ctx, document.Document{ID: "doc-a", Fields: map[string]document.FieldData{"title": {Text: "james x doe"}}}); err != nil {
 		t.Fatalf("Index() error = %v", err)
 	}
-	if err := svc.Index(ctx, Document{ID: "doc-b", Fields: map[string]Field{"body": {Value: "james x doe"}}}); err != nil {
+	if err := svc.Index(ctx, document.Document{ID: "doc-b", Fields: map[string]document.FieldData{"body": {Text: "james x doe"}}}); err != nil {
 		t.Fatalf("Index() error = %v", err)
 	}
 
@@ -582,10 +583,10 @@ func TestSearchQueryPhraseFieldRestrictsToOneField(t *testing.T) {
 	svc := NewMultiField(factory, WordKeys)
 
 	ctx := context.Background()
-	if err := svc.Index(ctx, Document{ID: "doc-a", Fields: map[string]Field{"title": {Value: "james doe"}}}); err != nil {
+	if err := svc.Index(ctx, document.Document{ID: "doc-a", Fields: map[string]document.FieldData{"title": {Text: "james doe"}}}); err != nil {
 		t.Fatalf("Index() error = %v", err)
 	}
-	if err := svc.Index(ctx, Document{ID: "doc-b", Fields: map[string]Field{"body": {Value: "james doe"}}}); err != nil {
+	if err := svc.Index(ctx, document.Document{ID: "doc-b", Fields: map[string]document.FieldData{"body": {Text: "james doe"}}}); err != nil {
 		t.Fatalf("Index() error = %v", err)
 	}
 
@@ -603,10 +604,10 @@ func TestSearchQueryPhraseFieldsRestrictsToSubset(t *testing.T) {
 	svc := NewMultiField(factory, WordKeys)
 
 	ctx := context.Background()
-	if err := svc.Index(ctx, Document{ID: "doc-a", Fields: map[string]Field{"title": {Value: "james doe"}}}); err != nil {
+	if err := svc.Index(ctx, document.Document{ID: "doc-a", Fields: map[string]document.FieldData{"title": {Text: "james doe"}}}); err != nil {
 		t.Fatalf("Index() error = %v", err)
 	}
-	if err := svc.Index(ctx, Document{ID: "doc-b", Fields: map[string]Field{"body": {Value: "james doe"}}}); err != nil {
+	if err := svc.Index(ctx, document.Document{ID: "doc-b", Fields: map[string]document.FieldData{"body": {Text: "james doe"}}}); err != nil {
 		t.Fatalf("Index() error = %v", err)
 	}
 
@@ -624,10 +625,10 @@ func TestSearchQueryNearPhraseFieldRestrictsToOneField(t *testing.T) {
 	svc := NewMultiField(factory, WordKeys)
 
 	ctx := context.Background()
-	if err := svc.Index(ctx, Document{ID: "doc-a", Fields: map[string]Field{"title": {Value: "james x doe"}}}); err != nil {
+	if err := svc.Index(ctx, document.Document{ID: "doc-a", Fields: map[string]document.FieldData{"title": {Text: "james x doe"}}}); err != nil {
 		t.Fatalf("Index() error = %v", err)
 	}
-	if err := svc.Index(ctx, Document{ID: "doc-b", Fields: map[string]Field{"body": {Value: "james x doe"}}}); err != nil {
+	if err := svc.Index(ctx, document.Document{ID: "doc-b", Fields: map[string]document.FieldData{"body": {Text: "james x doe"}}}); err != nil {
 		t.Fatalf("Index() error = %v", err)
 	}
 
@@ -645,10 +646,10 @@ func TestSearchQueryNearPhraseFieldsRestrictsToSubset(t *testing.T) {
 	svc := NewMultiField(factory, WordKeys)
 
 	ctx := context.Background()
-	if err := svc.Index(ctx, Document{ID: "doc-a", Fields: map[string]Field{"title": {Value: "james x doe"}}}); err != nil {
+	if err := svc.Index(ctx, document.Document{ID: "doc-a", Fields: map[string]document.FieldData{"title": {Text: "james x doe"}}}); err != nil {
 		t.Fatalf("Index() error = %v", err)
 	}
-	if err := svc.Index(ctx, Document{ID: "doc-b", Fields: map[string]Field{"body": {Value: "james x doe"}}}); err != nil {
+	if err := svc.Index(ctx, document.Document{ID: "doc-b", Fields: map[string]document.FieldData{"body": {Text: "james x doe"}}}); err != nil {
 		t.Fatalf("Index() error = %v", err)
 	}
 

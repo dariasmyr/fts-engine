@@ -9,17 +9,19 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 
 	"github.com/dariasmyr/fts-engine/demo/internal/domain/models"
 )
 
 type Loader struct {
-	log      *slog.Logger
-	dumpPath string
+	log          *slog.Logger
+	dumpPath     string
+	maxDocuments int
 }
 
-func New(log *slog.Logger, dumpPath string) *Loader {
-	return &Loader{log: log, dumpPath: dumpPath}
+func New(log *slog.Logger, dumpPath string, maxDocuments int) *Loader {
+	return &Loader{log: log, dumpPath: dumpPath, maxDocuments: maxDocuments}
 }
 
 func (l *Loader) LoadDocuments(ctx context.Context) (documents []models.Document, err error) {
@@ -35,39 +37,57 @@ func (l *Loader) LoadDocuments(ctx context.Context) (documents []models.Document
 		return nil, err
 	}
 	defer func() {
-		err = f.Close()
+		if closeErr := f.Close(); closeErr != nil {
+			l.log.Error("Failed to close file", "error", closeErr)
+			if err == nil {
+				err = closeErr
+			}
+		}
+	}()
+
+	var source io.Reader = f
+	if filepath.Ext(l.dumpPath) != ".xml" {
+		gz, err := gzip.NewReader(f)
 		if err != nil {
-			l.log.Error("Failed to close file", "error", err)
+			return nil, err
 		}
-	}()
-
-	gz, err := gzip.NewReader(f)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		_ = gz.Close()
-	}()
-
-	dec := xml.NewDecoder(gz)
-	dump := struct {
-		Documents []models.Document `xml:"doc"`
-	}{}
-
-	if decodeErr := dec.Decode(&dump); decodeErr != nil {
-		return nil, decodeErr
+		defer gz.Close()
+		source = gz
 	}
 
-	for i := range dump.Documents {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		default:
-			dump.Documents[i].ID = l.generateID(dump.Documents[i])
+	dec := xml.NewDecoder(source)
+	documents = make([]models.Document, 0, initialCapacity(l.maxDocuments))
+	for l.maxDocuments == 0 || len(documents) < l.maxDocuments {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
+		token, decodeErr := dec.Token()
+		if decodeErr == io.EOF {
+			break
+		}
+		if decodeErr != nil {
+			return nil, decodeErr
+		}
+		start, ok := token.(xml.StartElement)
+		if !ok || start.Name.Local != "doc" {
+			continue
+		}
+		var document models.Document
+		if decodeErr := dec.DecodeElement(&document, &start); decodeErr != nil {
+			return nil, decodeErr
+		}
+		document.ID = l.generateID(document)
+		documents = append(documents, document)
 	}
 
-	return dump.Documents, nil
+	return documents, nil
+}
+
+func initialCapacity(maxDocuments int) int {
+	if maxDocuments > 0 {
+		return min(maxDocuments, 25_000)
+	}
+	return 0
 }
 
 func (l *Loader) generateID(document models.Document) string {

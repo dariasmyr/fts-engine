@@ -1,0 +1,256 @@
+Scelio
+grasshopper egg parasites
+Which genus of wasps attacks the eggs of locusts and grasshoppers?
+Tiny insects used to control crop pests before their hosts hatch
+Pogogyne nudiuscula
+Otay mesa mint
+What is the scientific name of the rare mint from Otay Mesa?
+A flowering herb with a very restricted range near the California and Mexico border
+Muroid molar
+rodent tooth anatomy
+What do the grinding teeth of mice and hamsters have in common?
+Comparing the chewing surfaces of the back teeth in rats, voles and their relatives
+Chilostigma itascae
+headwaters chilostigman caddisfly
+Which family does the headwaters chilostigman belong to?
+An aquatic insect whose scientific name refers to the source of the Mississippi
+Tripneustes gratilla
+Halloween sea urchin
+What other names are used for the collector urchin?
+A spiny marine animal that covers itself with bits of debris from the seabed
+Lactarius sanguifluus
+bloody milk cap fungus
+Which mushroom is known as the bloody milk cap?
+A woodland fungus that releases a dark red liquid when cut
+Aplysina archeri
+stove pipe sponge
+Why is this species of tube sponge named after a stovepipe?
+Long hollow cylinders growing together on a Caribbean reef
+Populus fremontii
+Frémont's cottonwood
+Which poplar grows along streams in the southwestern United States?
+A tree that follows desert waterways and sheds fluffy seeds
+Lagarina Valley
+Adige River Trentino Verona
+Which valley follows the lower mountain course of the Adige?
+The north Italian corridor where a river leaves the Alps on its way to the plains
+Gelila Zakarias
+Lake Tana northwestern island
+What small island lies southwest of the Gorgora peninsula?
+A tiny piece of land in the northwest corner of Ethiopia's largest lake
+Rema Island
+southeastern Lake Tana
+Where in Ethiopia is the island of Rema located?
+An island at the opposite end of the lake from the Gorgora peninsula
+Angura Muhammadpur
+Maodpur village Sylhet
+Which village in Beanibazar is also called Maodpur?
+A settlement in northeastern Bangladesh administered by the Kurarbazar Union Council
+Narangwal
+Ludhiana Grewal clan
+Which village in Punjab is home to many members of the Grewal clan?
+A rural community in northern India closely associated with one Sikh family name
+Gilund
+Rajasthan archaeological village
+Which settlement in Rajsamand district is also an archaeological site?
+A place in western India where people live alongside the remains of an ancient settlement
+Chwele
+Bungoma County agricultural market
+Which town in western Kenya is a trading centre for farm produce?
+A market town where farmers from the Mount Elgon area sell their crops
+Sölllandl
+Tyrol valley Austria
+What geographical region includes the villages around Söll?
+An Alpine valley in western Austria whose name has several German spellings
+Harelle
+Rouen uprising 1382
+Which revolt in Rouen was followed by unrest in Paris?
+Urban resistance in Normandy during the Hundred Years' War that spread to other French cities
+Batavi military unit
+late Roman auxiliary infantry
+When did the Batavi serve in the Roman army?
+Foot soldiers in an elite imperial formation active in the fourth and fifth centuries
+Meeting on Heworth Moor
+York June 1642 assembly
+Where did Charles I gather supporters outside York in 1642?
+A mass gathering on open ground in northern England just before the civil war
+HMS Adamant
+Portland class 50 gun ship
+Which British warship served in both the American and French revolutionary wars?
+A fourth-rate sailing vessel whose career stretched from American independence to the wars against Napoleon
+Academic Legion of Vienna
+student militia Austria 1848
+What role did university students play in the fall of Metternich?
+An armed organization formed on campus during the springtime of the peoples in the Habsburg capital
+Battle of Syracuse 1710
+Jacques Cassard Sicily naval battle
+Why did four French ships sail to Syracuse in November 1710?
+An attempt to rescue a merchant convoy off a Mediterranean port during the War of the Spanish Succession
+Tian Ji
+Qi general Sun Bin
+Who recommended Sun Bin as a strategist to King Wei of Qi?
+A Chinese military leader who helped a talented tactician reach the royal court in the early Warring States period
+Camp Chehalis
+Fort Chehalis river mouth
+Where was the military post known as Fort Chehalis established?
+A frontier garrison near the point where a Washington river flows into Grays Harbor
+CAP theorem
+distributed database consistency availability partition tolerance
+Why can't a distributed store guarantee both consistency and availability during a partition?
+The tradeoff between accepting every request and returning the most recent write when servers lose contact
+Nvidia Optimus
+automatic graphics adapter switching
+How does a laptop choose between integrated and discrete graphics?
+Saving battery power by turning on a more powerful video chip only when an application needs it
+Graph sandwich problem
+subgraph supergraph constraints
+Can a graph in a specified family fit between two given graphs?
+Find a network that includes all compulsory edges and none of the forbidden ones
+Gödel machine
+self improving computer program
+What theoretical machine can rewrite its own code after proving a benefit?
+An artificial agent that reasons about whether changing its own problem solving strategy is worthwhile
+Latin rectangle
+combinatorial array distinct symbols
+How does a Latin rectangle differ from a Latin square?
+Filling a grid with numbers so that no value appears twice in any row or column
+SequenceVariantAnalyzer
+SVA exome annotation software
+Which tool annotates variants found by whole genome sequencing?
+A program for making sense of a list of DNA differences after the sequencing reads have been processed
+Capturx
+digital pen mobile forms
+Which no-code platform works with both digital pens and touch screens?
+Turning handwritten entries on field forms into electronic records without developing a custom app
+Techila Grid
+commercial distributed computing engine
+What was the earlier name of the Techila Distributed Computing Engine?
+Software that lets a company spread demanding calculations across many available computers
+Tomoaki Kato
+pediatric liver intestinal transplantation
+Who directed liver and intestinal transplant surgery at NewYork-Presbyterian for children and adults?
+A surgeon at Columbia known for replacing several organs in a single operation
+Robert J. Desnick
+human genetics personalized medicine
+Which American geneticist worked on pharmacogenetics and gene therapy for inherited diseases?
+A researcher connecting discoveries about genetic variation to treatments tailored to individual patients
+Parinaud's oculoglandular syndrome
+eye inflammation nearby lymph nodes
+Which eye condition named after a French ophthalmologist also affects lymph nodes?
+An illness involving one eye and swollen glands near the ear rather than a disorder of vertical gaze
+Hypophonia
+Parkinson's soft speech
+What is the medical term for speaking unusually quietly?
+Reduced vocal volume caused by poor coordination of the muscles used to produce sound
+Fryns syndrome
+recessive congenital anomaly syndrome
+What inherited syndrome involving multiple birth defects is often fatal in newborns?
+A rare condition passed on by two unaffected carrier parents that can disrupt development of the diaphragm
+Swyer–James syndrome
+small lung recurrent respiratory infections
+Which rare pulmonary disorder can make one lung look smaller than the other?
+A childhood airway injury that may later appear as an unusually transparent lung on a chest radiograph
+Rocio viral encephalitis
+São Paulo flavivirus 1975
+Where was the first epidemic of Rocio encephalitis observed?
+An outbreak of mosquito-borne brain inflammation in southeastern Brazil in the mid-seventies
+The Incidental Economist
+Austin Frakt health policy blog
+Which health economics blog was founded in 2009 by Austin Frakt?
+An online publication that examines how evidence and economic incentives shape medical care
+The True-Born Englishman
+Daniel Defoe satire 1701
+Which poem defended William III against attacks on his foreign origins?
+A bestselling verse attack on the idea of pure English ancestry written in support of a Dutch-born king
+The Gardens of Light
+Amin Maalouf novel Mani
+Which novel tells the story of the founder of Manichaeism?
+A French-language historical narrative about a religious thinker from ancient Persia published in 1991
+Mysterious Galaxy
+San Diego genre bookstore
+Where can I find an independent bookshop in San Diego specializing in fantasy and mystery?
+A Southern California bookseller founded in 1993 for readers of horror, speculative fiction and detective stories
+Theater of War documentary
+John Walter Brecht rehearsals
+Which 2008 documentary explores Bertolt Brecht through rehearsals for a play?
+A nonfiction film that uses actors preparing a stage production to examine politics and armed conflict
+Une Visite
+François Truffaut first short
+How old was Truffaut when he made his first short film?
+An early experiment behind the camera by a young French critic before he became a New Wave director
+Río Ancho
+flamenco guitar gypsy jazz
+Which Spanish guitar piece blends flamenco with jazz influences?
+An instrumental composition whose Spanish title means wide river and whose style crosses two guitar traditions
+The Arcadian Singers
+Oxford student chamber choir
+Which student-run choir in Oxford started as a madrigal group in 1976?
+An independent vocal ensemble run by university students that expanded beyond Renaissance part songs
+Liquid Love by Shy Child
+New York synthpop duo fourth album
+What was the fourth studio record released by Shy Child?
+A two-person electronic pop act from New York released a record with a title suggesting affection in fluid form
+Hadleigh Railway
+Suffolk branch Bentley Junction
+How was Hadleigh connected to the main railway network?
+A single track spur linking a market town in eastern England to a junction on the main line
+Chambers Crossing Halt
+Honeybourne Line timber platform
+Which railway halt stood two miles southwest of Stratford-upon-Avon?
+A small wooden stopping place on the former route from Shakespeare's home town to Cheltenham
+Escondido Subdivision
+Oceanside California branch line
+Which rail line links Oceanside to Escondido?
+A train route heading inland from the Pacific coast through northern San Diego County
+Taimushan railway station
+Fuding Ningde Fujian trains
+Where is the station serving Mount Taimu on the Wenzhou–Fuzhou railway?
+A passenger stop in southeastern China named after a mountain near the border with Zhejiang
+Martinsilta
+Turku Aura River beam bridge
+What kind of bridge is St. Martin's Bridge in Turku?
+A Finnish river crossing whose local name combines a saint's name with the word for bridge
+Fen Causeway
+Cambridge road 1920s
+Why was a new link road built across the fen in Cambridge?
+A route across low ground intended to relieve pressure on the streets of an English university city between the world wars
+Hays Field
+former airport Ellis County Kansas
+Which airfield east of Hays closed soon after World War II?
+Land once used for aircraft in a Kansas town that has since been absorbed into the built-up area
+Monticello Field
+Big Lake Township military airfield
+Which former airport was located northeast of Monticello in Minnesota?
+An inactive aviation site in the American Midwest that served both civilian and military purposes
+Darryl Neighbour
+Canadian wheelchair curling third
+Who played third for Canada at the 2009 wheelchair curling world championships?
+A Canadian gold medal winner selected for the same team position at the following winter Paralympic Games
+Jim Laughead
+posed sports photography
+Which photographer taught athletes to look as if they were moving while standing still?
+The origin of publicity pictures that imitate the decisive moment of a game without being taken during play
+Frankfurt Galaxy 2000 season
+NFL Europe Dick Curl Waldstadion
+Who coached the Frankfurt Galaxy in their eighth season?
+An American football franchise based in Germany playing home games under a third-year head coach at the turn of the millennium
+South Wales Scorpions 2010
+Welsh rugby league debut season
+When did the South Wales Scorpions start playing professional rugby league?
+A newly formed Welsh club entering professional competition the year after its creation in 2009
+Sergio Riva
+Italian two-man bobsleigh Vancouver
+Which Italian bobsledder placed seventeenth in the two-man event at the 2010 Winter Olympics?
+A sliding sport competitor from Italy born in 1983 who raced in a pair in Canada
+Anthony Ryan bobsleigh
+Australian bobsledder 2010 Olympics
+Who finished twenty-second for Australia in the two-man bobsleigh in Vancouver?
+An Australian winter athlete born in 1980 who began competing a year before his Olympic appearance in Canada
+Tobacco Bowl
+Richmond Virginia college football
+Which college football bowl was played during the regular season rather than after it?
+A neutral-site game for regional university teams that took place in Virginia from 1949 to 1982
+Silverstone Britcar 24-Hour
+British endurance sports car race
+Which circuit hosted the annual Britcar 24-hour race?
+A day and night competition for sports cars at an English motor racing venue that ran until 2018

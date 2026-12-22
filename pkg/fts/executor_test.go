@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 )
 
 type execPrefixPositionalMemoryIndex struct {
@@ -47,11 +49,11 @@ func buildExecService(t *testing.T) *Service {
 		"doc-d": {"title": "mars rover", "body": "james likes mars exploration"},
 	}
 	for id, fields := range seed {
-		docFields := make(map[string]Field, len(fields))
+		docFields := make(map[string]document.FieldData, len(fields))
 		for name, value := range fields {
-			docFields[name] = Field{Value: value}
+			docFields[name] = document.FieldData{Text: value}
 		}
-		if err := svc.Index(ctx, Document{ID: DocID(id), Fields: docFields}); err != nil {
+		if err := svc.Index(ctx, document.Document{ID: document.ID(id), Fields: docFields}); err != nil {
 			t.Fatalf("Index(%s) error = %v", id, err)
 		}
 	}
@@ -101,7 +103,7 @@ func TestSearchAPIPrefixQuery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Search() error = %v", err)
 	}
-	ids := make(map[DocID]bool, len(res.Results))
+	ids := make(map[document.ID]bool, len(res.Results))
 	for _, r := range res.Results {
 		ids[r.ID] = true
 	}
@@ -137,7 +139,7 @@ func TestSearchAPIBooleanMustNotExcludes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Search() error = %v", err)
 	}
-	ids := make(map[DocID]bool, len(res.Results))
+	ids := make(map[document.ID]bool, len(res.Results))
 	for _, r := range res.Results {
 		ids[r.ID] = true
 	}

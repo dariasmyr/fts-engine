@@ -1,478 +1,252 @@
-# benchmarks
+# Benchmarks
 
-Cross-engine benchmark suite for `fts-engine`, `bleve`, and `bluge`.
+Run from **`benchmarks/`** on Linux or macOS with Go 1.25+ unless marked
+**repository root**. Use `-h` on each command for the full flag list.
 
-This module is the repository benchmark layer under `benchmarks/`.
+| What to measure | Entry point | Model server |
+|---|---|---|
+| Lexical throughput and relevance across engines | [Quick start](#quick-start) | No |
+| HNSW vs exhaustive cosine search | [Vector search](#cosine-vector-search) | No |
+| Changes to engine internals | [Core benchmarks](#core-search-benchmarks) | No |
+| Wikipedia indexing, commits and text search | [Live indexing](#live-indexing-and-search) | Semantic modes |
+| Embedding speed and top-k agreement | [Slot sweep](#configuration-sweep) | Started by the sweep |
+| Document recall, latency and allocation | [Offline search](#run-search-benchmarks) | Only to generate the dataset |
 
-It is intended to run inside the repository root workspace defined by `../go.work`. Its `go.mod` also keeps a local `replace ../` fallback so module-local commands keep resolving the root library module.
+## Quick start
 
-Current default baseline:
+Compare `fts-engine`, Bleve and Bluge on deterministic synthetic data:
 
-- `-concurrency=1`
-- `fts-engine -persist=snapshot`
-
-## What It Can Run
-
-Datasets:
-
-- `synthetic`: deterministic synthetic corpus
-- `msmarco`: natural-language quality benchmark
-- `wiki-typed`: real-data typed query benchmark
-
-Engines:
-
-- `fts-engine`
-- `bleve`
-- `bluge`
-- `mock`: internal-only, useful only for harness bring-up
-
-Output:
-
-- plain-text summary table
-- JSON report via `-out`
-
-`results/` contains local benchmark artifacts and is ignored by git. Keep
-summaries in documentation or PR descriptions; attach raw output separately as
-a review or CI artifact when needed.
-
-## Candidate Traversal Regression Runs
-
-Use the reusable runner to capture comparable snapshots before and after future
-posting-traversal or candidate-filtering optimizations:
-
-```bash
-benchmarks/scripts/run-candidate-traversal.sh <snapshot-label>
+```sh
+mkdir -p results/local
+go run ./cmd/bench -engines=fts-engine,bleve,bluge \
+  -dataset=synthetic -synth-docs=5000 -synth-queries=500 \
+  -concurrency=1 -persist=snapshot -k=10 -out=results/local/synthetic.json
 ```
 
-The script sequentially runs end-to-end Service, prepared Service, candidate
-preparation, direct posting AND, and FTSE/FPR1 control benchmarks. It stores raw
-Go benchmark output and environment metadata under:
+For a larger baseline use 100,000 documents and 2,000 queries. Keep the
+dataset, query count, concurrency, warmup and persistence fixed across runs.
+`-out` writes JSON in addition to the summary table.
 
-```text
-benchmarks/results/<snapshot-label>/
+### MS MARCO
+
+For natural-language relevance, fetch `collection.tsv`, `queries.dev.small.tsv`
+and `qrels.dev.small.tsv` or point `-msmarco-dir` to an existing copy:
+
+```sh
+./scripts/fetch-msmarco.sh ./data/msmarco
+go run ./cmd/bench -engines=fts-engine,bleve,bluge \
+  -dataset=msmarco -msmarco-dir=./data/msmarco \
+  -max-docs=100000 -max-queries=2000 -concurrency=1 -k=10
 ```
 
-For example:
+### Wikipedia typed queries
 
-```bash
-benchmarks/scripts/run-candidate-traversal.sh before-next-optimization
-benchmarks/scripts/run-candidate-traversal.sh after-next-optimization
+Use a **pages/articles** XML dump, plain, gzip or bzip2. The benchmark caches
+parsed documents, generated queries and exact relevance judgments. These
+measure agreement with the benchmark's query semantics, not human relevance.
+
+```sh
+mkdir -p data/wiki
+curl -fL https://dumps.wikimedia.org/simplewiki/latest/simplewiki-latest-pages-articles.xml.bz2 \
+  -o data/wiki/simplewiki-latest-pages-articles.xml.bz2
+go run ./cmd/bench -engines=fts-engine,bleve,bluge -dataset=wiki-typed \
+  -wiki-dump=data/wiki/simplewiki-latest-pages-articles.xml.bz2 \
+  -wiki-cache-dir=data/wiki/wiki-typed-cache -max-docs=50000 \
+  -typed-queries=200 -query-types=term,and-hh,and-hl,and-hr,or-hh,phrase,prefix \
+  -concurrency=1 -k=10
 ```
 
-The default settings are `-benchtime=200ms -count=6`. They can be overridden
-without editing the script:
+`and-hr` intersects a frequent term with a rare one (document frequency ≥ 2).
+Use `-query-types=and-hr -rare-pool=5000 -query-repeats=500` to isolate it.
+Each engine builds once per run, so build metrics are shared by all query classes.
 
-```bash
-BENCHTIME=500ms COUNT=10 \
-  benchmarks/scripts/run-candidate-traversal.sh longer-validation
+### Lexical settings and metrics
+
+These options affect only `fts-engine`:
+
+| Flag | Choices |
+|---|---|
+| `-index` | `slicedradix`, `hamt`, `flat` |
+| `-scorer` | `none`, `bm25`, `tfidf` |
+| `-lang` | `none`, `en`, `ru`, `multi`, `observability` (technical identifiers) |
+| `-filter` | `none`, `bloom`, `cuckoo`, `ribbon` |
+| `-persist` | `snapshot` (default), `segment`, `none` (RAM only) |
+
+Compare build time, docs/s, disk size, p50/p95/p99, QPS, Recall@k, nDCG@k
+and MRR. `HEAP(MB)` and `HEAP_OBJS` are retained Go heap deltas after GC,
+from before opening the engine to after commit and before warmup. They exclude
+build peaks, mmap, native memory and filesystem cache. For memory comparisons
+run each variant in a separate process.
+
+```sh
+MSMARCO_DIR=./data/msmarco ./scripts/run-suite.sh
+go run ./cmd/aggregate results/full
 ```
 
-Use identical settings for before/after snapshots and do not run them in
-parallel. The generated `benchmarks/results/` directory is local-only and must
-not be committed.
+## Cosine vector search
 
-## Quick Start
+Compare HNSW against exhaustive Float32 cosine search on held-out queries:
 
-Recommended synthetic baseline (heavier comparison run):
-
-```bash
-(cd benchmarks && go run ./cmd/bench \
-  -engines=fts-engine,bleve,bluge \
-  -dataset=synthetic \
-  -synth-docs=100000 \
-  -synth-queries=2000 \
-  -concurrency=1 \
-  -persist=snapshot \
-  -out=./results/local/synthetic-baseline.json \
-  -k=10)
+```sh
+go run ./cmd/vector-search -datasets=clustered \
+  -dimensions=32 -vectors=1000 -queries=20 -k=10 \
+  -max-neighbors=8 -ef-construction=64 -ef-search=32,64 -build-seeds=1
 ```
 
-MS MARCO run:
+## Core search benchmarks
 
-```bash
-(cd benchmarks && go run ./cmd/bench \
-  -engines=fts-engine,bleve,bluge \
-  -dataset=msmarco \
-  -msmarco-dir=./data/msmarco \
-  -max-docs=100000 \
-  -max-queries=2000 \
-  -concurrency=1 \
-  -persist=snapshot \
-  -out=./results/local/msmarco.json \
-  -k=10)
+From the **repository root**, compare in-memory fixtures without a dump.
+Use `-suite=all` to include vector access, distance and workspace reuse.
+
+```sh
+go run ./tools/bench -suite=lexical,semantic -label=before
+# Repeat after the change with identical settings:
+go run ./tools/bench -suite=lexical,semantic -label=after
 ```
 
-Wiki typed run:
+Each run creates `build/bench/<label>/` with raw `go test -benchmem` output
+and `environment.txt`. Existing directories are never overwritten.
+Defaults: `-benchtime=200ms -count=6`. Use `-benchtime=1x -count=1` for smoke tests.
 
-```bash
-(cd benchmarks && go run ./cmd/bench \
-  -engines=fts-engine,bleve,bluge \
-  -dataset=wiki-typed \
-  -wiki-dump=./data/wiki/simplewiki-latest-pages-articles.xml.bz2 \
-  -wiki-cache-dir=./data/wiki/wiki-typed-cache \
-  -max-docs=50000 \
-  -typed-queries=200 \
-  -query-types=term,and-hh,and-hl,and-hr,or-hh,phrase,prefix \
-  -concurrency=1 \
-  -persist=snapshot \
-  -out=./results/local/wiki-typed.json \
-  -k=10)
+## Semantic document search
+
+For online runs, [start llama-server](../integrations/llamacpp/README.md#run)
+and use a Wikipedia **Abstracts** `.xml.gz` shard. The following examples
+share these variables from `benchmarks/`:
+
+```sh
+WIKI="$PWD/../demo/data/enwiki-latest-abstract1.xml.gz"
+QUERIES="$PWD/internal/semanticbench/testdata/wiki-queries-v1.txt"
+DATA="$PWD/data/semantic/wiki-25k"
+ART="$PWD/work/semantic/wiki-25k-f32-1seg"
 ```
 
-Write JSON output:
+`semantic-live` and `semantic-dataset` use `-llama-url=http://127.0.0.1:8080`
+by default. Set `-llama-revision` for an alias without a digest. Optional checks:
+`-model=bge-m3 -dimensions=1024 -context-tokens=4096`. Set `-document-prefix`
+and `-query-prefix` if required. Keep weights and alias fixed throughout.
 
-```bash
-(cd benchmarks && go run ./cmd/bench \
-  -engines=fts-engine,bleve,bluge \
-  -dataset=synthetic \
-  -out=./results/local/synth.json)
+### Live indexing and search
+
+```sh
+run=$(mktemp -d)
+go run ./cmd/semantic-live -mode=lexical -wiki="$WIKI" -limit=32
+go run ./cmd/semantic-live -mode=both -wiki="$WIKI" -queries="$QUERIES" \
+  -workers=2 -document-batch=32 -embed-batch=32 -limit=4096 -batch=2048 \
+  -store="$run/store"
 ```
 
-## Supported Modes
+`lexical` builds an in-memory title/abstract index without a model.
+`semantic` (default) and `both` use the server. Omit `-queries` for indexing
+only or `-store` for RAM. Store and profile directories must be new.
 
-### `synthetic`
+- `-workers` controls concurrency; use 1 for reproducible ingestion order.
+  `-document-batch` groups documents per worker; `-embed-batch` limits texts
+  per request after splitting (0 means one document per call).
+- `-limit=0 -batch=25000` indexes the full shard with 25k-document commits.
+  Each commit adds a segment. Account for the segment limit (default 16).
+  `-int8` changes the in-memory representation used during construction.
+- `-compact=policy -merge-segments=12 -stale-rows=5000 -max-rebuild-rows=50000`
+  selects one [policy pass](../demo/README.md#semantic-compaction).
+  `-retain=N` enables final pruning after verification. `-profiles` writes
+  `cpu.pprof`, `heap.pprof` and `allocs.pprof` around compaction.
 
-Use when you want:
+Check exit status and `Errors` first. JSON durations are nanoseconds, sizes
+are bytes. `BatchTime` covers preparation, embedding and staging. `CommitTime`
+includes durable publication. `IndexTime` includes intermediate pruning.
+`DocumentEmbed` and `QueryEmbed` report calls, texts, bytes and latency.
+Calls overlap across workers: do not sum them to estimate wall time.
+`SearchTime` includes query embedding. For isolated search use `BenchmarkSearch`.
 
-- deterministic runs
-- fast smoke tests
-- throughput/latency comparison without external data
+### Configuration sweep
 
-Required flags:
+Freeze a small reference once, optionally with a serial server
+(`--parallel 1 --ctx-size 4096`). Use the same GGUF, input files and prefixes.
+The sweep starts a temporary server for each trailing slot count on a free port.
+`-context` is per sequence; the command multiplies it by the slot count.
 
-- `-dataset=synthetic`
-
-Useful flags:
-
-- `-synth-docs`
-- `-synth-queries`
-- `-words-per-doc`
-- `-words-per-query`
-- `-vocab-size`
-- `-zipf-s`
-
-### `msmarco`
-
-Use when you want:
-
-- realistic natural-language queries
-- shared quality metrics across engines
-
-Required flags:
-
-- `-dataset=msmarco`
-- `-msmarco-dir=/path/to/msmarco`
-
-Useful flags:
-
-- `-max-docs`
-- `-max-queries`
-- `-k`
-
-Expected files inside `-msmarco-dir`:
-
-- `collection.tsv`
-- `queries.dev.small.tsv`
-- `qrels.dev.small.tsv`
-
-### `wiki-typed`
-
-Use when you want:
-
-- typed query classes on real data
-- separate results for `term`, `and-hh`, `and-hl`, `and-hr`, `or-hh`, `phrase`, `prefix`
-- benchmark-side exact semantics with generated qrels
-
-`and-hr` intersects one high-DF term with one term from the rare tail. The rare
-pool excludes one-off terms (`DF < 2`) and defaults to the last 5000 eligible
-terms, producing strongly skewed posting-list sizes.
-
-Required flags:
-
-- `-dataset=wiki-typed`
-- `-wiki-dump=/path/to/wiki.xml|wiki.xml.gz|wiki.xml.bz2`
-
-Download the Simple English Wikipedia dump used by the examples:
-
-```bash
-mkdir -p benchmarks/data/wiki
-curl -fL \
-  https://dumps.wikimedia.org/simplewiki/latest/simplewiki-latest-pages-articles.xml.bz2 \
-  -o benchmarks/data/wiki/simplewiki-latest-pages-articles.xml.bz2
+```sh
+REF="$PWD/work/embedding-reference"
+GGUF=/path/to/bge-m3.gguf
+go run ./cmd/semantic-dataset -wiki="$WIKI" -queries="$QUERIES" \
+  -limit=768 -depth=10 -dataset="$REF"
+go run ./cmd/semantic-sweep -gguf="$GGUF" -port=8081 -context=4096 -ubatch=4096 \
+  -reference="$REF" -wiki="$WIKI" -queries="$QUERIES" \
+  -workers=2 -embed-batch=32 -count=3 4 8 16 24 32 64
 ```
 
-`benchmarks/data/` is ignored by git, so fresh checkouts need to download the dump locally before running `wiki-typed`.
+Pass `-server=/path/to/llama-server` if needed. Each JSON record reports
+encoding throughput, minimum cosine, first-result matches (out of `Queries`)
+and top-k overlap (out of `Queries*K`). This measures agreement before HNSW,
+not absolute relevance. Both vector sets must fit in memory.
 
-Useful flags:
+### Generate a dataset
 
-- `-wiki-cache-dir`
-- `-max-docs`
-- `-typed-queries`
-- `-query-types=term,and-hh,and-hl,and-hr,or-hh,phrase,prefix`
-- `-high-skip-top`
-- `-high-pool`
-- `-low-pool`
-- `-rare-pool`
-- `-prefix-min-expand`
-- `-prefix-max-expand`
+For offline comparisons generate the vectors and exact top 100 documents
+for each of the [256 queries](internal/semanticbench/testdata/wiki-queries-v1.txt)
+once. Use a new destination. Keep the dataset hash fixed across variants.
 
-Run only the high/rare intersection workload and repeat the measured query set
-for a more stable latency sample:
-
-```bash
-(cd benchmarks && go run ./cmd/bench \
-  -engines=fts-engine \
-  -dataset=wiki-typed \
-  -wiki-dump=./data/wiki/simplewiki-latest-pages-articles.xml.bz2 \
-  -wiki-cache-dir=./data/wiki/wiki-typed-cache \
-  -max-docs=50000 \
-  -typed-queries=200 \
-  -query-types=and-hr \
-  -rare-pool=5000 \
-  -query-repeats=500 \
-  -concurrency=1 \
-  -persist=snapshot \
-  -out=./results/local/wiki-and-hr.json \
-  -k=10)
+```sh
+go run ./cmd/semantic-dataset -wiki="$WIKI" -queries="$QUERIES" \
+  -dataset="$DATA" -limit=25000 -depth=100
 ```
 
-Important notes:
+For a smoke test use `-limit=32 -depth=20`. If you already have `dataset.json`
+or a prepared `artifact.json`, the remaining steps need no model or dump.
 
-- parsed docs, generated queries, and generated qrels are cached
-- cache files are split into:
-  - `*.docs.json`
-  - `*.queries.json`
-  - `*.qrels.json`
-  - `*.manifest.json`
-- the benchmark builds each engine index once per run, then executes all query classes on that ready index
-- `BUILD(s)`, `docs/s`, `INDEX(MB)`, `HEAP(MB)`, and `HEAP_OBJS` are therefore shared across query classes for the same engine in the same run
+### Prepare an index
 
-## Common Flags
+For repeated runs build once into a new directory, then verify the artifact:
 
-Available for all dataset modes:
-
-- `-engines=fts-engine,bleve,bluge`
-- `-dataset=synthetic|msmarco|wiki-typed`
-- `-k=10`
-- `-out=./results/run.json`
-- `-work=./work`
-- `-batch=1000`
-- `-warmup=0.10`
-- `-concurrency=1`
-- `-query-repeats=1`
-- `-seed=0xC0FFEE`
-
-What they mean:
-
-- `-engines`: engines to compare
-- `-dataset`: corpus mode
-- `-k`: top-k used for quality metrics
-- `-out`: optional JSON output path
-- `-work`: engine work directory
-- `-batch`: indexing batch size
-- `-warmup`: fraction of queries used only for warmup
-- `-concurrency`: parallel search workers
-- `-query-repeats`: repetitions of the measured query set; quality is scored once
-- `-seed`: deterministic shuffle and sampling seed
-
-## `fts-engine` Flags
-
-These matter only for `fts-engine` runs:
-
-- `-index=slicedradix|hamt|flat`
-- `-scorer=none|bm25|tfidf`
-- `-lang=none|en|ru|multi|observability`
-- `-filter=none|bloom|cuckoo|ribbon`
-- `-persist=none|snapshot|segment`
-- `-diagnostics`
-
-Default `fts-engine` persistence in this suite is `snapshot`.
-
-Despite its historical name, `-lang` selects the `fts-engine` analysis preset.
-The `observability` value uses `textproc.ObservabilityPipeline()` and is intended
-for technical identifiers. It affects only `fts-engine`; the Bleve and Bluge
-adapters retain their own analyzers.
-
-Examples:
-
-Run `fts-engine` on `hamt`:
-
-```bash
-(cd benchmarks && go run ./cmd/bench \
-  -engines=fts-engine \
-  -dataset=msmarco \
-  -msmarco-dir=./data/msmarco \
-  -out=./results/local/fts-hamt-msmarco.json \
-  -index=hamt)
+```sh
+go run -buildvcs=true ./cmd/semantic-prepare -dataset="$DATA" -out="$ART" \
+  -segments=1 -build-repr=float32 -m=16 -ef-construction=128 -seed=0
+go test ./internal/semanticbench -run '^TestArtifact$' -count=1 -v -args -artifact="$ART"
 ```
 
-Run the flat index with observability analysis:
+### Run search benchmarks
 
-```bash
-(cd benchmarks && go run ./cmd/bench \
-  -engines=fts-engine \
-  -dataset=synthetic \
-  -synth-docs=5000 \
-  -synth-queries=500 \
-  -index=flat \
-  -lang=observability \
-  -persist=segment)
+Use **absolute paths** because Go runs tests from the package directory.
+For a one-off temporary build replace `-artifact="$ART"` with
+`-dataset="$DATA" -segments=1 -build-repr=float32`. Choose only one source.
+
+```sh
+go test ./internal/semanticbench -run '^TestRecall$' -count=1 -cpu=1 -timeout=45m -v -args \
+  -artifact="$ART" -load-repr=float32 -max-results=20 -ef-search=96 -visit-limit=1000000
+go test ./internal/semanticbench -run '^$' -bench '^BenchmarkSearch$' -benchmem \
+  -benchtime=2560x -count=10 -cpu=1 -timeout=45m -args \
+  -artifact="$ART" -load-repr=float32 -max-results=20 -ef-search=96 -visit-limit=1000000
 ```
 
-The synthetic corpus is useful as a functional and performance smoke test, but
-it is not a representative logs/traces corpus. Keep index, analysis preset, and
-dataset independently configurable for controlled comparisons.
+- `-build-repr` selects graph construction; `-load-repr` selects Float32
+  or Int8 scoring on the same graph. `-ef-search` applies per query vector
+  and segment; `-visit-limit` applies across the request.
+- `TestRecall` reports Recall@K, warm latency, counters and a result hash.
+  K is `-max-results` and cannot exceed `-depth`. Missing hits count as misses.
+  A passing test does not enforce a minimum recall. Add `-raw-queries` for details.
+- `BenchmarkSearch` excludes preparation and warmup. `2560x` makes ten passes
+  over 256 queries per sample. Compare `ns/op`, `B/op` and `allocs/op`.
 
-Measure persisted `snapshot` output:
+### Build and storage benchmarks
 
-```bash
-(cd benchmarks && go run ./cmd/bench \
-  -engines=fts-engine \
-  -dataset=wiki-typed \
-  -wiki-dump=./data/wiki/simplewiki-latest-pages-articles.xml.bz2 \
-  -out=./results/local/fts-snapshot.json \
-  -persist=snapshot)
+Measure construction from prepared vectors:
+
+```sh
+go test ./internal/semanticbench -run '^$' -bench '^BenchmarkBuild$' \
+  -benchmem -benchtime=1x -cpu=1 -timeout=45m -args \
+  -dataset="$DATA" -segments=1 -build-repr=float32
 ```
 
-Disable persistence for pure in-memory `fts-engine` runs:
+From the **repository root**, measure [store operations](../pkg/semantic/index/corpus_bench_test.go)
+using the absolute path to the artifact's `store/`:
 
-```bash
-(cd benchmarks && go run ./cmd/bench \
-  -engines=fts-engine \
-  -dataset=synthetic \
-  -synth-docs=100000 \
-  -synth-queries=2000 \
-  -out=./results/local/fts-inmemory.json \
-  -persist=none)
+```sh
+FTS_PERSISTENCE_BENCH_ROOT="$ART/store" \
+  go test ./pkg/semantic/index -run '^$' -bench '^BenchmarkPersistenceCorpus$' \
+  -benchmem -benchtime=1x -cpu=1 -timeout=45m
 ```
 
-Enable diagnostics:
-
-```bash
-(cd benchmarks && go run ./cmd/bench \
-  -engines=fts-engine \
-  -dataset=wiki-typed \
-  -wiki-dump=./data/wiki/simplewiki-latest-pages-articles.xml.bz2 \
-  -out=./results/local/fts-diagnostics.json \
-  -diagnostics)
-```
-
-## Runtime Flow
-
-### `synthetic`
-
-1. Generate synthetic docs and queries.
-2. Build each engine index.
-3. Force GC and measure retained heap before queries.
-4. Run warmup queries.
-5. Run measured queries.
-6. Print table and optionally write JSON.
-
-### `msmarco`
-
-1. Load `collection.tsv`, queries, and qrels.
-2. Apply caps from `-max-docs` and `-max-queries`.
-3. Build each engine index.
-4. Force GC and measure retained heap before queries.
-5. Run warmup queries.
-6. Run measured queries.
-7. Print table and optionally write JSON.
-
-### `wiki-typed`
-
-1. Load docs from wiki dump or `*.docs.json` cache.
-2. Load typed workload from `*.queries.json` + `*.qrels.json`, or regenerate it.
-3. Refresh `*.manifest.json`.
-4. Build each engine index once.
-5. Force GC and measure retained heap before queries.
-6. Run each query class separately on the same ready index.
-7. Print grouped table and optionally write JSON.
-
-Expected progress logs look like:
-
-```text
-bench: loading dataset=wiki-typed
-wiki-typed: docs cache hit file=...
-wiki-typed: queries cache hit file=...
-wiki-typed: qrels cache hit file=...
-wiki-typed: manifest ready file=...
-bench: preparing engine=fts-engine
-bench: engine=fts-engine index ready build_ms=... index_bytes=...
-bench: running engine=fts-engine query_class=term docs=... queries=...
-```
-
-## Output Semantics
-
-Main table columns:
-
-- `BUILD(s)`: index build duration
-- `docs/s`: indexing throughput
-- `INDEX(MB)`: on-disk index size reported by the adapter
-- `HEAP(MB)`: post-GC retained Go heap delta after index build and commit
-- `HEAP_OBJS`: post-GC retained Go heap object-count delta
-- `p50/p95/p99`: search latency percentiles
-- `QPS`: measured search throughput
-- `Recall@k`, `nDCG@k`, `MRR`: quality metrics
-
-Heap values are measured against a post-GC baseline taken immediately before
-the engine opens. They describe the ready index before warmup/search and are
-retained-memory metrics, not build-time peaks. They exclude mmap, native memory,
-RSS, and filesystem cache. Run index variants in separate processes for the
-most reliable comparison.
-
-For `wiki-typed`:
-
-- quality metrics come from benchmark-side exact semantics over the corpus
-- they are not human relevance labels like MS MARCO qrels
-
-## Practical Defaults
-
-If you do not pass overrides, this suite currently assumes:
-
-- `-concurrency=1`
-- `-warmup=0.10`
-- `-batch=1000`
-- `-k=10`
-- `fts-engine -persist=snapshot`
-
-Recommended starting points:
-
-- smoke check: `synthetic`, `5000 docs`, `500 queries`
-- realistic synthetic baseline: `100000 docs`, `2000 queries`
-- MS MARCO baseline: `100000 docs`, `2000 queries`
-- wiki-typed baseline: `50000 docs`, `200 queries per class`
-
-## Automation
-
-Fetch MS MARCO files:
-
-```bash
-./benchmarks/scripts/fetch-msmarco.sh ./benchmarks/data/msmarco
-```
-
-Run the built-in suite script:
-
-```bash
-MSMARCO_DIR=./data/msmarco ./benchmarks/scripts/run-suite.sh
-```
-
-`run-suite.sh` runs benchmark commands from the `benchmarks/` module, so
-`MSMARCO_DIR=./data/msmarco` points at `./benchmarks/data/msmarco` when the script
-is launched from the repository root.
-
-Aggregate JSON shards:
-
-```bash
-(cd benchmarks && go run ./cmd/aggregate results/full)
-```
-
-## Notes From Current Package Review
-
-Nothing obviously dead or broken stands out in the current `benchmarks/` code after the recent refactors.
-
-Two things are still intentionally kept even though they are not core user-facing paths:
-
-- `adapters/mock`: useful for harness bring-up and tests
-- `cmd/aggregate` legacy JSON-array fallback: harmless compatibility layer for older shards
-
-If you want, those can be removed later as a separate cleanup pass, but they are not urgent.
+`heap-live-B` is live Go heap after GC; `B/op` is cumulative allocation.
+Measure peak RSS in separate processes with `/usr/bin/time -v` on Linux
+(KiB) or `/usr/bin/time -l` on macOS (bytes). Mutations use private copies.
+Use a multi-segment artifact for `Compact`.

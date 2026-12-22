@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/ftse"
 	"github.com/dariasmyr/fts-engine/v2/pkg/posting"
 )
@@ -176,9 +178,9 @@ func benchmarkServiceCandidateSelectivity(b *testing.B, prepared bool) {
 	common := make([]Posting, documentCount)
 	half := make([]Posting, documentCount/2)
 	rare := make([]Posting, documentCount/100)
-	ids := make([]DocID, documentCount)
+	ids := make([]document.ID, documentCount)
 	for i := range documentCount {
-		ids[i] = DocID(fmt.Sprintf("doc-%05d", i))
+		ids[i] = document.ID(fmt.Sprintf("doc-%05d", i))
 		common[i] = Posting{Ord: DocOrd(i), Count: uint32(i%3 + 1)}
 		if i%2 == 0 {
 			half[i/2] = Posting{Ord: DocOrd(i), Count: 1}
@@ -248,7 +250,7 @@ func benchmarkServiceCandidateSelectivity(b *testing.B, prepared bool) {
 		{name: "count=5000_distribution=even", ords: evenlySpacedBenchmarkOrds(documentCount, 5_000)},
 	}
 	for _, candidates := range candidateCases {
-		candidateIDs := make([]DocID, len(candidates.ords))
+		candidateIDs := make([]document.ID, len(candidates.ords))
 		for i, ord := range candidates.ords {
 			candidateIDs[i] = ids[ord]
 		}
@@ -296,13 +298,13 @@ func benchmarkServiceCandidateSelectivity(b *testing.B, prepared bool) {
 
 func BenchmarkCandidateSetPreparation(b *testing.B) {
 	const documentCount = 10_000
-	ids := make([]DocID, documentCount)
+	ids := make([]document.ID, documentCount)
 	for i := range ids {
-		ids[i] = DocID(fmt.Sprintf("doc-%05d", i))
+		ids[i] = document.ID(fmt.Sprintf("doc-%05d", i))
 	}
 	service := New(newMemoryIndex(), WordKeys, WithDocRegistrySnapshot(ids))
 	for _, count := range []int{4, 100, 1_000, 5_000} {
-		candidateIDs := make([]DocID, count)
+		candidateIDs := make([]document.ID, count)
 		for i, ord := range evenlySpacedBenchmarkOrds(documentCount, count) {
 			candidateIDs[i] = ids[ord]
 		}
@@ -335,7 +337,7 @@ func benchmarkFastMust(start uint32, size int, step uint32) fastMust {
 		docs[i] = Posting{Ord: DocOrd(ord), Count: 1}
 	}
 	return fastMust{
-		expansions: []termExpansion{{field: DefaultField, docs: docs}},
+		expansions: []termExpansion{{field: document.DefaultField, docs: docs}},
 		totalDocs:  len(docs),
 	}
 }

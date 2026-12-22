@@ -1,50 +1,37 @@
 # Fast Turtle Search Engine
 
-Reusable full-text search library for Go.
+Full-text and semantic search for Go 1.25+. Use either engine independently
+or share document IDs across both. The library runs in-process. Only text-to-vector
+encoding needs an embedding model; you can also supply precomputed vectors.
 
-It provides:
+| I want to… | Start here |
+|---|---|
+| Search by keyword, phrase, prefix or field | [Lexical search](#lexical-search) |
+| Search documents by meaning | [Semantic search](#semantic-search) |
+| Find nearest vectors without grouping by document | [HNSW example](examples/client-library/vector/nearest-neighbors/main.go) |
+| Try the terminal UI or index Wikipedia | [Demo](demo/README.md) · [Full Wikipedia shard with 25k checkpoints](demo/README.md#full-wikipedia-shard-with-25k-checkpoints) |
+| Connect a local embedding model | [llama.cpp adapter](integrations/llamacpp/README.md) |
+| Measure speed, memory or recall | [Benchmarks](benchmarks/README.md) |
 
-- mutable in-memory search via `pkg/fts`
-- built-in indexes in `pkg/index/slicedradix`, `pkg/index/hamt`, and `pkg/index/flat`
-- query-string, phrase, boolean, field-scoped, and prefix search
-- optional pipelines, stemming, and language presets via `pkg/textproc` and `pkg/ftspreset`
-- mutable snapshots and sealed read-only segments via `pkg/ftspersist`
-- per-request diagnostics and aggregated search stats via `pkg/ftsstats`
+## Quickstart
 
-## Public API Surface
+From the repository root, run either example without a server or dataset:
 
-For external integrations, prefer these public packages:
+```sh
+go run ./examples/client-library/lexical/keyword-search
+go run ./examples/client-library/semantic/search-precomputed-embeddings
+```
 
-- `pkg/fts` - core engine, document model, query API
-- `pkg/index/slicedradix` - exact, positional, and prefix index
-- `pkg/index/hamt` - exact and positional index
-- `pkg/index/flat` - pointer-light exact, positional, and prefix index for high-cardinality data
-- `fts.WordKeys` - default token-to-key generator
-- `pkg/ftspersist` - recommended snapshot and segment persistence API
-- `pkg/posting` - storage-neutral ordinals, iterators, traversal, and export contracts
-- `pkg/ftse` - low-level FTSE sealed segment reader and writer
-- `pkg/presence` - optional ordinal-only FPR1 presence index
-- `pkg/segmentbundle` - stream/blob bundle API
-- `pkg/textproc` - tokenizers and filters
-- `pkg/ftspreset` - ready-to-use pipeline presets
-- `pkg/filter` - bloom, cuckoo, and ribbon filters
-- `pkg/ftsstats` - aggregated search observability
+To use a local checkout from another Go module, add
+`replace github.com/dariasmyr/fts-engine/v2 => /absolute/path/to/fts-engine`
+to your application's `go.mod`.
+Once v2 is published, install it from your application's module:
 
-`cmd/*`, `internal/*`, and `benchmarks/*` are repository-owned tooling, not the main library surface.
-
-## Requirements
-
-- Go `1.25+`
-
-## Install
-
-```bash
+```sh
 go get github.com/dariasmyr/fts-engine/v2@latest
 ```
 
-See [`MIGRATION.md`](MIGRATION.md) when upgrading from v1.
-
-## Quickstart
+## Lexical search
 
 ```go
 package main
@@ -53,543 +40,182 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 	"github.com/dariasmyr/fts-engine/v2/pkg/index/slicedradix"
 )
 
 func main() {
+	ctx := context.Background()
 	engine := fts.New(slicedradix.New(), fts.WordKeys)
-
-	_ = engine.Index(context.Background(), fts.Document{ID: "doc-1", Fields: map[string]fts.Field{fts.DefaultField: {Value: "Wikipedia: Rosa is a French hotel barge"}}})
-	_ = engine.Index(context.Background(), fts.Document{ID: "doc-2", Fields: map[string]fts.Field{fts.DefaultField: {Value: "Rosa runs hotel operations in France"}}})
-
-	res, err := engine.SearchText(context.Background(), "french hotel", fts.SearchOptions{
-		MaxResults: 10,
-	})
+	doc := document.Document{
+		ID: "venice",
+		Fields: map[string]document.FieldData{
+			document.DefaultField: {Text: "Gondolas on the canals of Venice"},
+		},
+	}
+	if err := engine.Index(ctx, doc); err != nil {
+		panic(err)
+	}
+	result, err := engine.SearchText(ctx, "canals AND gondolas", fts.SearchOptions{MaxResults: 10})
 	if err != nil {
 		panic(err)
 	}
+	fmt.Println(result.TotalResultsCount) // 1
+}
+```
 
-	fmt.Printf("results=%d\n", res.TotalResultsCount)
-	for _, item := range res.Results {
-		fmt.Printf("id=%s unique=%d total=%d\n", item.ID, item.UniqueMatches, item.TotalMatches)
+[`fts.New`](pkg/fts) uses a single default field, alphanumeric tokenization
+and lowercasing. Use `fts.NewMultiField` for [field queries](examples/client-library/lexical/field-queries/main.go).
+
+### Choosing an index
+
+All three built-in indexes support exact, positional and prefix search.
+
+| Index | When to use it |
+|---|---|
+| [slicedradix](pkg/index/slicedradix) | Frequent prefix queries; looks up prefixes directly. |
+| [hamt](pkg/index/hamt) | Mostly exact queries; scans stored terms for prefixes. |
+| [flat](pkg/index/flat) | Many rare terms, such as log IDs; builds a sorted term view on the first prefix search. |
+
+### Queries and ranking
+
+- `SearchText` parses syntax such as `"hotel barge"`, `title:hotel`, `bar*`
+  and `+(title:hotel title:french) -market`.
+- `SearchQuery` accepts typed queries: `TermQuery`, `PhraseQuery`,
+  `NearPhraseQuery`, `PrefixQuery` and `BooleanQuery`. Use `TermQuery`
+  for plain input without query syntax.
+- Both accept `fts.SearchOptions`. `CandidateIDs: nil` is unrestricted;
+  an empty non-nil slice matches nothing. See [candidate filtering](examples/client-library/lexical/filter-by-document-id/main.go).
+- Add `fts.WithScorer(fts.BM25())` or `fts.WithScorer(fts.TFIDF())` for
+  score-based ranking. A [rank profile](examples/client-library/lexical/weight-fields/main.go)
+  weights fields and query types on top of a scorer.
+- Choose a [language preset](pkg/ftspreset), build a [custom pipeline](pkg/textproc),
+  or use `textproc.ObservabilityPipeline()` for technical identifiers.
+  [ftsStats](pkg/ftsstats) aggregates search diagnostics.
+
+## Semantic search
+
+Choose the entry point based on the inputs you own:
+
+| Input | API |
+|---|---|
+| Text or structured documents | [`service.New`](pkg/semantic/service) with an [`embedding.Client`](pkg/embedding) |
+| Custom document and query encoders | [`service.NewWithEncoders`](examples/client-library/semantic/custom-encoding-pipeline/main.go) for an in-memory index |
+| Chunk vectors and metadata | [`index.New` or `index.Create`](pkg/semantic/index) |
+| Dense vectors only | [`vector`](pkg/vector) and [`hnsw`](pkg/vector/hnsw) |
+
+Use the optional [llama.cpp module](integrations/llamacpp/README.md) or wrap
+a concurrency-safe embedding function with `embedding.NewClient`. Return one
+vector per text in input order. Keep the model revision, dimensions, context
+and prefixes stable for the lifetime of the index.
+
+The [encoding pipeline](pkg/semantic/encoding) splits documents into chunks.
+Chunk sizes are UTF-8 bytes; the model counts tokens, including prefixes.
+Each chunk produces one vector. Search retrieves live chunks from immutable
+HNSW segments and groups them by document. Lower cosine distance is better.
+Keep the original text to display passages using the returned byte ranges.
+
+### Bulk indexing
+
+Given an `embedding.Client` named `client`, a context `ctx` and a slice
+`docs` of `document.Document`, the application chooses when to commit:
+
+```go
+cfg, err := service.DefaultConfig(client.Model())
+if err != nil {
+	return err
+}
+// Omit this line for an in-memory index. Use a new path for creation.
+cfg.Persistence = &service.PersistenceConfig{Path: "./semantic"}
+svc, err := service.New(ctx, client, cfg)
+if err != nil {
+	return err
+}
+opts := service.BatchOptions{
+	Workers:       2,  // concurrent groups
+	DocumentBatch: 32, // documents prepared together
+	EmbedBatch:    32, // texts per request after chunking
+}
+for checkpoint := range slices.Chunk(docs, 25_000) {
+	if err := svc.AddDocumentsParallel(ctx, checkpoint, opts); err != nil {
+		return err
+	}
+	if err := svc.Commit(ctx); err != nil {
+		return err
 	}
 }
 ```
 
-Notes:
+`OnProgress` counts completed documents within a call. Workers can finish
+out of order, so this count is not a resume offset. A failed batch cancels
+outstanding work and waits for workers; some changes may already be staged.
+Reopen the durable store and check `DocumentIDs` before resuming.
 
-- `fts.New(...)` creates a single-field service backed by `fts.DefaultField`
-- in practice that means the regular single-field index uses the field name `_default`
-- if you do not set a pipeline, the default behavior is alphanumeric tokenization plus lowercasing
-- add `fts.WithScorer(fts.BM25())` or `fts.WithScorer(fts.TFIDF())` when you want score-based ranking
-
-## Choosing an Index
-
-| Index | Capabilities | When to use |
-| --- | --- | --- |
-| `slicedradix` | exact, positional, prefix | best default if you need prefix queries |
-| `hamt` | exact, positional, prefix via term scan | use when you do not need prefix-heavy queries |
-| `flat` | exact, positional, prefix via a lazy sorted term view | high-cardinality data where most terms occur in few documents, especially when building sealed segments |
-
-Prefix queries require an index that implements `fts.PrefixIndex`. All built-in
-mutable indexes support prefix queries, but with different performance profiles:
-`slicedradix` performs structural prefix lookup, `hamt` scans stored terms, and
-`flat` scans a lazily built sorted term view. Prefer `slicedradix` for
-prefix-heavy workloads.
-
-`flat` stores term bytes in a shared arena and keeps the first posting inline.
-This reduces pointer overhead for log and telemetry datasets with many mostly
-unique identifiers. Its first prefix search builds a sorted term view; exact
-search does not require that initialization.
-
-## Pipelines and Presets
-
-Use a preset when the defaults fit your language mix:
-
-```go
-engine := fts.New(slicedradix.New(), fts.WordKeys, ftspreset.Multilingual())
-```
-
-Available presets:
-
-- `ftspreset.English()`
-- `ftspreset.Russian()`
-- `ftspreset.Multilingual()`
-
-Use `pkg/textproc` when you want an explicit pipeline:
-
-```go
-pipe, err := textproc.NewNamedPipeline(
-	"custom-search",
-	textproc.AlnumTokenizer{},
-	textproc.LowercaseFilter{},
-	textproc.MinLengthOrNumericFilter{MinLength: 2},
-	textproc.EnglishStopwordFilter{},
-	textproc.EnglishStemFilter{},
-)
-if err != nil {
-	return err
-}
-
-engine := fts.New(slicedradix.New(), fts.WordKeys, fts.WithPipeline(pipe))
-```
-
-Configure field-specific pipelines with `fts.WithFieldPipelines`; other fields use
-the service-level pipeline configured through `fts.WithPipeline`. Indexing and
-query execution use the same configured pipeline for each field.
-
-Use a named pipeline when its output will be persisted in a sealed segment:
-
-```go
-pipe, err := textproc.NewNamedPipeline(
-	"support-events",
-	textproc.AlnumTokenizer{},
-	textproc.LowercaseFilter{},
-)
-if err != nil {
-	return err
-}
-```
-
-`textproc` fingerprints the tokenizer fingerprint and ordered filter fingerprints.
-The pipeline name is diagnostic metadata and does not affect compatibility.
-Built-in components include their effective settings, Unicode table version, and
-the pinned Snowball implementation or dictionary identity. Changing a tokenizer,
-filter order, component setting, or implementation identity changes the pipeline
-fingerprint automatically.
-
-Custom tokenizers and filters implement `Fingerprint() string`. Return a stable,
-self-describing value such as `sha256:<64 lowercase hexadecimal characters>` that
-covers every input affecting token generation. Include a unique component domain,
-an internal configuration version, and all effective settings in the hashed data.
-Use `fts.SHA256Fingerprint` after constructing deterministic configuration bytes.
-No reflection or implementation hashing is used.
-
-External implementations of `fts.Pipeline` construct their own
-`fts.PipelineDescriptor` with a self-describing fingerprint. The engine validates
-the fingerprint format and compares it exactly, but cannot prove that a custom
-implementation honestly fingerprints its behavior.
-
-Current fingerprints use the form `sha256:<digest>`. For `textproc`, the hashed
-canonical stream contains the versioned pipeline domain, tokenizer fingerprint,
-filter count, and filter fingerprints in execution order. Strings and counts are
-length-prefixed so different component sequences cannot produce the same canonical
-bytes through ambiguous concatenation.
-
-### Observability Pipeline
-
-`textproc.ObservabilityPipeline()` is intended for logs and other technical
-text. It keeps complete technical atoms together with searchable components:
-
-```text
-10.0.0.1        -> 10.0.0.1, 10, 0, 1
-io.EOF          -> io.eof, io, eof
-checkout-api/v2 -> checkout-api/v2, checkout, api, v2
-```
-
-```go
-engine := fts.New(
-	flat.New(),
-	fts.WordKeys,
-	fts.WithPipeline(textproc.ObservabilityPipeline()),
-)
-```
-
-The preset lowercases tokens, keeps numeric and two-character diagnostic terms,
-and deliberately applies no stemming or stop-word removal. It also removes
-duplicate tokens from each processed value. That makes it presence-oriented:
-repeated terms do not increase term frequency, and repeated-token phrase
-semantics are not preserved.
-
-## Search API
-
-The v2 API has two search entry points:
-
-- `SearchText(...)` parses query-string syntax;
-- `SearchQuery(...)` executes typed query AST values.
-
-Both accept `SearchOptions` for result limits, candidate IDs, a default field,
-and an optional field subset. For bag-of-words input without query syntax, pass
-`TermQuery` to `SearchQuery`.
-
-Supported query-string syntax:
-
-- `hotel`
-- `french hotel`
-- `"hotel barge"`
-- `+hotel -market`
-- `title:hotel`
-- `title:"hotel barge"`
-- `bar*`
-- `+(title:hotel title:french) -market`
-
-Programmatic queries are available through the AST types in `pkg/fts` such as `TermQuery`, `PhraseQuery`, `NearPhraseQuery`, `PrefixQuery`, and `BooleanQuery`.
-
-Candidate-aware searches use the unified options API:
-
-```go
-result, err := engine.SearchText(ctx, "postgres checkpoint", fts.SearchOptions{
-	CandidateIDs: []fts.DocID{"event-10", "event-42"},
-	MaxResults:   100,
-})
-```
-
-Use `SearchQuery` with the same options for a typed query AST. A nil
-`CandidateIDs` slice is unrestricted; a non-nil empty slice matches nothing.
-
-Clients that already own an ordinal mapping and only need streamed exact-term
-presence checks can bypass `Service` and `DocRegistry`:
-
-```go
-candidateCursor := posting.NewBitmapIterator(candidateWords)
-err := posting.IntersectWithIterator(
-	ctx,
-	segmentReader,
-	analyzedKeys,
-	candidateCursor,
-	candidateCardinality,
-	func(ord posting.Ord) bool {
-		// Consume the matching ordinal. Return false to stop successfully.
-		return true
-	},
-)
-```
-
-The bitmap word slice uses little-endian bit numbering within each `uint64`:
-bit `n` represents `DocOrd(n)`. It must remain immutable until the iterator is
-closed. The low-level API does not tokenize, score, hide tombstones, or map
-external document IDs.
-
-Field behavior summary:
-
-- with `fts.New(...)`, documents are indexed only into `_default`
-- with `fts.NewMultiField(...)`, the service keeps a separate index per field name
-- field indexes in multi-field mode are created lazily on first indexing of that field
-- searching a field that has no index does not return an error; it returns zero matches
-
-What that means for searches:
-
-- an unscoped query on a single-field service searches only `_default`;
-- an unscoped query on a multi-field service searches all existing field indexes;
-- an explicit AST field or query-string field such as `title:hotel` returns no matches when that field has never been indexed;
-- `SearchOptions.Fields` restricts unqualified clauses to the provided existing fields; missing fields are ignored;
-- different field-specific clauses can be combined with a typed `BooleanQuery`;
-- prefix search behaves the same with one extra rule: if the field exists but its index does not support prefix search, that field contributes no prefix matches
-- phrase search behaves the same: if the field exists but its index does not implement `fts.PositionalIndex`, that field contributes no phrase matches
-
-## Multi-Field Services
-
-Use `fts.NewMultiField(...)` when documents have separate searchable fields:
-
-```go
-factory := func(string) (fts.Index, error) {
-	return slicedradix.New(), nil
-}
-
-engine := fts.NewMultiField(factory, fts.WordKeys)
-
-_ = engine.Index(context.Background(), fts.Document{
-	ID: "doc-1",
-	Fields: map[string]fts.Field{
-		"title":    {Value: "French hotel"},
-		"abstract": {Value: "Rosa runs hotel operations in France"},
-	},
-})
-
-res, _ := engine.SearchQuery(
-	context.Background(),
-	fts.TermQuery{Field: "title", Term: "hotel"},
-	fts.SearchOptions{MaxResults: 10},
-)
-fmt.Println(res.TotalResultsCount)
-```
-
-In this mode, you usually create one index per field through the factory. The engine calls the factory the first time a field needs to be indexed and then reuses that index for future documents in the same field.
-
-## Rank Profiles
-
-Use `fts.RankProfile` when fields or query types should contribute differently to
-ranking. A rank profile applies multipliers on top of an existing scorer such as
-BM25 or TF-IDF:
-
-```go
-engine := fts.NewMultiField(
-	factory,
-	fts.WordKeys,
-	fts.WithRankProfile(fts.RankProfile{
-		Name: "docs",
-		Base: fts.BM25(),
-		FieldWeights: fts.FieldWeights{
-			"title":    3.0,
-			"abstract": 1.0,
-		},
-		QueryTypeWeights: fts.QueryTypeWeights{
-			Term:   1.0,
-			Prefix: 0.6,
-			Phrase: 4.0,
-		},
-	}),
-)
-```
-
-The weights are relative ranking multipliers. They are not universal defaults and
-they are not score thresholds. For example, `"title": 3.0` means each title match
-contributes three times its base BM25/TF-IDF score. It does not mean the final
-document score is capped at `3.0`.
-
-Query type weights are also relative multipliers. They are useful for mixed
-queries, where exact terms, phrases, and prefixes can compete in the same result
-set.
-
-For lower-level composition, `fts.WeightedScorer` can also be passed directly to
-`fts.WithScorer(...)`.
-
-The lower-level scorer API is still available when you want to choose a scorer
-implementation directly:
-
-```go
-engine := fts.NewMultiField(
-	factory,
-	fts.WordKeys,
-	fts.WithScorer(fts.BM25()),
-)
-```
-
-## Score Explanation
-
-Use `Explain(...)` to inspect why a specific document received its score for a
-query:
-
-```go
-explanation, err := engine.Explain(context.Background(), "postgres backup", "doc-1")
-if err != nil {
-	panic(err)
-}
-
-fmt.Printf("id=%s matched=%t score=%.4f\n", explanation.ID, explanation.Matched, explanation.Score)
-for _, c := range explanation.Contributions {
-	fmt.Printf(
-		"field=%s term=%s query_type=%s base=%.4f field_weight=%.2f query_type_weight=%.2f score=%.4f\n",
-		c.Field,
-		c.Term,
-		c.QueryType,
-		c.BaseScore,
-		c.FieldWeight,
-		c.QueryTypeWeight,
-		c.Score,
-	)
-}
-```
-
-For weighted scoring, each contribution includes both the base BM25/TF-IDF score
-and the applied field and query type weights.
+`AddDocument`, `ReplaceDocument` and `DeleteDocument` also stage changes.
+Only `Commit` makes them searchable. Use `Search` for a text query and
+`SearchDocument` for a structured query. See [commit visibility](examples/client-library/semantic/publish-updates/main.go).
 
 ## Persistence
 
-The recommended persistence surface for library consumers is `pkg/ftspersist`.
+### Lexical persistence
 
-| Mode | Writable after load | Recommended API | Notes |
-| --- | --- | --- | --- |
-| snapshot | yes | `SaveSnapshot`, `LoadSnapshot` | restores a mutable service |
-| segment | no | `SaveSegment`, `LoadSegment` | restores a sealed read-only service |
+Use [`pkg/fts/persistence`](pkg/fts/persistence) for files. Register built-in
+codecs with `ftsbuiltin.RegisterSnapshotCodecs` on an `fts.SnapshotRegistry`.
+Keep each field's pipeline compatible on restore. Pause mutations during
+save; searches can continue.
 
-Important details:
+| Format | Write / open | After opening |
+|---|---|---|
+| Snapshot | `SaveSnapshot` / `LoadSnapshot` | Writable |
+| Sealed segment | `SaveSegment` / `LoadSegment` | Read-only, file or mmap |
+| [Stream bundle](pkg/segmentbundle) | `SaveService` / `LoadBundle` + `RestoreService` | Read-only, via `io.Writer` / `io.Reader` |
 
-- snapshot and segment formats are different and not interchangeable
-- `mmap` is available only for segments via `ftspersist.SegmentLoadOptions{Access: ftspersist.AccessMmap}`
-- `pkg/ftse` is a low-level API for raw FTSE segments; prefer `pkg/ftspersist` for filesystem persistence
-- do not mutate a service while `SaveSnapshot(...)` is running; searches may continue concurrently
-- do not mutate a service while `SaveSegment(ctx, ...)` is running; searches may continue concurrently, and the completed immutable generation is published atomically
-- snapshots are written as one atomic bundle containing the index, state, and optional filter; legacy split index/filter snapshots remain readable
-- segment persistence retains the current and immediately previous immutable generations; loaded generations are protected by leases, and unused older generations are pruned before the next generation is published
-- new segment writes use FTSE v3; FTSE v2 is read-only compatibility, and FTSE v1 must be rebuilt from source data
-- FTSE v3 validates lookup metadata on open and data blocks lazily; use `ftse.Reader.VerifyAll(ctx)` for eager full verification
-- `pkg/segmentbundle` stores a complete sealed index as one `io.Reader`/`io.Writer` bundle
-- create one `fts.SnapshotRegistry`, register built-in codecs with `ftsbuiltin.RegisterSnapshotCodecs(registry)`, and pass it through persistence options
+These formats are distinct. Segment publication retains the current and
+previous generations; leases protect active readers. For low-level FTSE
+access, [`Reader.VerifyAll`](pkg/ftse) checks blocks eagerly instead of on demand.
 
-Snapshots, filesystem segment manifests, and segment bundles store one pipeline
-descriptor per indexed field. Supply matching default and field pipelines when
-restoring the service:
+### Semantic persistence
 
-```go
-pipe := textproc.ObservabilityPipeline()
-loaded, err := ftspersist.LoadSegment(
-	ftspersist.SegmentPaths{Dir: "./data/segments/events"},
-	fts.WordKeys,
-	ftspersist.SegmentLoadOptions{
-		Access: ftspersist.AccessFile,
-	},
-	fts.WithPipeline(pipe),
-)
+Choose persistence at creation. `service.New` creates an empty generation
+and refuses to overwrite `CURRENT`. Use `service.Open` with a matching client
+on restart. For precomputed vectors use [the raw store](examples/client-library/semantic/persist-precomputed-embeddings/main.go).
+
+- `Commit` builds a segment from pending additions. `Compact` rebuilds from
+  live rows. Durable writes save the candidate before publishing it; existing
+  searches can finish on the previous view. No-op writes do not check `CURRENT`.
+- `Prune` removes obsolete generations and unreachable objects separately.
+  Retention includes `CURRENT`. Stop writers and discard open handles before
+  [rolling back to a retained generation](examples/client-library/semantic/reopen-and-rollback/main.go).
+- Check errors with `errors.Is`. `ErrLocked` indicates contention.
+  On `ErrStaleGeneration` or `ErrIndeterminate`, stop using the handle,
+  reopen and reconcile committed IDs. An indeterminate write may already
+  be visible in RAM. Never rebuild over a failed open.
+- Disk vectors are Float32. Select Float32 or Int8 in RAM when creating or
+  reopening. Reopening retains graph topology; rebuilding can change rankings.
+  `MaxFileBytes` must cover the largest compacted file. `MaxLoadBytes` is
+  a validation estimate, not an RSS cap. Semantic search does not use mmap.
+- Storage requires atomic rename, directory sync and locking. Locks are
+  supported on Linux, macOS, FreeBSD, Android and iOS. Windows returns
+  `ErrLockUnsupported` on lock acquisition.
+
+## Development
+
+Browse the [example catalog](examples/client-library/README.md) or use
+`go doc ./pkg/semantic/service` for package-level contracts.
+The [workspace](go.work) contains the engine, adapter, demo and benchmarks.
+
+```sh
+go test ./... ./demo/... ./benchmarks/... ./integrations/llamacpp/...
+go run ./tools/depcheck -workspace
+GOFLAGS=-tags=integration go run ./tools/depcheck -workspace
 ```
 
-Restore validates pipeline fingerprints against the configured pipelines before
-returning the service. Current snapshots and segment manifests require pipeline
-and key-generator metadata; versions containing legacy analyzer metadata must be
-rebuilt. Legacy bare `SHA256(name + "@" + version)` fingerprints are never
-accepted or migrated because they did not record pipeline configuration.
-Callers can detect this condition with
-`errors.Is(err, fts.ErrPersistenceRebuildRequired)`; the demo falls back to a
-fresh service so its normal indexing pass rebuilds persistence from source data.
-Pipeline-bearing single snapshots use format version 5, multi-field snapshots
-use version 6, filesystem segment manifests use version 5, and bundles use
-version 6. Filter snapshot versions are unchanged. New raw FTSE segment writes
-use v3; readers retain v2 compatibility, while v1 indexes must be rebuilt.
-
-`AccessFile` keeps the term table resident and reads matching posting blocks from
-the file. `AccessMmap` maps the segment. FTSE v3 open validates lookup metadata;
-block checksums are validated before their data is returned. Callers must close
-the returned loaded service.
-
-Current working persistence examples:
-
-- `examples/client-library/snapshot-save-files/main.go`
-- `examples/client-library/snapshot-load-files/main.go`
-- `examples/client-library/snapshot-load-files-low-level/main.go`
-- `examples/client-library/segment-save-files/main.go`
-- `examples/client-library/segment-load-files/main.go`
-- `examples/client-library/segment-load-mmap/main.go`
-- `examples/client-library/segment-bundle/main.go`
-
-See `examples/client-library/README.md` for the exact run order. The load examples expect artifacts created by the corresponding save examples.
-
-### Stream Bundles
-
-Use `pkg/segmentbundle` when the sealed index should be stored as one self-contained
-blob instead of a filesystem directory. `SaveBundle` writes to any
-`io.Writer`, and `LoadBundle` reads from any `io.Reader`, so the blob can be
-stored in memory, a database, object storage, or a network stream:
-
-```go
-var blob bytes.Buffer
-if err := segmentbundle.SaveService(&blob, service); err != nil {
-	panic(err)
-}
-
-bundle, err := segmentbundle.LoadBundle(bytes.NewReader(blob.Bytes()))
-if err != nil {
-	panic(err)
-}
-restored, err := segmentbundle.RestoreService(bundle, fts.WordKeys)
-```
-
-This bundle format is separate from `ftspersist.SaveSegment`: it has no
-filesystem manifest, atomic file replacement, or mmap access mode. New bundles
-store a pipeline descriptor for every field and validate them during restore.
-Use `fts.WithFieldPipelines` when restoring field-specific pipelines. See
-`examples/client-library/segment-bundle` for a complete round-trip example.
-
-The v6 bundle format requires configuration fingerprints; bundles created by older
-formats must be rebuilt.
-
-When exporting custom `posting.Exporter` values directly, pass pipeline identities
-through `segmentbundle.BundleSaveOptions{Pipelines: ...}` instead of using
-`SaveService`.
-
-See [`docs/fts-storage-migration.md`](docs/fts-storage-migration.md) for the
-low-level posting API migration table and FTSE format compatibility policy.
-
-## Diagnostics and Stats
-
-Per-request diagnostics are opt-in:
-
-```go
-ctx := fts.WithDiagnostics(context.Background())
-res, _ := engine.SearchText(ctx, "postgres checkpoint", fts.SearchOptions{
-	MaxResults: 10,
-})
-
-fmt.Println(res.Diagnostics.LogicalQueryType)
-fmt.Println(res.Diagnostics.ExecutionStrategy)
-fmt.Println(res.Diagnostics.Timings.Total)
-```
-
-For aggregated observability across many requests, use `pkg/ftsstats`:
-
-```go
-stats := ftsstats.NewSearchStats(64)
-stats.ObserveResult("postgres checkpoint", res, nil)
-snap := stats.Snapshot()
-fmt.Println(len(snap.ByStrategy))
-```
-
-Runtime diagnostics are separate from `textproc.ObservabilityPipeline()`.
-
-## Client Examples
-
-`examples/client-library` contains the examples that match the current public API.
-
-- `default` - minimal in-memory usage
-- `preset` - preset pipeline via `pkg/ftspreset`
-- `custom-options` - custom pipeline and filter
-- `flat-observability` - flat index with technical-token analysis
-- `segment-pipeline-compatibility` - pipeline-compatible sealed segment restore
-- `rank-profile` - multi-field ranking with weighted field scoring
-- `snapshot-*` - mutable snapshot save and restore
-- `segment-*` - sealed segment save and restore, including `mmap`
-
-All of these examples currently build and run from repository root.
-
-## Repository Tooling
-
-This repository also contains project-specific tooling:
-
-- `demo/` - demo app module
-- `benchmarks/` - benchmark suite and reports
-
-If you need those flows, use their local docs instead of treating them as the main library entry point.
-
-## Tests
-
-Run public-package tests:
-
-```bash
-go test ./pkg/...
-```
-
-Run all tests:
-
-```bash
-go test ./...
-```
-
-The repository uses a root `go.work` workspace. Run multi-module commands from repository root or from a submodule directory inside this workspace. The child modules also keep a local `replace ../` fallback so current Go tooling can resolve the root library module consistently during module-local commands.
-
-Run the demo module tests:
-
-```bash
-(cd demo && go test ./...)
-```
-
-Run the benchmarks module tests:
-
-```bash
-(cd benchmarks && go test ./...)
-```
-
-After Go build/test checks pass, run repository dependency policy checks:
-
-```bash
-go run ./tools/depcheck
-```
-
-`depcheck` is a post-toolchain architecture check. It validates only the repository's stable architecture boundaries:
-
-- `pkg/*` may depend only on `pkg/*` inside this repository
-- `examples/*` may import only public `pkg/*`
-- `demo/*` may import only public `pkg/*` and `demo/internal/*`
-- `benchmarks/*` may import only public `pkg/*`, `benchmarks/internal/*`, and `benchmarks/adapters/*`
-
-`depcheck` does not try to validate every possible external dependency or historical path name. Its scope is the permanent internal module and package boundary policy.
-
-It also does not duplicate `internal` import restrictions that the Go toolchain already enforces during `go build` and `go test`.
+Run `GOWORK=off go test ./...` from any module to test it independently.
+[Module CI](.github/workflows/module.yml) also checks tidy, verification,
+vet, builds and races. The engine cannot depend on the adapter or applications;
+offline benchmarks cannot depend on the adapter, even transitively.
 
 ## Acknowledgements
 
-Special thanks to:
-
-- [@flrdv](https://github.com/flrdv)
-- [@dmedovich](https://github.com/dmedovich) 
-
-Thank you for helping make `fts-engine` better ❤️
+Thanks to [@flrdv](https://github.com/flrdv) and [@dmedovich](https://github.com/dmedovich).

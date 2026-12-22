@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+
 	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 	"github.com/dariasmyr/fts-engine/v2/pkg/ftse"
 	"github.com/dariasmyr/fts-engine/v2/pkg/posting"
@@ -91,13 +93,13 @@ func TestFrequencyIteratorDrivesFilteredServiceSearch(t *testing.T) {
 	service := fts.New(
 		reader,
 		fts.WordKeys,
-		fts.WithDocRegistrySnapshot([]fts.DocID{"a", "b", "c"}),
+		fts.WithDocRegistrySnapshot([]document.ID{"a", "b", "c"}),
 		fts.WithCollectionStatsSnapshot(&fts.CollectionStatsSnapshot{
-			DocsSeen: map[fts.DocID]bool{"a": true, "b": true, "c": true},
-			DocLen: map[string]map[fts.DocID]uint32{
-				fts.DefaultField: {"a": 2, "b": 7, "c": 3},
+			DocsSeen: map[document.ID]bool{"a": true, "b": true, "c": true},
+			DocLen: map[string]map[document.ID]uint32{
+				document.DefaultField: {"a": 2, "b": 7, "c": 3},
 			},
-			TotalLen: map[string]uint64{fts.DefaultField: 12},
+			TotalLen: map[string]uint64{document.DefaultField: 12},
 		}),
 		fts.WithScorer(fts.BM25()),
 	)
@@ -109,7 +111,7 @@ func TestFrequencyIteratorDrivesFilteredServiceSearch(t *testing.T) {
 	result, err := service.SearchQuery(
 		fts.WithDiagnostics(context.Background()),
 		fts.TermQuery{Term: "alpha"},
-		fts.SearchOptions{CandidateIDs: []fts.DocID{"b"}, MaxResults: 10},
+		fts.SearchOptions{CandidateIDs: []document.ID{"b"}, MaxResults: 10},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +125,7 @@ func TestFrequencyIteratorDrivesFilteredServiceSearch(t *testing.T) {
 	repeated, err := service.SearchQuery(
 		fts.WithDiagnostics(context.Background()),
 		fts.TermQuery{Term: "alpha"},
-		fts.SearchOptions{CandidateIDs: []fts.DocID{"b"}, MaxResults: 10},
+		fts.SearchOptions{CandidateIDs: []document.ID{"b"}, MaxResults: 10},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +141,7 @@ func TestFrequencyIteratorDrivesFilteredServiceSearch(t *testing.T) {
 	dense, err := service.SearchQuery(
 		context.Background(),
 		fts.TermQuery{Term: "alpha"},
-		fts.SearchOptions{CandidateIDs: []fts.DocID{"a", "b", "c"}, MaxResults: 10},
+		fts.SearchOptions{CandidateIDs: []document.ID{"a", "b", "c"}, MaxResults: 10},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -178,13 +180,13 @@ func TestV2V3RankedAndPositionalCompatibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ids := []fts.DocID{"a", "b", "c"}
+	ids := []document.ID{"a", "b", "c"}
 	stats := &fts.CollectionStatsSnapshot{
-		DocsSeen: map[fts.DocID]bool{"a": true, "b": true, "c": true},
-		DocLen: map[string]map[fts.DocID]uint32{
-			fts.DefaultField: {"a": 4, "b": 9, "c": 3},
+		DocsSeen: map[document.ID]bool{"a": true, "b": true, "c": true},
+		DocLen: map[string]map[document.ID]uint32{
+			document.DefaultField: {"a": 4, "b": 9, "c": 3},
 		},
-		TotalLen: map[string]uint64{fts.DefaultField: 16},
+		TotalLen: map[string]uint64{document.DefaultField: 16},
 	}
 	newService := func(index fts.Index) *fts.Service {
 		return fts.New(
@@ -232,10 +234,10 @@ func readV2Golden(t testing.TB) []byte {
 func BenchmarkServiceSearchCandidateOptions(b *testing.B) {
 	const documentCount = 100_000
 	postings := make([]fts.Posting, documentCount)
-	ids := make([]fts.DocID, documentCount)
+	ids := make([]document.ID, documentCount)
 	for i := range documentCount {
 		postings[i] = fts.Posting{Ord: fts.DocOrd(i), Count: uint32(i%5 + 1)}
-		ids[i] = fts.DocID(fmt.Sprintf("doc-%06d", i))
+		ids[i] = document.ID(fmt.Sprintf("doc-%06d", i))
 	}
 	blob, err := ftse.Build([]posting.TermData{{Term: "common", Postings: postings}})
 	if err != nil {
@@ -245,7 +247,7 @@ func BenchmarkServiceSearchCandidateOptions(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	candidates := []fts.DocID{ids[0], ids[10_000], ids[50_000], ids[99_999]}
+	candidates := []document.ID{ids[0], ids[10_000], ids[50_000], ids[99_999]}
 
 	for _, scoring := range []struct {
 		name   string

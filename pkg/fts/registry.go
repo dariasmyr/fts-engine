@@ -1,20 +1,24 @@
 package fts
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+)
 
 // DocRegistry stores stable internal ordinals for external document IDs.
 // It is safe for concurrent use.
 type DocRegistry struct {
 	mu      sync.RWMutex
-	idToOrd map[DocID]DocOrd
-	ordToID []DocID
+	idToOrd map[document.ID]DocOrd
+	ordToID []document.ID
 }
 
 func NewDocRegistry() *DocRegistry {
-	return &DocRegistry{idToOrd: make(map[DocID]DocOrd)}
+	return &DocRegistry{idToOrd: make(map[document.ID]DocOrd)}
 }
 
-func (r *DocRegistry) GetOrAssign(id DocID) DocOrd {
+func (r *DocRegistry) GetOrAssign(id document.ID) DocOrd {
 	if r == nil {
 		return 0
 	}
@@ -38,7 +42,7 @@ func (r *DocRegistry) GetOrAssign(id DocID) DocOrd {
 	return ord
 }
 
-func (r *DocRegistry) Lookup(ord DocOrd) DocID {
+func (r *DocRegistry) Lookup(ord DocOrd) document.ID {
 	if r == nil {
 		return ""
 	}
@@ -51,7 +55,7 @@ func (r *DocRegistry) Lookup(ord DocOrd) DocID {
 	return r.ordToID[ord]
 }
 
-func (r *DocRegistry) Has(id DocID) (DocOrd, bool) {
+func (r *DocRegistry) Has(id document.ID) (DocOrd, bool) {
 	if r == nil {
 		return 0, false
 	}
@@ -62,7 +66,7 @@ func (r *DocRegistry) Has(id DocID) (DocOrd, bool) {
 	return ord, ok
 }
 
-func (r *DocRegistry) Forget(id DocID) {
+func (r *DocRegistry) Forget(id document.ID) {
 	if r == nil {
 		return
 	}
@@ -102,22 +106,22 @@ func (r *DocRegistry) ActiveLen() int {
 	return len(r.idToOrd)
 }
 
-func (r *DocRegistry) Snapshot() []DocID {
+func (r *DocRegistry) Snapshot() []document.ID {
 	if r == nil {
 		return nil
 	}
 
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	out := make([]DocID, len(r.ordToID))
+	out := make([]document.ID, len(r.ordToID))
 	copy(out, r.ordToID)
 	return out
 }
 
-func RestoreDocRegistry(ids []DocID) *DocRegistry {
+func RestoreDocRegistry(ids []document.ID) *DocRegistry {
 	r := &DocRegistry{
-		idToOrd: make(map[DocID]DocOrd, len(ids)),
-		ordToID: make([]DocID, len(ids)),
+		idToOrd: make(map[document.ID]DocOrd, len(ids)),
+		ordToID: make([]document.ID, len(ids)),
 	}
 	copy(r.ordToID, ids)
 	for i, id := range ids {
@@ -126,10 +130,10 @@ func RestoreDocRegistry(ids []DocID) *DocRegistry {
 	return r
 }
 
-func RestoreDocRegistryActive(ids []DocID, tombstones *Tombstones) *DocRegistry {
+func RestoreDocRegistryActive(ids []document.ID, tombstones *Tombstones) *DocRegistry {
 	r := &DocRegistry{
-		idToOrd: make(map[DocID]DocOrd, len(ids)),
-		ordToID: make([]DocID, len(ids)),
+		idToOrd: make(map[document.ID]DocOrd, len(ids)),
+		ordToID: make([]document.ID, len(ids)),
 	}
 	copy(r.ordToID, ids)
 	for i, id := range ids {
@@ -144,6 +148,6 @@ func RestoreDocRegistryActive(ids []DocID, tombstones *Tombstones) *DocRegistry 
 
 func (r *DocRegistry) ensureInitLocked() {
 	if r.idToOrd == nil {
-		r.idToOrd = make(map[DocID]DocOrd)
+		r.idToOrd = make(map[document.ID]DocOrd)
 	}
 }

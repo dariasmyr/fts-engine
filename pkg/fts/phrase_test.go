@@ -4,6 +4,8 @@ import (
 	"context"
 	"slices"
 	"testing"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 )
 
 type positionalMemoryIndex struct {
@@ -72,7 +74,7 @@ func TestSearchQueryPhraseMatchesExactOrder(t *testing.T) {
 		"doc-c": "james doe said james doe again",
 	}
 	for id, content := range docs {
-		if err := indexDefaultDoc(ctx, svc, DocID(id), content); err != nil {
+		if err := indexDefaultDoc(ctx, svc, document.ID(id), content); err != nil {
 			t.Fatalf("index %s: %v", id, err)
 		}
 	}
@@ -82,7 +84,7 @@ func TestSearchQueryPhraseMatchesExactOrder(t *testing.T) {
 		t.Fatalf("SearchQuery() error = %v", err)
 	}
 
-	hits := map[DocID]int{}
+	hits := map[document.ID]int{}
 	for _, r := range res.Results {
 		hits[r.ID] = r.TotalMatches
 	}

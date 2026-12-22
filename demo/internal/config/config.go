@@ -2,17 +2,86 @@ package config
 
 import (
 	"fmt"
+	"io"
 	"math"
 	"os"
+	"path/filepath"
 
-	"github.com/ilyakaznacheev/cleanenv"
+	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
+	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
+	"gopkg.in/yaml.v3"
 )
 
 type Config struct {
-	Env      string     `yaml:"env"`
-	DumpPath string     `yaml:"dump_path"`
-	FTS      FTSConfig  `yaml:"fts"`
-	Mode     ModeConfig `yaml:"mode"`
+	Env           string         `yaml:"env"`
+	DumpPath      string         `yaml:"dump_path"`
+	DataDir       string         `yaml:"data_dir"`
+	DocumentsPath string         `yaml:"documents_path"`
+	MaxDocuments  int            `yaml:"max_documents"`
+	FTS           FTSConfig      `yaml:"fts"`
+	Semantic      SemanticConfig `yaml:"semantic"`
+	Mode          ModeConfig     `yaml:"mode"`
+}
+
+type SemanticConfig struct {
+	Enabled             bool                      `yaml:"enabled"`
+	Workers             int                       `yaml:"workers"`
+	DocumentBatch       int                       `yaml:"document_batch"`
+	EmbedBatch          int                       `yaml:"embed_batch"`
+	LlamaURL            string                    `yaml:"llama_url"`
+	Model               string                    `yaml:"model"`
+	Dimensions          int                       `yaml:"dimensions"`
+	ContextTokens       int                       `yaml:"context_tokens"`
+	LlamaRevision       string                    `yaml:"llama_revision"`
+	DocumentPrefix      string                    `yaml:"document_prefix"`
+	QueryPrefix         string                    `yaml:"query_prefix"`
+	CheckpointDocuments int                       `yaml:"checkpoint_documents"`
+	MaxLiveVectors      int                       `yaml:"max_live_vectors"`
+	Build               SemanticBuildConfig       `yaml:"build"`
+	Chunking            *ChunkingConfig           `yaml:"chunking"`
+	Search              SemanticSearchConfig      `yaml:"search"`
+	Persistence         SemanticPersistenceConfig `yaml:"persistence"`
+	Compaction          SemanticCompactionConfig  `yaml:"compaction"`
+}
+
+type ChunkingConfig struct {
+	TargetBytes  int `yaml:"target_bytes"`
+	MaxBytes     int `yaml:"max_bytes"`
+	OverlapBytes int `yaml:"overlap_bytes"`
+}
+
+func (c ChunkingConfig) Config() chunk.Config {
+	return chunk.Config(c)
+}
+
+type SemanticBuildConfig struct {
+	MaxNeighbors   int `yaml:"max_neighbors"`
+	EfConstruction int `yaml:"ef_construction"`
+}
+
+type SemanticSearchConfig struct {
+	EfSearch int `yaml:"ef_search"`
+}
+
+type SemanticPersistenceConfig struct {
+	Quantize     bool   `yaml:"quantize"`
+	Enabled      bool   `yaml:"enabled"`
+	Path         string `yaml:"path"`
+	LoadOnStart  bool   `yaml:"load_on_start"`
+	SaveOnBuild  bool   `yaml:"save_on_build"`
+	MaxFileBytes uint64 `yaml:"max_file_bytes"`
+	MaxLoadBytes uint64 `yaml:"max_load_bytes"`
+}
+
+type SemanticCompactionConfig struct {
+	Mode                  string `yaml:"mode"`
+	MergeSegmentThreshold int    `yaml:"merge_segment_threshold"`
+	StaleRowThreshold     int    `yaml:"stale_row_threshold"`
+	MaxRebuildRows        int    `yaml:"max_rebuild_rows"`
+	RetainGenerations     int    `yaml:"retain_generations"`
+	Enabled               bool   `yaml:"enabled"`
+	Prune                 bool   `yaml:"prune"`
+	ProfilePath           string `yaml:"profile_path"`
 }
 
 type FTSConfig struct {
@@ -96,42 +165,48 @@ type PipelineConfig struct {
 func Load(configPath string) (*Config, string, error) {
 	cfg := defaultConfig()
 	if configPath == "" {
-		configPath = fetchConfigPath()
+		configPath = os.Getenv("CONFIG_PATH")
 	}
-
-	if configPath != "" {
-		if _, err := os.Stat(configPath); err == nil {
-			if err := cleanenv.ReadConfig(configPath, &cfg); err != nil {
-				return nil, "", fmt.Errorf("read config %q: %w", configPath, err)
-			}
-			if err := validateConfig(&cfg); err != nil {
-				return nil, "", err
-			}
-			return &cfg, configPath, nil
+	explicit := configPath != ""
+	if !explicit {
+		configPath = "./config/config_local.yaml"
+	}
+	f, err := os.Open(configPath)
+	if !explicit && os.IsNotExist(err) {
+		return &cfg, "defaults", nil
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("open config: %w", err)
+	}
+	defer f.Close()
+	cfg.DocumentsPath, cfg.FTS.Persistence.Path, cfg.Semantic.Persistence.Path = "", "", ""
+	decoder := yaml.NewDecoder(f)
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&cfg); err != nil {
+		return nil, "", fmt.Errorf("read config %q: %w", configPath, err)
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return nil, "", fmt.Errorf("expected a single YAML document in %q", configPath)
+	}
+	if cfg.DataDir != "" {
+		if cfg.DocumentsPath != "" || cfg.FTS.Persistence.Path != "" || cfg.Semantic.Persistence.Path != "" {
+			return nil, "", fmt.Errorf("use data_dir or individual documents_path and persistence paths, not both")
 		}
+		cfg.DocumentsPath = filepath.Join(cfg.DataDir, "documents.jsonl")
+		cfg.FTS.Persistence.Path = filepath.Join(cfg.DataDir, "fts")
+		cfg.Semantic.Persistence.Path = filepath.Join(cfg.DataDir, "semantic")
 	}
-
 	if err := validateConfig(&cfg); err != nil {
 		return nil, "", err
 	}
-	return &cfg, "defaults", nil
-}
-
-// fetchConfigPath fetches domain path from environment variable or default if it was not set in command line flag.
-// Priority: flag > env > default.
-// Default value is empty string.
-func fetchConfigPath() string {
-	if res := os.Getenv("CONFIG_PATH"); res != "" {
-		return res
-	}
-
-	return "./config/config_local.yaml"
+	return &cfg, configPath, nil
 }
 
 func defaultConfig() Config {
 	return Config{
-		Env:      "local",
-		DumpPath: "./data/enwiki-latest-abstract1.xml.gz",
+		Env:           "local",
+		DumpPath:      "./data/enwiki-latest-abstract1.xml.gz",
+		DocumentsPath: "./data/documents.jsonl",
 		FTS: FTSConfig{
 			Index:  "slicedradix",
 			KeyGen: "word",
@@ -179,6 +254,25 @@ func defaultConfig() Config {
 				MinLength:   3,
 			},
 		},
+		Semantic: SemanticConfig{
+			Compaction:          SemanticCompactionConfig{Mode: "full"},
+			Workers:             2,
+			EmbedBatch:          32,
+			CheckpointDocuments: 25_000,
+			MaxLiveVectors:      1_000_000,
+			Build:               SemanticBuildConfig{MaxNeighbors: 16, EfConstruction: 128},
+			Search: SemanticSearchConfig{
+				EfSearch: 96,
+			},
+			Persistence: SemanticPersistenceConfig{
+				Enabled:      true,
+				Path:         "./data/semantic/local",
+				LoadOnStart:  true,
+				SaveOnBuild:  true,
+				MaxFileBytes: 1 << 30,
+				MaxLoadBytes: 8 << 30,
+			},
+		},
 		Mode: ModeConfig{Type: "prod"},
 	}
 }
@@ -192,6 +286,17 @@ func validateConfig(cfg *Config) error {
 
 	if cfg.DumpPath == "" {
 		cfg.DumpPath = defaults.DumpPath
+	}
+	if cfg.DocumentsPath == "" {
+		cfg.DocumentsPath = defaults.DocumentsPath
+	}
+	if c := cfg.Semantic.Chunking; c != nil {
+		if err := c.Config().Validate(); err != nil {
+			return fmt.Errorf("semantic.chunking: %w", err)
+		}
+	}
+	if cfg.MaxDocuments < 0 {
+		return fmt.Errorf("max_documents must be >= 0")
 	}
 
 	if cfg.FTS.Index == "" {
@@ -243,11 +348,83 @@ func validateConfig(cfg *Config) error {
 	if cfg.Mode.Type == "" {
 		cfg.Mode.Type = defaults.Mode.Type
 	}
+	if cfg.Semantic.Dimensions < 0 || cfg.Semantic.ContextTokens < 0 {
+		return fmt.Errorf("semantic.dimensions and semantic.context_tokens must be non-negative")
+	}
+	if cfg.Semantic.Workers <= 0 {
+		cfg.Semantic.Workers = defaults.Semantic.Workers
+	}
+	if cfg.Semantic.DocumentBatch < 0 {
+		return fmt.Errorf("semantic.document_batch must be non-negative")
+	}
+	if cfg.Semantic.EmbedBatch < 0 || cfg.Semantic.EmbedBatch > 1024 {
+		return fmt.Errorf("semantic.embed_batch must be between 1 and 1024 or zero for automatic selection")
+	}
+	if cfg.Semantic.EmbedBatch == 0 {
+		cfg.Semantic.EmbedBatch = defaults.Semantic.EmbedBatch
+	}
+	if cfg.Semantic.CheckpointDocuments <= 0 {
+		cfg.Semantic.CheckpointDocuments = defaults.Semantic.CheckpointDocuments
+	}
+	if cfg.Semantic.MaxLiveVectors <= 0 {
+		cfg.Semantic.MaxLiveVectors = defaults.Semantic.MaxLiveVectors
+	}
+	build := &cfg.Semantic.Build
+	if build.MaxNeighbors == 0 {
+		build.MaxNeighbors = defaults.Semantic.Build.MaxNeighbors
+	}
+	if build.EfConstruction == 0 {
+		build.EfConstruction = max(defaults.Semantic.Build.EfConstruction, build.MaxNeighbors)
+	}
+	if err := (hnsw.BuildConfig{MaxNeighbors: build.MaxNeighbors, EfConstruction: build.EfConstruction}).Validate(); err != nil {
+		return fmt.Errorf("semantic build: max_neighbors=%d ef_construction=%d: %w", build.MaxNeighbors, build.EfConstruction, err)
+	}
+	if cfg.Semantic.Search.EfSearch < 0 {
+		return fmt.Errorf("semantic search ef_search must be >= 0")
+	}
+	if cfg.Semantic.Search.EfSearch == 0 {
+		cfg.Semantic.Search.EfSearch = defaults.Semantic.Search.EfSearch
+	}
+	if cfg.Semantic.Persistence.Path == "" {
+		cfg.Semantic.Persistence.Path = defaults.Semantic.Persistence.Path
+	}
+	if cfg.Semantic.Persistence.MaxFileBytes == 0 {
+		cfg.Semantic.Persistence.MaxFileBytes = defaults.Semantic.Persistence.MaxFileBytes
+	}
+	if cfg.Semantic.Persistence.MaxLoadBytes == 0 {
+		cfg.Semantic.Persistence.MaxLoadBytes = defaults.Semantic.Persistence.MaxLoadBytes
+	}
+	if cfg.Semantic.Persistence.MaxLoadBytes < cfg.Semantic.Persistence.MaxFileBytes {
+		return fmt.Errorf("semantic persistence max_load_bytes must be at least max_file_bytes")
+	}
+	c := &cfg.Semantic.Compaction
+	if c.Mode == "" {
+		c.Mode = "full"
+	} // Existing configurations requested full maintenance.
+	if c.Mode != "full" && c.Mode != "policy" {
+		return fmt.Errorf("semantic compaction mode must be full or policy")
+	}
+	if c.Mode == "full" && (c.MergeSegmentThreshold != 0 || c.StaleRowThreshold != 0 || c.MaxRebuildRows != 0) {
+		return fmt.Errorf("semantic compaction thresholds and rebuild cap require policy mode")
+	}
+	if c.MergeSegmentThreshold < 0 || c.MergeSegmentThreshold == 1 || c.StaleRowThreshold < 0 || c.MaxRebuildRows < 0 || c.RetainGenerations < 0 {
+		return fmt.Errorf("invalid semantic compaction thresholds or retention")
+	}
+	if cfg.Semantic.Compaction.Enabled {
+		if !cfg.Semantic.Enabled {
+			return fmt.Errorf("semantic compaction requires semantic search to be enabled")
+		}
+		if !cfg.Semantic.Persistence.Enabled {
+			return fmt.Errorf("semantic compaction requires persistence to be enabled")
+		}
+		if !cfg.Semantic.Persistence.SaveOnBuild {
+			return fmt.Errorf("semantic compaction requires persistence.save_on_build to be true")
+		}
+	}
 
 	if cfg.FTS.Compaction.LoadFactor < 0 || cfg.FTS.Compaction.LoadFactor > 1 {
 		return fmt.Errorf("compaction load_factor must be in range [0..1]")
 	}
-
 	switch cfg.FTS.Index {
 	case "slicedradix", "hamt", "flat":
 	default:
@@ -325,9 +502,14 @@ func validateConfig(cfg *Config) error {
 	}
 
 	switch cfg.Mode.Type {
-	case "prod", "experiment":
+	case "prod":
+	case "experiment":
+		return fmt.Errorf("mode.type: experiment moved to benchmarks/cmd/semantic-live (-mode both or lexical)")
 	default:
 		return fmt.Errorf("unknown mode type: %s", cfg.Mode.Type)
+	}
+	if cfg.Semantic.Compaction.ProfilePath != "" {
+		return fmt.Errorf("semantic.compaction.profile_path moved to benchmarks/cmd/semantic-live -compact=full -profiles=DIR")
 	}
 
 	return nil

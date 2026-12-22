@@ -1,6 +1,10 @@
 package fts
 
-import "io"
+import (
+	"io"
+
+	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+)
 
 var testSnapshotRegistry = NewSnapshotRegistry()
 
@@ -12,10 +16,10 @@ func RegisterFilterSnapshotCodec(name string, saver FilterSnapshotSaver, loader 
 	return testSnapshotRegistry.RegisterFilterSnapshotCodec(name, saver, loader)
 }
 
-func SaveIndexSnapshotWithState(w io.Writer, indexName string, index Index, stats *CollectionStatsSnapshot, registry []DocID, tombstones []uint64) error {
+func SaveIndexSnapshotWithState(w io.Writer, indexName string, index Index, stats *CollectionStatsSnapshot, registry []document.ID, tombstones []uint64) error {
 	return testSnapshotRegistry.SaveIndexSnapshotWithState(
 		w, indexName, index, stats, registry, tombstones,
-		map[string]PipelineDescriptor{DefaultField: defaultPipeline{}.Descriptor()},
+		map[string]PipelineDescriptor{document.DefaultField: defaultPipeline{}.Descriptor()},
 		keyGeneratorDescriptorForTests(),
 	)
 }
@@ -24,7 +28,7 @@ func LoadIndexSnapshot(r io.Reader) (*LoadedIndexSnapshot, error) {
 	return testSnapshotRegistry.LoadIndexSnapshot(r)
 }
 
-func SaveMultiIndexSnapshotWithState(w io.Writer, fieldCodecs map[string]string, indexes map[string]Index, stats *CollectionStatsSnapshot, registry []DocID, tombstones []uint64) error {
+func SaveMultiIndexSnapshotWithState(w io.Writer, fieldCodecs map[string]string, indexes map[string]Index, stats *CollectionStatsSnapshot, registry []document.ID, tombstones []uint64) error {
 	pipelines := make(map[string]PipelineDescriptor, len(indexes))
 	for fieldName := range indexes {
 		pipelines[fieldName] = defaultPipeline{}.Descriptor()
