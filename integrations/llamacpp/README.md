@@ -7,10 +7,10 @@ The repository workspace includes it. For external projects see
 
 ## Run
 
-Connect to an existing server or start one with a GGUF embedding model.
-This BGE-M3 example was tested with [llama.cpp b13638](https://github.com/ggml-org/llama.cpp/releases/tag/b13638)
-on an M5 Pro. Substitute `./build/llama-b13638/llama-server` for `llama-server`
-if using the local binary from the repository root.
+Connect to an existing server or install `llama-server` (`brew install llama.cpp`
+on macOS) and start it with a GGUF embedding model. This BGE-M3 example was
+tested with [llama.cpp b13638](https://github.com/ggml-org/llama.cpp/releases/tag/b13638)
+on an M5 Pro.
 
 ```sh
 export GGUF=/path/to/bge-m3.gguf

@@ -7,7 +7,8 @@ query syntax or natural language. Both indexes use the same document IDs.
 
 For Wikipedia, skip to [full-shard indexing](#full-wikipedia-shard-with-25k-checkpoints).
 
-From `demo/`, with Go 1.25+, start BGE-M3 in one terminal:
+With Go 1.25+, install the dependencies once (`brew install llama.cpp jq`
+on macOS). From `demo/`, start BGE-M3 in one terminal:
 
 ```sh
 ./scripts/serve.sh
@@ -16,8 +17,7 @@ From `demo/`, with Go 1.25+, start BGE-M3 in one terminal:
 The [script](scripts/serve.sh) uses `jq` to find local `bge-m3:latest` weights
 in the Ollama cache without running Ollama. Alternatively pass a file:
 `./scripts/serve.sh /path/to/bge-m3.gguf`. It hashes the file for the model
-alias and uses `build/llama-b13638/llama-server` from the checkout or
-`llama-server` on PATH. Set `LLAMA_SERVER` to override the executable.
+alias and runs `llama-server` from PATH. Set `LLAMA_SERVER` to override the executable.
 For [manual setup](../integrations/llamacpp/README.md#run) or an existing
 server, skip the script. Stop it with **Ctrl+C** after searching.
 

@@ -1,14 +1,10 @@
 #!/bin/sh
 set -eu
 
-root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
-server=${LLAMA_SERVER:-"$root/build/llama-b13638/llama-server"}
-if [ -z "${LLAMA_SERVER:-}" ] && [ ! -x "$server" ]; then
-    server=llama-server
-fi
+server=${LLAMA_SERVER:-llama-server}
 
 fail() { echo "serve.sh: $*" >&2; exit 1; }
-command -v "$server" >/dev/null 2>&1 || fail "Set LLAMA_SERVER to the llama-server executable."
+command -v "$server" >/dev/null 2>&1 || fail "Install llama-server (macOS: brew install llama.cpp) or set LLAMA_SERVER."
 [ "$#" -le 1 ] || fail "Usage: $0 [model.gguf]"
 
 model=${MODEL:-bge-m3}
