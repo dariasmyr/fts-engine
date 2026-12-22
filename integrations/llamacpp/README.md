@@ -2,8 +2,10 @@
 
 This [optional Go module](go.mod) implements the engine's
 [`embedding.Client`](../../pkg/embedding) for a single-model `llama-server`.
-The repository workspace includes it. For external projects see
-[local module setup](../../MIGRATION.md#go-api-changes-since-the-earlier-v2-baseline).
+The repository workspace includes it. For a local checkout, external projects
+need [the engine replacement](../../readme.md#quickstart) and
+`replace github.com/dariasmyr/fts-engine/integrations/llamacpp => /absolute/path/to/fts-engine/integrations/llamacpp`
+in their `go.mod`.
 
 ## Run
 

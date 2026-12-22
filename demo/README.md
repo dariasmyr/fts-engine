@@ -133,13 +133,11 @@ Preserve file timestamps when copying: preparation metadata binds the corpus,
 lexical file metadata, settings and semantic generation. With separate paths,
 keep the display file outside both indexes. Enable persistence and `save_on_build`
 for new builds. `build` and `search` determine whether to build or load,
-regardless of legacy `load_on_start` flags.
+regardless of `load_on_start`.
 
-To migrate a **complete** semantic store from `cmd/fts`, keep its path, dump,
-document limit and model settings. Choose new display and lexical paths.
-For read-only import disable compaction and set `semantic.persistence.save_on_build:
-false`. `build` verifies the model, build settings and IDs. A partial legacy
-store without a corpus fingerprint requires a fresh path.
+Coming from `cmd/fts` on `master`? Run `build` with a fresh `data_dir`.
+The old lexical index alone lacks the display data and state file that
+`search` uses to verify the corpus.
 
 ### Semantic compaction
 

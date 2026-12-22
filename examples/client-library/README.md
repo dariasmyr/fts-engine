@@ -2,7 +2,7 @@
 
 Run from the repository root with Go 1.25+. Replace the directory in
 `go run` with any linked example's directory. Only the llama.cpp example
-needs a model server. For external projects see [module setup](../../MIGRATION.md).
+needs a model server. For external projects see [module setup](../../readme.md#quickstart).
 
 ```sh
 go run ./examples/client-library/lexical/keyword-search

@@ -22,7 +22,9 @@ go run ./examples/client-library/lexical/keyword-search
 go run ./examples/client-library/semantic/search-precomputed-embeddings
 ```
 
-For a local checkout, see [module setup and migration](MIGRATION.md).
+To use a local checkout from another Go module, add
+`replace github.com/dariasmyr/fts-engine/v2 => /absolute/path/to/fts-engine`
+to your application's `go.mod`.
 Once v2 is published, install it from your application's module:
 
 ```sh
@@ -195,7 +197,7 @@ on restart. For precomputed vectors use [the raw store](examples/client-library/
   a validation estimate, not an RSS cap. Semantic search does not use mmap.
 - Storage requires atomic rename, directory sync and locking. Locks are
   supported on Linux, macOS, FreeBSD, Android and iOS. Windows returns
-  `ErrLockUnsupported` on lock acquisition. See [storage migration](MIGRATION.md#semantic-storage-migration).
+  `ErrLockUnsupported` on lock acquisition.
 
 ## Development
 
