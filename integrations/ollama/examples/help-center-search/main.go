@@ -15,11 +15,8 @@ func main() {
 	ctx := context.Background()
 	opts := ollama.Config{
 		BaseURL:    os.Getenv("OLLAMA_URL"),
-		Model:      envOr("OLLAMA_MODEL", "nomic-embed-text:latest"),
+		Model:      envOr("OLLAMA_MODEL", "bge-m3:latest"),
 		Dimensions: envIntOr("OLLAMA_DIMENSIONS", 0),
-	}
-	if opts.Model == "nomic-embed-text:latest" || opts.Model == "nomic-embed-text" {
-		opts.DocumentPrefix, opts.QueryPrefix = "search_document: ", "search_query: "
 	}
 	client, err := ollama.New(ctx, opts)
 	must(err)

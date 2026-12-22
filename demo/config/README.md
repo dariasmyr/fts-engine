@@ -110,11 +110,9 @@ semantic:
 
 Ollama defaults to `http://localhost:11434`. The client discovers dimensions
 and context at startup. Set `base_url` for another server or `dimensions` to
-require an exact positive size. Only `nomic-embed-text` and its `:latest` tag
-default to `search_document: ` and `search_query: `. Set `document_prefix`
-or `query_prefix` to `""` to disable either default.
-
-BGE-M3 uses no prefixes. Use fresh output paths when changing models.
+require an exact positive size. BGE-M3 needs no prefixes. For models that
+require them, set `document_prefix` and `query_prefix` explicitly.
+Use fresh output paths when changing models.
 
 `ef_search` sets the beam width per query vector and segment. The engine
 selects the best chunk per document across all searches before limiting the

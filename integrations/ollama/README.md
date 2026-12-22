@@ -37,8 +37,8 @@ uses local fixtures and HTTP test servers.
   client's lifetime. After a revision change, construct a new client and
   rebuild in a new directory, even if dimensions match.
 - `DocumentPrefix` and `QueryPrefix` default to empty. The engine's text
-  pipeline applies them; raw `Embed` accepts already prepared text. For
-  Nomic the example sets `search_document: ` and `search_query: ` explicitly.
+  pipeline applies them; raw `Embed` accepts already prepared text. The
+  example defaults to `bge-m3:latest` without prefixes.
 - Keep `Truncate` false to catch inputs exceeding the model context. Chunk
   sizes are UTF-8 bytes, not token counts. With truncation enabled a vector
   may represent only part of the stored range.

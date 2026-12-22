@@ -119,7 +119,7 @@ func TestResumeAndReopen(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/tags":
-			fmt.Fprintf(w, `{"models":[{"name":"nomic-embed-text:latest","digest":"v%d"}]}`, revision.Load())
+			fmt.Fprintf(w, `{"models":[{"name":"bge-m3:latest","digest":"v%d"}]}`, revision.Load())
 		case "/api/show":
 			io.WriteString(w, `{"model_info":{"general.architecture":"test","test.embedding_length":2,"test.context_length":512}}`)
 		case "/api/embed":
@@ -129,7 +129,7 @@ func TestResumeAndReopen(t *testing.T) {
 				http.Error(w, "bad input", 400)
 				return
 			}
-			if strings.HasPrefix(body.Input[0], "search_query: ") {
+			if body.Input[0] == "city" {
 				queries.Add(1)
 			} else if documents.Add(1) == 3 {
 				http.Error(w, "interrupted", 503)
@@ -142,7 +142,6 @@ func TestResumeAndReopen(t *testing.T) {
 	}))
 	defer server.Close()
 	cfg.Semantic.Enabled = true
-	cfg.Semantic.Ollama.Model = "nomic-embed-text:latest"
 	cfg.Semantic.Ollama.BaseURL = server.URL
 	cfg.Semantic.Chunking = &config.ChunkingConfig{TargetBytes: 120, MaxBytes: 150, OverlapBytes: 20}
 	if err := Prepare(ctx, log, cfg); err == nil || documents.Load() != 3 {

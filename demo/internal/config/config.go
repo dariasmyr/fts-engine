@@ -70,9 +70,6 @@ type SemanticOllamaConfig struct {
 
 // Prefixes preserves explicit empty strings and trailing spaces in YAML.
 func (c SemanticOllamaConfig) Prefixes() (document, query string) {
-	if c.Model == "nomic-embed-text:latest" || c.Model == "nomic-embed-text" {
-		document, query = "search_document: ", "search_query: "
-	}
 	if c.DocumentPrefix != nil {
 		document = *c.DocumentPrefix
 	}

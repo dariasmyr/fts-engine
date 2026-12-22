@@ -53,12 +53,8 @@ func run() error {
 	flag.IntVar(&policy.MaxRebuildRows, "max-rebuild-rows", 0, "policy rebuild limit")
 	flag.IntVar(&opts.Retain, "retain", 0, "generations to keep after verified compaction (0 disables final prune)")
 	flag.StringVar(&opts.ProfilePath, "profiles", "", "new directory for compaction CPU, heap and allocs profiles")
-	flag.StringVar(&model.BaseURL, "ollama", "http://localhost:11434", "Ollama URL")
-	flag.StringVar(&model.Model, "model", "nomic-embed-text:latest", "embedding model")
-	flag.IntVar(&model.Dimensions, "dimensions", 0, "expected dimensions (0: discover)")
-	applyPrefixes := semanticbench.PrefixFlags(flag.CommandLine, &model.Model, &model.DocumentPrefix, &model.QueryPrefix)
+	semanticbench.OllamaFlags(flag.CommandLine, &model)
 	flag.Parse()
-	applyPrefixes()
 	if *wiki == "" || flag.NArg() != 0 || *limit < 0 || opts.Workers < 1 || opts.Batch < 1 || opts.Retain < 0 {
 		return errors.New("provide -wiki, a nonnegative limit and retention, and positive workers and batch")
 	}

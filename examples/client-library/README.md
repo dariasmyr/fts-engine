@@ -126,15 +126,14 @@ Go 1.25+ module (`github.com/dariasmyr/fts-engine/integrations/ollama`).
 From the workspace root with a running model:
 
 ```bash
-ollama pull nomic-embed-text
-OLLAMA_MODEL=nomic-embed-text:latest \
-  go run ./integrations/ollama/examples/help-center-search
+ollama pull bge-m3
+go run ./integrations/ollama/examples/help-center-search
 ```
 
 Only `Model` is required: `ollama.New(ctx, ollama.Config{Model: "bge-m3:latest"})`.
 The default server is `http://localhost:11434`. The adapter discovers native
 dimensions and context capacity; a positive `Dimensions` checks the expected
-size. Prefixes default to empty in the adapter. The example sets both for Nomic.
+size. The example defaults to `bge-m3:latest` without prefixes.
 The resolved digest is available through
 `client.Model().Revision` and is used for semantic compatibility metadata.
 

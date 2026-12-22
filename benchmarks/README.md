@@ -339,11 +339,10 @@ go run ./cmd/semantic-live -mode=both -wiki="$WIKI" -limit=32 \
   -compact=full -retain=2 -profiles="$run/profiles" > "$run/run.json"
 ```
 
-Both `semantic-live` and `semantic-dataset` discover the native embedding size.
-Use `-dimensions` to check a specific size. `-model=bge-m3:latest` uses no
-prefixes. Only `nomic-embed-text` and `nomic-embed-text:latest` default to
-`search_document: ` and `search_query: `. Override either independently,
-including `-document-prefix=""` or `-query-prefix=""`.
+Both `semantic-live` and `semantic-dataset` default to `bge-m3:latest` without
+prefixes and discover the native embedding size. Use `-dimensions` to check a
+specific size. For models that need prefixes, set `-document-prefix` and
+`-query-prefix` explicitly.
 
 `lexical` measures in-memory indexing without a model: title and abstract
 fields, slicedradix, word keys, English filters and Ribbon as in the demo
@@ -388,7 +387,7 @@ are checked in.
 With the Ollama server running (`ollama serve` in another terminal if needed):
 
 ```bash
-ollama pull nomic-embed-text
+ollama pull bge-m3
 WIKI="$PWD/data/wiki/enwiki-latest-abstract1.xml.gz"
 go run ./cmd/semantic-dataset \
   -wiki="$WIKI" \

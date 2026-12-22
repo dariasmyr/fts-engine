@@ -23,11 +23,10 @@ func TestOllamaModelDefaults(t *testing.T) {
 	for _, tc := range []struct {
 		name, model, yaml, document, query string
 	}{
-		{"Nomic", "nomic-embed-text:latest", "", "search_document: river", "search_query: hotel"},
 		{"BGE", "bge-m3:latest", "", "river", "hotel"},
-		{"empty document", "nomic-embed-text:latest", `document_prefix: ""`, "river", "search_query: hotel"},
-		{"empty query", "nomic-embed-text:latest", `query_prefix: ""`, "search_document: river", "hotel"},
-		{"both empty", "nomic-embed-text:latest", "document_prefix: \"\"\n    query_prefix: \"\"", "river", "hotel"},
+		{"document only", "bge-m3:latest", `document_prefix: "d: "`, "d: river", "hotel"},
+		{"query only", "bge-m3:latest", `query_prefix: "q: "`, "river", "q: hotel"},
+		{"both empty", "bge-m3:latest", "document_prefix: \"\"\n    query_prefix: \"\"", "river", "hotel"},
 		{"custom", "bge-m3:latest", "dimensions: 2\n    document_prefix: 'd: '\n    query_prefix: 'q: '", "d: river", "q: hotel"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

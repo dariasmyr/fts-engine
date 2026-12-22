@@ -20,13 +20,9 @@ func main() {
 	queries := flag.String("queries", "", "UTF-8 text file with one query per line")
 	limit := flag.Int("limit", 0, "number of documents to embed (0 = all)")
 	var config ollama.Config
-	flag.StringVar(&config.BaseURL, "ollama", "http://localhost:11434", "Ollama base URL")
-	flag.StringVar(&config.Model, "model", "nomic-embed-text:latest", "embedding model")
-	flag.IntVar(&config.Dimensions, "dimensions", 0, "expected dimensions (0: discover)")
-	applyPrefixes := semanticbench.PrefixFlags(flag.CommandLine, &config.Model, &config.DocumentPrefix, &config.QueryPrefix)
+	semanticbench.OllamaFlags(flag.CommandLine, &config)
 	depth := flag.Int("depth", 100, "number of exact nearest documents per query")
 	flag.Parse()
-	applyPrefixes()
 	if *dir == "" || *wiki == "" || *queries == "" || *depth < 1 || flag.NArg() != 0 ||
 		*limit < 0 || (*limit > 0 && *limit < *depth) {
 		flag.Usage()
