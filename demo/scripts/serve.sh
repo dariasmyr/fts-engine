@@ -8,17 +8,9 @@ command -v "$server" >/dev/null 2>&1 || fail "Install llama-server (macOS: brew 
 [ "$#" -le 1 ] || fail "Usage: $0 [model.gguf]"
 
 model=${MODEL:-bge-m3}
-gguf=${1:-${GGUF:-}}
-digest=
-if [ -z "$gguf" ]; then
-    models=${OLLAMA_MODELS:-"$HOME/.ollama/models"}
-    manifest="$models/manifests/registry.ollama.ai/library/$model/latest"
-    [ -r "$manifest" ] || fail "No local $model:latest. Pass a GGUF file: $0 /path/to/model.gguf"
-    command -v jq >/dev/null || fail "Install jq or pass a GGUF file directly."
-    digest=$(jq -er '.layers[] | select(.mediaType == "application/vnd.ollama.image.model") | .digest' "$manifest")
-    gguf="$models/blobs/sha256-${digest#sha256:}"
-fi
-[ -f "$gguf" ] && [ -r "$gguf" ] || fail "Cannot read $gguf"
+scripts=$(dirname "$0")
+gguf=${1:-${GGUF:-"$scripts/../models/bge-m3.gguf"}}
+[ -f "$gguf" ] && [ -r "$gguf" ] || fail "Cannot read $gguf. Run $scripts/download-model.sh or pass a GGUF path to $0."
 
 if command -v shasum >/dev/null; then
     hash=$(shasum -a 256 < "$gguf")
@@ -26,9 +18,6 @@ else
     hash=$(sha256sum < "$gguf")
 fi
 sha=${hash%% *}
-if [ -n "$digest" ] && [ "sha256:$sha" != "$digest" ]; then
-    fail "Model file does not match the local manifest."
-fi
 
 slots=${SLOTS:-24}
 context=${CONTEXT_TOKENS:-4096}

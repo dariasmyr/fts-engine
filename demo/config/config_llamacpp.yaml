@@ -1,6 +1,6 @@
 dump_path: ./data/enwiki-latest-abstract1.xml.gz
 max_documents: 0 # Read the entire shard.
-data_dir: ./data/wiki-bge-llama-example
+data_dir: ./data/wiki-bge-llama-quantized
 
 semantic:
   enabled: true
@@ -15,4 +15,4 @@ semantic:
   search:
     ef_search: 200
   persistence:
-    quantize: false
+    quantize: true

@@ -7,17 +7,28 @@ query syntax or natural language. Both indexes use the same document IDs.
 
 For Wikipedia, skip to [full-shard indexing](#full-wikipedia-shard-with-25k-checkpoints).
 
-With Go 1.25+, install the dependencies once (`brew install llama.cpp jq`
-on macOS). From `demo/`, start BGE-M3 in one terminal:
+Install Go 1.25+ and `llama-server` (`brew install go llama.cpp` on macOS).
+From `demo/`, download BGE-M3 FP16 once and start the server:
 
 ```sh
+./scripts/download-model.sh
 ./scripts/serve.sh
 ```
 
-The [script](scripts/serve.sh) uses `jq` to find local `bge-m3:latest` weights
-in the Ollama cache without running Ollama. Alternatively pass a file:
-`./scripts/serve.sh /path/to/bge-m3.gguf`. It hashes the file for the model
-alias and runs `llama-server` from PATH. Set `LLAMA_SERVER` to override the executable.
+The [download script](scripts/download-model.sh) uses `curl` to fetch the
+[GGUF](https://huggingface.co/gpustack/bge-m3-GGUF) (~1.1 GiB), verifies its
+SHA-256 and saves it to `demo/models/bge-m3.gguf` (ignored by Git).
+
+**Already have the model?** Skip the download and pass its location directly:
+
+```sh
+./scripts/serve.sh "$HOME/Models/bge-m3.gguf"
+```
+
+The [server script](scripts/serve.sh) accepts absolute paths or paths relative
+to your working directory. An argument overrides `GGUF`, which overrides the
+default file. The file hash identifies the model revision, so moving the same
+file preserves index compatibility. Set `LLAMA_SERVER` to override the binary on PATH.
 For [manual setup](../integrations/llamacpp/README.md#run) or an existing
 server, skip the script. Stop it with **Ctrl+C** after searching.
 
@@ -51,7 +62,7 @@ and **Ctrl+C** to exit. Semantic results show cosine distance (lower is closer).
 Put `enwiki-latest-abstract1.xml.gz` under `demo/data/`. Run the following
 commands from `demo/` in two terminals.
 
-**Terminal 1 — serve BGE-M3.** [Start the server](#run) with `./scripts/serve.sh`
+**Terminal 1 — serve BGE-M3.** [Download or select the model and start the server](#run)
 and leave it running for indexing and search. If it is already running, skip
 this step. Starting the server alone does not index documents.
 
