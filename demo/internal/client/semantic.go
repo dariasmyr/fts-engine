@@ -211,9 +211,14 @@ func populateSemanticDocuments(
 		}
 
 		stats := runtimeState.service.Statistics()
-		log.Info("Semantic checkpoint committed",
+		message := "Semantic index committed in memory"
+		if durable {
+			message = "Semantic index saved"
+		}
+		log.Info(message,
 			"documents", stats.Documents,
-			"live_vectors", stats.LiveVectors,
+			"vectors", stats.LiveVectors,
+			"segments", stats.Segments,
 			"generation", generationID(stats),
 		)
 	}

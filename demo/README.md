@@ -88,7 +88,8 @@ separately. Semantic indexing uses these settings:
 | `embed_batch` | 32 | Texts per HTTP request; one document can produce several chunks |
 | `checkpoint_documents` | 25000 | Documents per durable commit, plus a final partial group |
 
-Each `Semantic checkpoint committed` log records saved progress. If interrupted,
+Each `Semantic index saved` log shows the total documents, live vectors,
+segments and generation after a successful commit. If interrupted,
 rerun `build` with the original dump and config. It skips committed document
 IDs. For 244,014 eligible documents expect ten commits before compaction.
 
