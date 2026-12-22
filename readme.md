@@ -9,7 +9,7 @@ encoding needs an embedding model; you can also supply precomputed vectors.
 | Search by keyword, phrase, prefix or field | [Lexical search](#lexical-search) |
 | Search documents by meaning | [Semantic search](#semantic-search) |
 | Find nearest vectors without grouping by document | [HNSW example](examples/client-library/vector/nearest-neighbors/main.go) |
-| Try the terminal UI or index Wikipedia | [Demo](demo/README.md) |
+| Try the terminal UI or index Wikipedia | [Demo](demo/README.md) · [Full Wikipedia shard with 25k checkpoints](demo/README.md#full-wikipedia-shard-with-25k-checkpoints) |
 | Connect a local embedding model | [llama.cpp adapter](integrations/llamacpp/README.md) |
 | Measure speed, memory or recall | [Benchmarks](benchmarks/README.md) |
 

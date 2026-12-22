@@ -48,13 +48,32 @@ and **Ctrl+C** to exit. Semantic results show cosine distance (lower is closer).
 
 ## Full Wikipedia shard with 25k checkpoints
 
-Start BGE-M3 [as above](#run).
-Put `enwiki-latest-abstract1.xml.gz` under `demo/data/`. In another terminal,
-from `demo/`, use the [batched profile](config/config_llamacpp.yaml):
+Put `enwiki-latest-abstract1.xml.gz` under `demo/data/`. Run the following
+commands from `demo/` in two terminals.
+
+**Terminal 1 — serve BGE-M3.** [Start the server](#run) with `./scripts/serve.sh`
+and leave it running for indexing and search. If it is already running, skip
+this step. Starting the server alone does not index documents.
+
+**Terminal 2 — build both indexes.** On macOS, run:
+
+```sh
+caffeinate -i go run ./cmd/prepare -config ./config/config_llamacpp.yaml
+```
+
+`caffeinate -i` prevents idle system sleep while `prepare` runs. It is
+optional and does not change indexing settings. On Linux or without sleep
+prevention, run this **instead**:
 
 ```sh
 go run ./cmd/prepare -config ./config/config_llamacpp.yaml
-# After "Corpus ready":
+```
+
+The [batched profile](config/config_llamacpp.yaml) saves the corpus and
+indexes under `./data/wiki-bge-llama-example/`. After `Corpus ready`, start
+search in terminal 2:
+
+```sh
 go run ./cmd/search -config ./config/config_llamacpp.yaml
 ```
 
