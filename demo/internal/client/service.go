@@ -100,7 +100,7 @@ func buildService(log *slog.Logger, cfg *config.Config, keyGen pkgfts.KeyGenerat
 			return nil, false, err
 		}
 		if !ok {
-			return nil, false, fmt.Errorf("missing lexical index at %s; run prepare", cfg.FTS.Persistence.Path)
+			return nil, false, fmt.Errorf("missing lexical index at %s; run build", cfg.FTS.Persistence.Path)
 		}
 		return svc, true, nil
 	}

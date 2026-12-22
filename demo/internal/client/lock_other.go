@@ -11,7 +11,7 @@ import (
 func lockPreparation(dir string) (func(), error) {
 	path := filepath.Join(dir, ".prepare.lock")
 	if err := os.Mkdir(path, 0700); err != nil {
-		return nil, fmt.Errorf("lock preparation directory (remove %s only if no prepare is active): %w", path, err)
+		return nil, fmt.Errorf("lock build directory (remove %s only if no build is active): %w", path, err)
 	}
 	return func() { os.Remove(path) }, nil
 }

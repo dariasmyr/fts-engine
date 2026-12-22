@@ -97,7 +97,7 @@ func Save(ctx context.Context, path string, docs []models.Document) error {
 func Load(ctx context.Context, path, digest string) (map[string]models.Document, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("open display data (run prepare): %w", err)
+		return nil, fmt.Errorf("open display data (run build): %w", err)
 	}
 	defer f.Close()
 	h := sha256.New()
@@ -121,7 +121,7 @@ func Load(ctx context.Context, path, digest string) (map[string]models.Document,
 		docs[doc.ID] = models.Document{ID: doc.ID, DocumentBase: doc.DocumentBase}
 	}
 	if len(docs) == 0 || fmt.Sprintf("%x", h.Sum(nil)) != digest {
-		return nil, errors.New("display data checksum mismatch; run prepare with the original dump")
+		return nil, errors.New("display data checksum mismatch; run build with the original dump")
 	}
 	return docs, nil
 }

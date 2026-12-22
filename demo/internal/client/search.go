@@ -65,31 +65,31 @@ func checkLexical(ctx context.Context, cfg *config.Config, state corpus.State) e
 		return err
 	}
 	if settings != state.Settings {
-		return errors.New("incompatible lexical settings; run prepare with fresh paths")
+		return errors.New("incompatible lexical settings; run build with fresh paths")
 	}
 	actual, err := corpus.LexicalStamp(ctx, cfg.FTS.Persistence.Path, !strings.HasPrefix(state.Lexical, "stat:"))
 	if err != nil {
-		return fmt.Errorf("check lexical files (run prepare): %w", err)
+		return fmt.Errorf("check lexical files (run build): %w", err)
 	}
 	if actual != state.Lexical {
-		return errors.New("lexical files changed; check data_dir or prepare a fresh corpus")
+		return errors.New("lexical files changed; check data_dir or build a fresh corpus")
 	}
 	return nil
 }
 
 func openSearch(ctx context.Context, log *slog.Logger, cfg *config.Config) (*serviceAdapter, map[string]models.Document, error) {
 	if !cfg.FTS.Persistence.Enabled || (cfg.Semantic.Enabled && !cfg.Semantic.Persistence.Enabled) {
-		return nil, nil, errors.New("search requires persistence.enabled for every enabled index; run prepare first")
+		return nil, nil, errors.New("search requires persistence.enabled for every enabled index; run build first")
 	}
 	state, err := corpus.ReadState(cfg.DocumentsPath)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil, fmt.Errorf("no prepared corpus; run prepare -config with this configuration: %w", err)
+		return nil, nil, fmt.Errorf("no prepared corpus; use 'go run ./cmd/build' with the same -config: %w", err)
 	}
 	if err != nil {
 		return nil, nil, err
 	}
 	if !state.Ready {
-		return nil, nil, errors.New("incomplete corpus; resume prepare with the original dump")
+		return nil, nil, errors.New("incomplete corpus; rerun build with the original dump")
 	}
 	docs, err := corpus.Load(ctx, cfg.DocumentsPath, state.Documents)
 	if err != nil {
@@ -105,14 +105,14 @@ func openSearch(ctx context.Context, log *slog.Logger, cfg *config.Config) (*ser
 	engine := &serviceAdapter{service: svc, searchStats: ftsstats.NewSearchStats(64)}
 	if cfg.Semantic.Enabled {
 		if state.Generation.ID == 0 {
-			return nil, nil, errors.New("lexical-only corpus; disable semantic or prepare both indexes in a new data_dir")
+			return nil, nil, errors.New("lexical-only corpus; disable semantic or build both indexes in a new data_dir")
 		}
 		settings, err := semanticSettings(cfg.Semantic)
 		if err != nil || settings != state.SemanticSettings {
-			return nil, nil, errors.New("semantic build settings changed; use the original settings or prepare a new data_dir")
+			return nil, nil, errors.New("semantic build settings changed; use the original settings or run build with a new data_dir")
 		}
 		if _, err := os.Stat(filepath.Join(cfg.Semantic.Persistence.Path, "CURRENT")); err != nil {
-			return nil, nil, fmt.Errorf("check semantic store (run prepare): %w", err)
+			return nil, nil, fmt.Errorf("check semantic store (run build): %w", err)
 		}
 		provider, err := connect(ctx, cfg.Semantic)
 		if err != nil {
@@ -123,7 +123,7 @@ func openSearch(ctx context.Context, log *slog.Logger, cfg *config.Config) (*ser
 			return nil, nil, fmt.Errorf("open semantic index (check CURRENT and prepared model): %w", err)
 		}
 		if engine.semanticService.Statistics().Storage.Generation != state.Generation {
-			return nil, nil, errors.New("semantic generation differs from prepared corpus; check paths and run prepare")
+			return nil, nil, errors.New("semantic generation differs from prepared corpus; check paths and run build")
 		}
 		engine.semanticSearch.EfSearch = cfg.Semantic.Search.EfSearch
 	}

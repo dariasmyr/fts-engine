@@ -1,4 +1,4 @@
-// Command prepare builds a searchable demo corpus from Wikipedia Abstracts.
+// Command build creates or resumes a searchable corpus from Wikipedia Abstracts.
 package main
 
 import (
@@ -23,11 +23,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	cfg, _, err := config.Load(*path)
 	if err == nil {
-		err = client.Prepare(ctx, slog.Default(), cfg)
+		err = client.Build(ctx, slog.Default(), cfg)
 	}
 	stop()
 	if err != nil {
-		slog.Error("prepare failed", "error", err)
+		slog.Error("build failed", "error", err)
 		os.Exit(1)
 	}
 }

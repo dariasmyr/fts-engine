@@ -43,7 +43,8 @@ replace `-ollama` with `-llama-url` and, if needed, `-llama-revision`.
 Rebuild semantic indexes in a fresh directory: the provider-specific model
 identity and revision differ even with the same weights.
 
-The old demo `cmd/fts` is now [prepare and search](demo/README.md#run);
+The old demo `cmd/fts` is now [build and search](demo/README.md#run).
+Replace `go run ./cmd/prepare` with `go run ./cmd/build` in existing scripts;
 the experiment runner moved to [semantic-live](benchmarks/README.md#live-indexing-and-search).
 
 The tables compare the public API at `d9b3c848` (F0) with the current source.

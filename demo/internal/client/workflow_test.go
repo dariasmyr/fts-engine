@@ -64,10 +64,10 @@ func TestSearchWithoutDump(t *testing.T) {
 			cfg := workflowConfig(t)
 			cfg.FTS.Persistence.Format = format
 			ctx, log := t.Context(), slog.Default()
-			if _, _, err := openSearch(ctx, log, cfg); err == nil || !strings.Contains(err.Error(), "prepare") {
+			if _, _, err := openSearch(ctx, log, cfg); err == nil || !strings.Contains(err.Error(), "cmd/build") {
 				t.Fatalf("missing corpus: %v", err)
 			}
-			if err := Prepare(ctx, log, cfg); err != nil {
+			if err := Build(ctx, log, cfg); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.Rename(cfg.DumpPath, cfg.DumpPath+".away"); err != nil {
@@ -98,7 +98,7 @@ func TestSearchWithoutDump(t *testing.T) {
 			if err := os.Rename(cfg.DumpPath+".away", cfg.DumpPath); err != nil {
 				t.Fatal(err)
 			}
-			if err := Prepare(ctx, log, cfg); err != nil {
+			if err := Build(ctx, log, cfg); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(filepath.Join(cfg.FTS.Persistence.Path, "index.fidx"), []byte("wrong"), 0600); err != nil {
@@ -148,7 +148,7 @@ func TestResumeAndReopen(t *testing.T) {
 	cfg.Semantic.Enabled = true
 	cfg.Semantic.LlamaURL = server.URL
 	cfg.Semantic.Chunking = &config.ChunkingConfig{TargetBytes: 120, MaxBytes: 150, OverlapBytes: 20}
-	if err := Prepare(ctx, log, cfg); err == nil || documents.Load() != 3 {
+	if err := Build(ctx, log, cfg); err == nil || documents.Load() != 3 {
 		t.Fatalf("expected provider interruption: %v calls=%d", err, documents.Load())
 	}
 	if _, _, err := openSearch(ctx, log, cfg); err == nil || !strings.Contains(err.Error(), "incomplete") {
@@ -158,20 +158,20 @@ func TestResumeAndReopen(t *testing.T) {
 	legacy.FTS.Persistence.Path += "-migrated"
 	legacy.DocumentsPath += "-migrated"
 	legacy.Semantic.Persistence.SaveOnBuild = false
-	if err := Prepare(ctx, log, &legacy); err == nil || !strings.Contains(err.Error(), "legacy semantic IDs") {
+	if err := Build(ctx, log, &legacy); err == nil || !strings.Contains(err.Error(), "legacy semantic IDs") {
 		t.Fatalf("partial legacy import: %v", err)
 	}
 	writeDump(t, cfg.DumpPath, "London", "Paris", "Tokyo")
-	if err := Prepare(ctx, log, cfg); err == nil || documents.Load() != 3 {
+	if err := Build(ctx, log, cfg); err == nil || documents.Load() != 3 {
 		t.Fatalf("accepted modified source: %v", err)
 	}
 	writeDump(t, cfg.DumpPath, "London", "Paris", "Rome")
-	if err := Prepare(ctx, log, cfg); err != nil || documents.Load() != 4 {
+	if err := Build(ctx, log, cfg); err != nil || documents.Load() != 4 {
 		t.Fatalf("resume: %v calls=%d", err, documents.Load())
 	}
 	changed := *cfg
 	changed.Semantic.Chunking = &config.ChunkingConfig{TargetBytes: 150, MaxBytes: 180}
-	if err := Prepare(ctx, log, &changed); err == nil || !strings.Contains(err.Error(), "chunking") {
+	if err := Build(ctx, log, &changed); err == nil || !strings.Contains(err.Error(), "chunking") {
 		t.Fatalf("changed chunking: %v", err)
 	}
 	cfg.Semantic.Chunking = nil // A reopen must use the persisted byte window.
@@ -182,10 +182,10 @@ func TestResumeAndReopen(t *testing.T) {
 	if err := os.Remove(cfg.DocumentsPath); err != nil {
 		t.Fatal(err)
 	}
-	if err := Prepare(ctx, log, cfg); err != nil || documents.Load() != 4 {
+	if err := Build(ctx, log, cfg); err != nil || documents.Load() != 4 {
 		t.Fatalf("restore display file: %v", err)
 	}
-	if err := Prepare(ctx, log, &legacy); err != nil || documents.Load() != 4 {
+	if err := Build(ctx, log, &legacy); err != nil || documents.Load() != 4 {
 		t.Fatalf("complete legacy import: %v", err)
 	}
 	if err := os.Remove(cfg.DumpPath); err != nil {
@@ -232,20 +232,20 @@ func TestResumeAndReopen(t *testing.T) {
 	}
 }
 
-func TestPrepareRejectsIncompleteData(t *testing.T) {
+func TestBuildRejectsIncompleteData(t *testing.T) {
 	cfg := workflowConfig(t)
 	log := slog.Default()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := Prepare(ctx, log, cfg); !errors.Is(err, context.Canceled) {
+	if err := Build(ctx, log, cfg); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled: %v", err)
 	}
 	writeDump(t, cfg.DumpPath)
-	if err := Prepare(t.Context(), log, cfg); err == nil {
+	if err := Build(t.Context(), log, cfg); err == nil {
 		t.Fatal("empty corpus accepted")
 	}
 	writeDump(t, cfg.DumpPath, "Paris")
-	if err := Prepare(t.Context(), log, cfg); err != nil {
+	if err := Build(t.Context(), log, cfg); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(cfg.DocumentsPath); err != nil {
@@ -254,7 +254,7 @@ func TestPrepareRejectsIncompleteData(t *testing.T) {
 	if err := os.Mkdir(cfg.DocumentsPath, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := Prepare(t.Context(), log, cfg); err == nil {
+	if err := Build(t.Context(), log, cfg); err == nil {
 		t.Fatal("publication over directory succeeded")
 	}
 	if s, err := corpus.ReadState(cfg.DocumentsPath); err != nil || s.Ready {

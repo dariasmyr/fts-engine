@@ -24,11 +24,11 @@ server, skip the script. Stop it with **Ctrl+C** after searching.
 In another terminal, also from `demo/`:
 
 ```bash
-go run ./cmd/prepare -config ./config/config_local_example.yaml
+go run ./cmd/build -config ./config/config_local_example.yaml
 go run ./cmd/search -config ./config/config_local_example.yaml
 ```
 
-`prepare` builds both indexes once. Run `search` again any time without
+`build` creates both indexes once. Run `search` again any time without
 the XML. **Without a model server**, set `semantic.enabled: false` in the
 [example YAML](config/config_local_example.yaml) and run the two Go commands.
 This also lets you search an existing combined corpus offline.
@@ -58,15 +58,15 @@ this step. Starting the server alone does not index documents.
 **Terminal 2 — build both indexes.** On macOS, run:
 
 ```sh
-caffeinate -i go run ./cmd/prepare -config ./config/config_llamacpp.yaml
+caffeinate -i go run ./cmd/build -config ./config/config_llamacpp.yaml
 ```
 
-`caffeinate -i` prevents idle system sleep while `prepare` runs. It is
+`caffeinate -i` prevents idle system sleep while `build` runs. It is
 optional and does not change indexing settings. On Linux or without sleep
 prevention, run this **instead**:
 
 ```sh
-go run ./cmd/prepare -config ./config/config_llamacpp.yaml
+go run ./cmd/build -config ./config/config_llamacpp.yaml
 ```
 
 The [batched profile](config/config_llamacpp.yaml) saves the corpus and
@@ -89,7 +89,7 @@ separately. Semantic indexing uses these settings:
 | `checkpoint_documents` | 25000 | Documents per durable commit, plus a final partial group |
 
 Each `Semantic checkpoint committed` log records saved progress. If interrupted,
-rerun `prepare` with the original dump and config. It skips committed document
+rerun `build` with the original dump and config. It skips committed document
 IDs. For 244,014 eligible documents expect ten commits before compaction.
 
 ## Configuration
@@ -113,12 +113,12 @@ semantic:
 ```
 
 - BGE-M3 uses no prefixes. The adapter checks the model name, dimensions and per-sequence context against the running server.
-  When switching models, choose a fresh `data_dir` and run `prepare` again.
+  When switching models, choose a fresh `data_dir` and run `build` again.
 - For other models, configure `semantic.document_prefix` and `semantic.query_prefix`
   if needed. The default splitter uses the model context as a byte-window heuristic.
   Override `semantic.chunking` with `target_bytes`, `max_bytes` and `overlap_bytes`.
   Bytes exclude prefixes and do not guarantee a token count. Reopening retains
-  the stored splitter; `prepare` rejects conflicting explicit settings.
+  the stored splitter; `build` rejects conflicting explicit settings.
 - Use `fts.pipeline.preset: custom` for Wikipedia or `observability` for technical
   identifiers. Custom filter settings apply only to `custom`. See the
   [index comparison](../readme.md#choosing-an-index).
@@ -132,18 +132,18 @@ Keep `documents.jsonl`, its `.state.json`, `fts/` and `semantic/` together.
 Preserve file timestamps when copying: preparation metadata binds the corpus,
 lexical file metadata, settings and semantic generation. With separate paths,
 keep the display file outside both indexes. Enable persistence and `save_on_build`
-for new builds. `prepare` and `search` determine whether to build or load,
+for new builds. `build` and `search` determine whether to build or load,
 regardless of legacy `load_on_start` flags.
 
 To migrate a **complete** semantic store from `cmd/fts`, keep its path, dump,
 document limit and model settings. Choose new display and lexical paths.
 For read-only import disable compaction and set `semantic.persistence.save_on_build:
-false`. `prepare` verifies the model, build settings and IDs. A partial legacy
+false`. `build` verifies the model, build settings and IDs. A partial legacy
 store without a corpus fingerprint requires a fresh path.
 
 ### Semantic compaction
 
-`prepare` optionally compacts after the last commit. `mode: policy` runs at
+`build` optionally compacts after the last commit. `mode: policy` runs at
 most one pass. `merge_segment_threshold` counts segments, `stale_row_threshold`
 counts obsolete rows in one segment and `max_rebuild_rows` caps live rows
 rebuilt. Zero disables the corresponding threshold or cap. `mode: full`
@@ -156,17 +156,17 @@ a commit. Size limits and recovery are covered in [semantic persistence](../read
 
 ## Troubleshooting
 
-- Missing display file? Rerun `prepare` with the original XML and config.
+- Missing display file? Rerun `build` with the original XML and config.
   `search` requires a ready corpus; it never finishes a partial build.
 - Connection or model error? Check the server URL and `/v1/models`. For a
   plain alias, supply `semantic.llama_revision` in the config.
   For a combined corpus, disable semantic search to query it offline.
 - Changed the model revision, corpus or build settings? Use a new `data_dir`
-  and run `prepare`. Keep the old directory for the original configuration.
+  and run `build`. Keep the old directory for the original configuration.
 
 ## Code guide
 
-1. [Prepare](internal/client/prepare.go) loads documents and builds the
+1. [Build](internal/client/build.go) loads documents and builds the
    [lexical fields](internal/client/indexing.go) and [semantic vectors](internal/client/semantic.go).
 2. [Search](internal/client/search.go) opens the saved indexes and loads
    titles, URLs and abstracts from `documents.jsonl`.

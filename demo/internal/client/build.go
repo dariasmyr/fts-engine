@@ -18,7 +18,7 @@ import (
 
 func validatePaths(cfg *config.Config) error {
 	if !cfg.FTS.Persistence.Enabled || (cfg.Semantic.Enabled && !cfg.Semantic.Persistence.Enabled) {
-		return errors.New("prepare requires persistence.enabled for every enabled index")
+		return errors.New("build requires persistence.enabled for every enabled index")
 	}
 	paths := []string{cfg.DocumentsPath, cfg.DocumentsPath + ".state.json", cfg.DumpPath, cfg.FTS.Persistence.Path}
 	if cfg.Semantic.Enabled {
@@ -69,7 +69,7 @@ func loadSource(ctx context.Context, log *slog.Logger, cfg *config.Config) ([]mo
 	return out, nil
 }
 
-func Prepare(ctx context.Context, log *slog.Logger, cfg *config.Config) error {
+func Build(ctx context.Context, log *slog.Logger, cfg *config.Config) error {
 	if err := validatePaths(cfg); err != nil {
 		return err
 	}
@@ -115,7 +115,7 @@ func Prepare(ctx context.Context, log *slog.Logger, cfg *config.Config) error {
 		}
 	} else {
 		if state.Documents != digest || (state.SemanticSettings != "") != cfg.Semantic.Enabled {
-			return errors.New("corpus or enabled indexes changed; prepare with a fresh data_dir")
+			return errors.New("corpus or enabled indexes changed; run build with a fresh data_dir")
 		}
 		_, statErr := os.Lstat(cfg.FTS.Persistence.Path)
 		buildLexical = !state.Ready && os.IsNotExist(statErr)
@@ -140,7 +140,7 @@ func Prepare(ctx context.Context, log *slog.Logger, cfg *config.Config) error {
 	}
 	if buildLexical {
 		if err := prepareLexical(ctx, log, *cfg, docs, &state); err != nil {
-			return fmt.Errorf("prepare lexical index: %w", err)
+			return fmt.Errorf("build lexical index: %w", err)
 		}
 	} else if state.Ready {
 		state.Ready = false
@@ -209,7 +209,7 @@ func prepareLexical(ctx context.Context, log *slog.Logger, cfg config.Config, do
 	if err != nil {
 		return err
 	}
-	// If interrupted before rename, the next prepare can rebuild the missing
+	// If interrupted before rename, the next build can rebuild the missing
 	// lexical directory. No semantic documents have been added at this point.
 	if err := state.Save(cfg.DocumentsPath); err != nil {
 		return err
@@ -223,7 +223,7 @@ func prepareSemantic(ctx context.Context, log *slog.Logger, cfg config.SemanticC
 		return nil, err
 	}
 	if !fresh && settings != state.SemanticSettings {
-		return nil, errors.New("semantic build settings changed; prepare a new data_dir")
+		return nil, errors.New("semantic build settings changed; run build with a new data_dir")
 	}
 	state.SemanticSettings = settings
 	provider, err := connect(ctx, cfg)
@@ -253,7 +253,7 @@ func prepareSemantic(ctx context.Context, log *slog.Logger, cfg config.SemanticC
 	}
 	build := info.IndexConfig.Build
 	if cfg.Chunking != nil && info.Pipeline.Chunking != cfg.Chunking.Config() {
-		return nil, errors.New("semantic.chunking differs from the stored pipeline; prepare a new data_dir")
+		return nil, errors.New("semantic.chunking differs from the stored pipeline; run build with a new data_dir")
 	}
 	if build.MaxNeighbors != cfg.Build.MaxNeighbors || build.EfConstruction != cfg.Build.EfConstruction ||
 		info.IndexConfig.Operational.Capacity.MaxLiveVectors != cfg.MaxLiveVectors {
