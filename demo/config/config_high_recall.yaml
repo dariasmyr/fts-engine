@@ -3,6 +3,10 @@ dump_path: ./testdata/cities.xml
 data_dir: ./data/cities-bge
 semantic:
   enabled: true
+  llama_url: http://127.0.0.1:8080
+  model: bge-m3
+  dimensions: 1024
+  context_tokens: 4096
   build:
     max_neighbors: 16
     ef_construction: 128

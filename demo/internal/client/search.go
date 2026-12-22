@@ -37,8 +37,8 @@ func semanticSettings(cfg config.SemanticConfig) (string, error) {
 	return fingerprint(struct {
 		Build    config.SemanticBuildConfig
 		Capacity int
-		Truncate bool
-	}{cfg.Build, cfg.MaxLiveVectors, cfg.Ollama.Truncate})
+		Truncate bool // Preserve the fingerprint of existing non-truncating stores.
+	}{cfg.Build, cfg.MaxLiveVectors, false})
 }
 
 func lexical(log *slog.Logger, cfg config.Config, load bool) (*fts.Service, *fts.SnapshotRegistry, error) {

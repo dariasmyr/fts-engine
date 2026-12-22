@@ -13,9 +13,8 @@ import (
 	"syscall"
 	"unicode/utf8"
 
-	"github.com/dariasmyr/fts-engine/integrations/ollama"
+	"github.com/dariasmyr/fts-engine/v2/benchmarks/internal/llamaflags"
 	"github.com/dariasmyr/fts-engine/v2/benchmarks/internal/semanticbench"
-	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
@@ -32,7 +31,6 @@ func main() {
 
 func run() error {
 	var opts semanticbench.LiveOptions
-	var model ollama.Config
 	var policy index.CompactionPolicy
 	var graph hnsw.BuildConfig
 	wiki := flag.String("wiki", "", "Wikipedia Abstracts .xml.gz")
@@ -44,7 +42,9 @@ func run() error {
 	flag.IntVar(&graph.MaxNeighbors, "m", 16, "maximum HNSW neighbors")
 	flag.IntVar(&graph.EfConstruction, "ef-construction", 128, "HNSW construction beam")
 	flag.IntVar(&opts.Workers, "workers", 1, "concurrent document workers")
+	flag.IntVar(&opts.DocumentBatch, "document-batch", 0, "documents per worker group (0: use embed-batch, minimum 1)")
 	flag.IntVar(&opts.Batch, "batch", 25000, "documents per Commit")
+	flag.IntVar(&opts.EmbedBatch, "embed-batch", 0, "max texts per embedding request (0: one document per call)")
 	flag.IntVar(&opts.Search.MaxResults, "k", 20, "maximum search hits")
 	flag.IntVar(&opts.Search.EfSearch, "ef-search", 96, "search beam")
 	compact := flag.String("compact", "off", "off, full or policy")
@@ -53,7 +53,7 @@ func run() error {
 	flag.IntVar(&policy.MaxRebuildRows, "max-rebuild-rows", 0, "policy rebuild limit")
 	flag.IntVar(&opts.Retain, "retain", 0, "generations to keep after verified compaction (0 disables final prune)")
 	flag.StringVar(&opts.ProfilePath, "profiles", "", "new directory for compaction CPU, heap and allocs profiles")
-	semanticbench.OllamaFlags(flag.CommandLine, &model)
+	newClient := llamaflags.Register(flag.CommandLine)
 	flag.Parse()
 	if *wiki == "" || flag.NArg() != 0 || *limit < 0 || opts.Workers < 1 || opts.Batch < 1 || opts.Retain < 0 {
 		return errors.New("provide -wiki, a nonnegative limit and retention, and positive workers and batch")
@@ -122,16 +122,15 @@ func run() error {
 				return err
 			}
 		}
-		c, err := ollama.New(ctx, model)
+		var err error
+		client, err = newClient(ctx)
 		if err != nil {
 			return err
 		}
-		client = c
-		opts.Config, err = service.DefaultConfig(c.Model())
+		opts.Config, err = service.DefaultConfig(client.Model())
 		if err != nil {
 			return err
 		}
-		opts.Config.Pipeline.Chunking = chunk.Config{TargetBytes: 2500, MaxBytes: 3000, OverlapBytes: 400}
 		opts.Config.Index.Build = graph
 		if *int8 {
 			opts.Config.Index.Representation = vector.Int8

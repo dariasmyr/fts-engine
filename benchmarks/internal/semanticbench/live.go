@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"runtime"
 	"slices"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/dariasmyr/fts-engine/v2/benchmarks/internal/harness"
@@ -23,13 +21,14 @@ import (
 )
 
 type LiveOptions struct {
-	Config           service.Config
-	Search           service.SearchOptions
-	Workers, Batch   int
-	Lexical, Compact bool
-	Policy           *index.CompactionPolicy
-	ProfilePath      string
-	Retain           int
+	Config                    service.Config
+	Search                    service.SearchOptions
+	Workers, Batch            int
+	DocumentBatch, EmbedBatch int
+	Lexical, Compact          bool
+	Policy                    *index.CompactionPolicy
+	ProfilePath               string
+	Retain                    int
 }
 
 type LexicalReport struct {
@@ -66,6 +65,12 @@ func RunWiki(ctx context.Context, path string, limit int, queries []string, clie
 	}()
 	if limit < 0 || (client == nil && !opts.Lexical) {
 		return report, errors.New("invalid document limit or missing engine")
+	}
+	if opts.DocumentBatch < 0 {
+		return report, errors.New("document-batch must be non-negative")
+	}
+	if opts.EmbedBatch < 0 || opts.EmbedBatch > 1024 {
+		return report, errors.New("embed-batch must be in [0,1024]")
 	}
 	if client != nil && (opts.Workers < 1 || opts.Batch < 1 || opts.Retain < 0) {
 		return report, errors.New("workers and batch must be positive; retention cannot be negative")
@@ -176,7 +181,9 @@ func measureBuild(ctx context.Context, svc *service.Service, pages []wikiPage, o
 	begin := time.Now()
 	for batch := range slices.Chunk(pages, opts.Batch) {
 		start := time.Now()
-		if err := addBatch(ctx, svc, batch, opts.Workers); err != nil {
+		if err := svc.AddDocumentsParallel(ctx, wikiDocuments(batch), service.BatchOptions{
+			Workers: opts.Workers, DocumentBatch: opts.DocumentBatch, EmbedBatch: opts.EmbedBatch,
+		}); err != nil {
 			return err
 		}
 		cp := Checkpoint{Batch: time.Since(start)}
@@ -214,25 +221,10 @@ func measureBuild(ctx context.Context, svc *service.Service, pages []wikiPage, o
 	return nil
 }
 
-func addBatch(ctx context.Context, svc *service.Service, pages []wikiPage, workers int) error {
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	var next atomic.Int64
-	var wg sync.WaitGroup
-	for range min(workers, len(pages)) {
-		wg.Go(func() {
-			for ctx.Err() == nil {
-				i := next.Add(1) - 1
-				if i >= int64(len(pages)) {
-					return
-				}
-				if err := svc.AddDocument(ctx, pages[i].document()); err != nil {
-					cancel(fmt.Errorf("document %s: %w", pages[i].ID, err))
-					return
-				}
-			}
-		})
+func wikiDocuments(pages []wikiPage) []document.Document {
+	docs := make([]document.Document, len(pages))
+	for i, page := range pages {
+		docs[i] = page.document()
 	}
-	wg.Wait()
-	return context.Cause(ctx)
+	return docs
 }

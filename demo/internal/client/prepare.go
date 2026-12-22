@@ -106,7 +106,7 @@ func Prepare(ctx context.Context, log *slog.Logger, cfg *config.Config) error {
 			return err
 		}
 		if err == nil {
-			return errors.New("existing lexical files without preparation metadata; choose a fresh data_dir or see config/README.md for migration")
+			return errors.New("existing lexical files without preparation metadata; choose a fresh data_dir or see demo/README.md for migration")
 		}
 		state = corpus.State{Version: 1, Documents: digest}
 		state.Settings, err = lexicalSettings(cfg.FTS)
@@ -252,7 +252,7 @@ func prepareSemantic(ctx context.Context, log *slog.Logger, cfg config.SemanticC
 		return nil, errors.New("unexpected semantic index or generation; verify paths before preparing")
 	}
 	build := info.IndexConfig.Build
-	if cfg.Chunking != nil && info.Pipeline.Chunking != cfg.ChunkConfig() {
+	if cfg.Chunking != nil && info.Pipeline.Chunking != cfg.Chunking.Config() {
 		return nil, errors.New("semantic.chunking differs from the stored pipeline; prepare a new data_dir")
 	}
 	if build.MaxNeighbors != cfg.Build.MaxNeighbors || build.EfConstruction != cfg.Build.EfConstruction ||

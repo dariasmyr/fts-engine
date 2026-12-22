@@ -19,31 +19,27 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 )
 
-func TestOllamaModelDefaults(t *testing.T) {
+func TestLlamaPrefixes(t *testing.T) {
 	for _, tc := range []struct {
-		name, model, yaml, document, query string
+		name, yaml, document, query string
 	}{
-		{"BGE", "bge-m3:latest", "", "river", "hotel"},
-		{"document only", "bge-m3:latest", `document_prefix: "d: "`, "d: river", "hotel"},
-		{"query only", "bge-m3:latest", `query_prefix: "q: "`, "river", "q: hotel"},
-		{"both empty", "bge-m3:latest", "document_prefix: \"\"\n    query_prefix: \"\"", "river", "hotel"},
-		{"custom", "bge-m3:latest", "dimensions: 2\n    document_prefix: 'd: '\n    query_prefix: 'q: '", "d: river", "q: hotel"},
+		{"default", "", "river", "hotel"},
+		{"document only", `document_prefix: "d: "`, "d: river", "hotel"},
+		{"query only", `query_prefix: "q: "`, "river", "q: hotel"},
+		{"custom", "document_prefix: 'd: '\n  query_prefix: 'q: '", "d: river", "q: hotel"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			inputs := make(chan string, 2)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
-				case "/api/tags":
-					io.WriteString(w, `{"models":[{"name":"`+tc.model+`","digest":"v1"}]}`)
-				case "/api/show":
-					io.WriteString(w, `{"model_info":{"general.architecture":"test","test.embedding_length":2,"test.context_length":512}}`)
-				case "/api/embed":
+				case "/v1/models":
+					io.WriteString(w, `{"data":[{"id":"encoder","meta":{"n_embd":2,"n_ctx":512}}]}`)
+				case "/v1/embeddings":
 					var req struct {
-						Input      []string
-						Truncate   bool
-						Dimensions int
+						Input []string
+						Model string
 					}
-					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Input) != 1 || req.Truncate || req.Dimensions != 2 {
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Input) != 1 || req.Model != "encoder" {
 						t.Errorf("unexpected request: %+v, %v", req, err)
 						http.Error(w, "bad request", http.StatusBadRequest)
 						return
@@ -53,14 +49,14 @@ func TestOllamaModelDefaults(t *testing.T) {
 					default:
 						t.Error("unexpected extra Embed")
 					}
-					io.WriteString(w, `{"embeddings":[[1,0]]}`)
+					io.WriteString(w, `{"model":"encoder","data":[{"index":0,"embedding":[1,0]}]}`)
 				default:
 					http.NotFound(w, r)
 				}
 			}))
 			defer server.Close()
 			path := filepath.Join(t.TempDir(), "config.yaml")
-			data := "semantic:\n  enabled: true\n  persistence:\n    enabled: false\n  ollama:\n    base_url: " + server.URL + "\n    model: " + tc.model + "\n    " + tc.yaml
+			data := "semantic:\n  enabled: true\n  persistence:\n    enabled: false\n  llama_url: " + server.URL + "\n  llama_revision: v1\n  " + tc.yaml
 			if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -78,7 +74,7 @@ func TestOllamaModelDefaults(t *testing.T) {
 				t.Fatal(err)
 			}
 			doc := models.Document{ID: "1", DocumentBase: models.DocumentBase{Title: "river"}}
-			if err := addSemanticDocument(ctx, state.service, doc); err != nil {
+			if err := addSemanticGroup(ctx, state.service, []models.Document{doc}, service.BatchOptions{EmbedBatch: cfg.Semantic.EmbedBatch}); err != nil {
 				t.Fatal(err)
 			}
 			if err := state.service.Commit(ctx); err != nil {
@@ -124,14 +120,10 @@ func TestServiceAdapterSearchSemantic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := addSemanticDocument(t.Context(), semanticService, models.Document{
-		ID: "hotel", DocumentBase: models.DocumentBase{Title: "river hotel"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := addSemanticDocument(t.Context(), semanticService, models.Document{
-		ID: "ship", DocumentBase: models.DocumentBase{Title: "cargo ship"},
-	}); err != nil {
+	if err := addSemanticGroup(t.Context(), semanticService, []models.Document{
+		{ID: "hotel", DocumentBase: models.DocumentBase{Title: "river hotel"}},
+		{ID: "ship", DocumentBase: models.DocumentBase{Title: "cargo ship"}},
+	}, service.BatchOptions{EmbedBatch: 2}); err != nil {
 		t.Fatal(err)
 	}
 	if err := semanticService.Commit(t.Context()); err != nil {
@@ -204,6 +196,14 @@ func TestPopulateSemanticDocumentsCheckpointsAndResumes(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkpoint := runtimeState.service.Statistics().Storage.Generation
+	info, err := index.Inspect(t.Context(), root, index.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaults, err := service.DefaultConfig(client.Model())
+	if err != nil || info.Pipeline.Chunking != defaults.Pipeline.Chunking {
+		t.Fatalf("checkpoint lost model-specific chunking: %+v, %v", info.Pipeline.Chunking, err)
+	}
 	if checkpoint.ID != 3 {
 		t.Fatalf("generation = %d, want 3", checkpoint.ID)
 	}

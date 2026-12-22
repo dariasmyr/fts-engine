@@ -16,7 +16,7 @@ func TestBenchmarksModuleMatchesRootMajorVersion(t *testing.T) {
 func TestPublicClientsCannotUseRootInternal(t *testing.T) {
 	t.Parallel()
 
-	for _, owner := range []string{rootModule + "/examples", demoModule, benchmarksModule, ollamaModule, ollamaModule + "/examples"} {
+	for _, owner := range []string{rootModule + "/examples", demoModule, benchmarksModule, adapterPath, adapterPath + "/examples"} {
 		t.Run(owner, func(t *testing.T) {
 			t.Parallel()
 			pkg := listedPackage{
@@ -36,20 +36,23 @@ func TestModuleBoundaries(t *testing.T) {
 		from, to string
 		allowed  bool
 	}{
-		{service, ollamaModule, false},
+		{service, adapterPath, false},
 		{service, demoModule + "/internal/client", false},
 		{rootModule + "/tools/bench", benchmarksModule + "/internal/metrics", false},
-		{rootModule + "/examples/search", rootModule + "/pkg/embedding/ollama", false},
-		{ollamaModule, service, false},
+		{rootModule + "/examples/search", adapterPath, false},
+		{adapterPath, service, false},
 		{benchmarksModule + "/cmd/bench", demoModule, false},
 		{demoModule + "/internal/client", benchmarksModule + "/internal/metrics", false},
-		{benchmarksModule + "/cmd/semantic-prepare", ollamaModule, false},
-		{benchmarksModule + "/cmd/semantic-live-extra", ollamaModule, false},
-		{benchmarksModule + "/cmd/semantic-live", ollamaModule, true},
-		{benchmarksModule + "/cmd/semantic-dataset", ollamaModule, true},
-		{demoModule + "/internal/client", ollamaModule, true},
-		{ollamaModule, rootModule + "/pkg/embedding", true},
-		{ollamaModule + "/examples/search", service, true},
+		{benchmarksModule + "/cmd/semantic-prepare", adapterPath, false},
+		{benchmarksModule + "/cmd/semantic-live-extra", adapterPath, false},
+		{benchmarksModule + "/cmd/semantic-live", adapterPath, true},
+		{benchmarksModule + "/cmd/semantic-dataset", adapterPath, true},
+		{benchmarksModule + "/cmd/semantic-sweep", adapterPath, true},
+		{benchmarksModule + "/internal/llamaflags", adapterPath, true},
+		{benchmarksModule + "/internal/semanticbench", adapterPath, false},
+		{demoModule + "/internal/client", adapterPath, true},
+		{adapterPath, rootModule + "/pkg/embedding", true},
+		{adapterPath + "/examples/search", service, true},
 		{demoModule + "/internal/client", service, true},
 		{benchmarksModule + "/internal/semanticbench", service, true},
 		{service, demoModule + "kit", true},
@@ -76,10 +79,10 @@ func TestOfflineCommandRejectsTransitiveAdapter(t *testing.T) {
 	p := listedPackage{
 		ImportPath: benchmarksModule + "/cmd/semantic-prepare",
 		Imports:    []string{benchmarksModule + "/internal/semanticbench"},
-		Deps:       []string{ollamaModule},
+		Deps:       []string{adapterPath},
 	}
-	if got := checkImportRules([]listedPackage{p}); len(got) != 1 || got[0].to != ollamaModule {
-		t.Fatalf("expected transitive Ollama violation, got %+v", got)
+	if got := checkImportRules([]listedPackage{p}); len(got) != 1 || got[0].to != adapterPath {
+		t.Fatalf("expected transitive adapter violation, got %+v", got)
 	}
 }
 
@@ -92,7 +95,7 @@ func TestArchitectureRulesAllowIntendedDependencies(t *testing.T) {
 			Imports:    []string{contextcheckPath, rootModule + "/internal/binio", rootModule + "/pkg/vector/internal/dot"},
 		},
 		{
-			ImportPath: ollamaModule,
+			ImportPath: adapterPath,
 			Imports: []string{
 				rootModule + "/pkg/embedding",
 			},

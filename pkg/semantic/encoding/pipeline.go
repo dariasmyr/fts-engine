@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
@@ -113,6 +114,60 @@ func (e *Pipeline) EncodeDocument(ctx context.Context, doc document.Document) ([
 	if err != nil {
 		return nil, err
 	}
+	return e.bindDocument(ctx, doc, inputs, vectors)
+}
+
+// EncodeDocuments groups chunks across documents without changing per-document
+// limits or splitting rules. The result follows the input document order.
+func (e *Pipeline) EncodeDocuments(ctx context.Context, docs []document.Document, maxTexts int) ([][]index.ChunkEmbedding, error) {
+	if ctx == nil {
+		return nil, vector.ErrNilContext
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if maxTexts < 1 {
+		return nil, fmt.Errorf("%w: maxTexts must be positive", ErrInvalidConfig)
+	}
+	limit := e.documentLimits.MaxEmbeddingBytes / (uint64(e.dimensions) * 4)
+	if uint64(maxTexts) > limit {
+		maxTexts = int(limit)
+	}
+	inputs := make([]documentInputBatch, len(docs))
+	var texts []string
+	for i, doc := range docs {
+		batch, err := documentInputs(ctx, e.splitter, doc, e.documentLimits, true)
+		if err != nil {
+			return nil, fmt.Errorf("document %q: %w", doc.ID, err)
+		}
+		if uint64(len(batch.texts)) > limit {
+			return nil, fmt.Errorf("%w: document %q exceeds MaxEmbeddingBytes", ErrInputLimitExceeded, doc.ID)
+		}
+		inputs[i] = batch
+		texts = append(texts, batch.texts...)
+	}
+	vectors := make([][]float32, 0, len(texts))
+	for group := range slices.Chunk(texts, maxTexts) {
+		rows, err := embedTexts(ctx, e.client, e.dimensions, group, e.documentPrefix, e.documentLimits)
+		if err != nil {
+			return nil, err
+		}
+		vectors = append(vectors, rows...)
+	}
+	result := make([][]index.ChunkEmbedding, len(docs))
+	for i, doc := range docs {
+		n := len(inputs[i].chunks)
+		chunks, err := e.bindDocument(ctx, doc, inputs[i], vectors[:n])
+		if err != nil {
+			return nil, err
+		}
+		result[i] = chunks
+		vectors = vectors[n:]
+	}
+	return result, nil
+}
+
+func (e *Pipeline) bindDocument(ctx context.Context, doc document.Document, inputs documentInputBatch, vectors [][]float32) ([]index.ChunkEmbedding, error) {
 	result := make([]index.ChunkEmbedding, len(inputs.chunks))
 	for i, input := range inputs.chunks {
 		if err := ctx.Err(); err != nil {

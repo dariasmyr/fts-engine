@@ -8,12 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
-	"sync/atomic"
 
 	"github.com/dariasmyr/fts-engine/demo/internal/config"
 	"github.com/dariasmyr/fts-engine/demo/internal/domain/models"
-	"github.com/dariasmyr/fts-engine/integrations/ollama"
+	"github.com/dariasmyr/fts-engine/integrations/llamacpp"
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
@@ -28,7 +26,7 @@ type semanticRuntime struct {
 	loadedFromDisk bool
 	openOptions    service.OpenOptions
 	readOnly       bool
-	workers        int
+	batch          service.BatchOptions
 	checkpointDocs int
 	compaction     config.SemanticCompactionConfig
 }
@@ -57,21 +55,11 @@ func generationID(stats service.Statistics) uint64 {
 }
 
 func connect(ctx context.Context, cfg config.SemanticConfig) (embedding.Client, error) {
-	opts := ollama.Config{
-		BaseURL:  cfg.Ollama.BaseURL,
-		Model:    cfg.Ollama.Model,
-		Truncate: cfg.Ollama.Truncate,
-	}
-	if cfg.Ollama.Dimensions != nil {
-		opts.Dimensions = *cfg.Ollama.Dimensions
-	}
-	opts.DocumentPrefix, opts.QueryPrefix = cfg.Ollama.Prefixes()
-	client, err := ollama.New(ctx, opts)
-	if err != nil {
-		return nil, fmt.Errorf("connect to Ollama embedding model: %w", err)
-	}
-
-	return client, nil
+	return llamacpp.New(ctx, llamacpp.Config{
+		BaseURL: cfg.LlamaURL, Model: cfg.Model, Revision: cfg.LlamaRevision,
+		Dimensions: cfg.Dimensions, ContextTokens: cfg.ContextTokens,
+		DocumentPrefix: cfg.DocumentPrefix, QueryPrefix: cfg.QueryPrefix,
+	})
 }
 
 func semanticOpenOptions(p config.SemanticPersistenceConfig) service.OpenOptions {
@@ -85,8 +73,10 @@ func semanticOpenOptions(p config.SemanticPersistenceConfig) service.OpenOptions
 func newSemanticRuntime(ctx context.Context, log *slog.Logger, cfg config.SemanticConfig, client embedding.Client) (*semanticRuntime, error) {
 	p := cfg.Persistence
 	runtimeState := &semanticRuntime{
-		client:         client,
-		workers:        cfg.Workers,
+		client: client,
+		batch: service.BatchOptions{
+			Workers: cfg.Workers, DocumentBatch: cfg.DocumentBatch, EmbedBatch: cfg.EmbedBatch,
+		},
 		checkpointDocs: cfg.CheckpointDocuments,
 		openOptions:    semanticOpenOptions(p),
 		compaction:     cfg.Compaction,
@@ -114,8 +104,9 @@ func newSemanticRuntime(ctx context.Context, log *slog.Logger, cfg config.Semant
 	if err != nil {
 		return nil, fmt.Errorf("create semantic config: %w", err)
 	}
-	// Byte windows for the English Wikipedia demo. Open uses the stored splitter.
-	serviceConfig.Pipeline.Chunking = cfg.ChunkConfig()
+	if cfg.Chunking != nil {
+		serviceConfig.Pipeline.Chunking = cfg.Chunking.Config()
+	}
 	serviceConfig.Index.Operational.Capacity.MaxLiveVectors = cfg.MaxLiveVectors
 	serviceConfig.Index.Build.MaxNeighbors = cfg.Build.MaxNeighbors
 	serviceConfig.Index.Representation = runtimeState.openOptions.Representation
@@ -190,13 +181,22 @@ func populateSemanticDocuments(
 		checkpointSize = runtimeState.checkpointDocs
 	}
 
-	var indexed atomic.Int64
+	indexed := 0
+	opts := runtimeState.batch
 	for offset := 0; offset < len(missing); offset += checkpointSize {
 		end := min(offset+checkpointSize, len(missing))
-		if err := embedSemanticBatch(
-			ctx, log, runtimeState, missing[offset:end], int64(len(committedIDs)), &indexed,
-		); err != nil {
-			return err
+		opts.OnProgress = func(completed int) {
+			previous := indexed
+			indexed = offset + completed
+			if indexed/10_000 != previous/10_000 {
+				log.Info("Semantic embedding progress",
+					"documents", len(committedIDs)+indexed,
+					"embedded_this_run", indexed,
+				)
+			}
+		}
+		if err := addSemanticGroup(ctx, runtimeState.service, missing[offset:end], opts); err != nil {
+			return fmt.Errorf("embed semantic document after %d new documents: %w", indexed, err)
 		}
 		if err := runtimeState.service.Commit(ctx); err != nil {
 			return fmt.Errorf("commit semantic checkpoint: %w", runtimeState.resolveSaveError(ctx, err))
@@ -221,73 +221,25 @@ func populateSemanticDocuments(
 	return nil
 }
 
-func embedSemanticBatch(
-	ctx context.Context,
-	log *slog.Logger,
-	runtimeState *semanticRuntime,
-	documents []models.Document,
-	previouslyCommitted int64,
-	indexed *atomic.Int64,
-) error {
-	workerCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	jobs := make(chan models.Document)
-	var firstErr error
-	var errOnce sync.Once
-	var workers sync.WaitGroup
-	for range runtimeState.workers {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			for doc := range jobs {
-				if err := addSemanticDocument(workerCtx, runtimeState.service, doc); err != nil {
-					errOnce.Do(func() {
-						firstErr = err
-						cancel()
-					})
-					return
-				}
-				count := indexed.Add(1)
-				if count%10_000 == 0 {
-					log.Info("Semantic embedding progress",
-						"documents", previouslyCommitted+count,
-						"embedded_this_run", count,
-					)
-				}
-			}
-		}()
+func addSemanticGroup(ctx context.Context, svc *service.Service, group []models.Document, opts service.BatchOptions) error {
+	docs := make([]document.Document, len(group))
+	for i, doc := range group {
+		docs[i] = semanticDocument(doc)
 	}
-
-sendLoop:
-	for _, doc := range documents {
-		select {
-		case <-workerCtx.Done():
-			break sendLoop
-		case jobs <- doc:
-		}
-	}
-	close(jobs)
-	workers.Wait()
-	if firstErr != nil {
-		return fmt.Errorf("embed semantic document after %d new documents: %w", indexed.Load(), firstErr)
-	}
-	return workerCtx.Err()
+	return svc.AddDocumentsParallel(ctx, docs, opts)
 }
 
-func addSemanticDocument(ctx context.Context, semanticService *service.Service, doc models.Document) error {
+func semanticDocument(doc models.Document) document.Document {
 	parts := make([]string, 0, 3)
 	for _, text := range []string{doc.Title, doc.Abstract, doc.Extract} {
 		if text = strings.TrimSpace(text); text != "" {
 			parts = append(parts, text)
 		}
 	}
-	if len(parts) == 0 {
-		return nil
-	}
-	return semanticService.AddDocument(ctx, document.Document{
+	return document.Document{
 		ID: document.ID(doc.ID),
 		Fields: map[string]document.FieldData{
 			"content": {Text: strings.Join(parts, "\n")},
 		},
-	})
+	}
 }

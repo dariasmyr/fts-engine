@@ -5,6 +5,8 @@ fts:
   index: slicedradix
 
 semantic:
-  enabled: true # Set to false for lexical search without Ollama.
-  ollama:
-    model: bge-m3:latest
+  enabled: true # Set to false for lexical search without llama-server.
+  llama_url: http://127.0.0.1:8080
+  model: bge-m3
+  dimensions: 1024
+  context_tokens: 4096

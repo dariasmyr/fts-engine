@@ -54,6 +54,41 @@ func TestPipelineEncodeDocument(t *testing.T) {
 	}
 }
 
+func TestEncodeDocumentsPreservesChunkMapping(t *testing.T) {
+	var calls [][]string
+	provider, err := embedding.NewClient(embedding.Model{
+		ID: "test", Revision: "v1", Dimensions: 2, DocumentPrefix: "d: ",
+	}, func(_ context.Context, texts []string) ([][]float32, error) {
+		calls = append(calls, slices.Clone(texts))
+		rows := make([][]float32, len(texts))
+		for i, text := range texts {
+			rows[i] = []float32{float32(len(text)), 1}
+		}
+		return rows, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newTestPipeline(t, provider)
+	docs := []document.Document{
+		{ID: "one", Fields: map[string]document.FieldData{"title": {Text: "A"}}},
+		{ID: "two", Fields: map[string]document.FieldData{"title": {Text: "ABC"}, "body": {Text: "AB"}}},
+	}
+	got, err := p.EncodeDocuments(t.Context(), docs, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(calls, [][]string{{"d: A", "d: AB"}, {"d: ABC"}}) {
+		t.Fatalf("unexpected requests: %v", calls)
+	}
+	for i, doc := range docs {
+		want, err := p.EncodeDocument(t.Context(), doc)
+		if err != nil || !reflect.DeepEqual(got[i], want) {
+			t.Fatalf("document %s: %v, got %v, want %v", doc.ID, err, got[i], want)
+		}
+	}
+}
+
 func TestPipelineRejectsEmbeddingCountMismatch(t *testing.T) {
 	encoder := newTestPipeline(t, testEmbeddingClient(t, func(context.Context, []string) ([][]float32, error) {
 		return nil, nil

@@ -16,7 +16,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
@@ -84,20 +83,7 @@ func encodeInputs(ctx context.Context, client embedding.Client, wiki, queries, d
 	if err != nil {
 		return err
 	}
-	splitter, err := chunk.NewSplitter(cfg.Pipeline.Chunking)
-	if err != nil {
-		return err
-	}
-	limits := cfg.Pipeline.Limits
-	input := encoding.InputLimits{
-		MaxFields: limits.MaxFields, MaxSourceBytes: limits.MaxSourceBytes, MaxEmbeddingBytes: limits.MaxEmbeddingBytes,
-		MaxChunks: cfg.Index.Operational.Ingestion.MaxChunksPerDocument,
-	}
-	query := input
-	query.MaxChunks = cfg.Index.Operational.Search.MaxQueryChunks
-	pipeline, err := encoding.NewPipeline(encoding.PipelineConfig{
-		Client: client, Splitter: splitter, DocumentLimits: input, QueryLimits: query,
-	})
+	pipeline, err := service.NewPipeline(client, cfg)
 	if err != nil {
 		return err
 	}

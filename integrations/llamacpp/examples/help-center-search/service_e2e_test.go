@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/integrations/ollama"
+	"github.com/dariasmyr/fts-engine/integrations/llamacpp"
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
@@ -20,24 +20,13 @@ func TestDocumentPipelineFromProviderToSearch(t *testing.T) {
 		requests   [][]string
 	)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/tags" {
-			_ = json.NewEncoder(w).Encode(map[string]any{"models": []map[string]any{{
-				"name": "test-model", "model": "test-model", "digest": "digest-v1",
+		if r.URL.Path == "/v1/models" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{
+				"id": "test-model", "meta": map[string]int{"n_embd": 2, "n_ctx": 512},
 			}}})
 			return
 		}
-		if r.URL.Path == "/api/show" {
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"capabilities": []string{"embedding"},
-				"model_info": map[string]any{
-					"general.architecture":  "test",
-					"test.embedding_length": 2,
-					"test.context_length":   512,
-				},
-			})
-			return
-		}
-		if r.URL.Path != "/api/embed" {
+		if r.URL.Path != "/v1/embeddings" {
 			http.NotFound(w, r)
 			return
 		}
@@ -61,12 +50,16 @@ func TestDocumentPipelineFromProviderToSearch(t *testing.T) {
 				vectors[i] = []float32{0, 1}
 			}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"embeddings": vectors})
+		var rows []map[string]any
+		for i := len(vectors) - 1; i >= 0; i-- {
+			rows = append(rows, map[string]any{"index": i, "embedding": vectors[i]})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"model": "test-model", "data": rows})
 	}))
 	defer server.Close()
 
-	embeddingClient, err := ollama.New(t.Context(), ollama.Config{
-		BaseURL: server.URL, Model: "test-model", Dimensions: 2,
+	embeddingClient, err := llamacpp.New(t.Context(), llamacpp.Config{
+		BaseURL: server.URL, Revision: "digest-v1", Dimensions: 2,
 		DocumentPrefix: "search_document: ", QueryPrefix: "search_query: ",
 	})
 	if err != nil {
@@ -84,13 +77,12 @@ func TestDocumentPipelineFromProviderToSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, doc := range []document.Document{
+	docs := []document.Document{
 		{ID: "hotel", Fields: map[string]document.FieldData{"body": {Text: "A quiet hotel near a river."}}},
 		{ID: "shipping", Fields: map[string]document.FieldData{"body": {Text: "Cargo shipping on European rivers."}}},
-	} {
-		if err := svc.AddDocument(t.Context(), doc); err != nil {
-			t.Fatal(err)
-		}
+	}
+	if err := svc.AddDocuments(t.Context(), docs, 32); err != nil {
+		t.Fatal(err)
 	}
 	if err := svc.Commit(t.Context()); err != nil {
 		t.Fatal(err)

@@ -54,6 +54,26 @@ func TestLiveAndPrecomputedSearch(t *testing.T) {
 	}
 }
 
+func TestLiveEmbeddingBatchesAreIndependentOfCommits(t *testing.T) {
+	wiki, _ := wikiInputs(t)
+	client, err := embedding.NewClient(wikiModel(), wikiEmbed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := service.DefaultConfig(client.Model())
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := LiveOptions{Config: cfg, Workers: 2, Batch: 2, EmbedBatch: 32}
+	r, err := RunWiki(t.Context(), wiki, 2, []string{"plantlife"}, client, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.DocumentEmbed.Calls != 1 || r.DocumentEmbed.Texts != 2 || len(r.Checkpoints) != 1 || r.Hits != 2 {
+		t.Fatalf("unexpected batched run: %+v", r)
+	}
+}
+
 func TestLiveFailureAndCancellation(t *testing.T) {
 	wiki, _ := wikiInputs(t)
 	failure := errors.New("provider unavailable")

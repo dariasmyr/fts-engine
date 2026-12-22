@@ -1,4 +1,4 @@
-module github.com/dariasmyr/fts-engine/integrations/ollama
+module github.com/dariasmyr/fts-engine/integrations/llamacpp
 
 go 1.25.0
 

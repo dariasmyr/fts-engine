@@ -44,29 +44,7 @@ func New(ctx context.Context, client embedding.Client, config Config) (*Service,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if client == nil {
-		return nil, fmt.Errorf("%w: missing embedding client", ErrInvalidConfig)
-	}
-	model, expected := client.Model(), config.Pipeline.Model
-	switch {
-	case model.ID != expected.ID:
-		return nil, fmt.Errorf("%w: client model %q, expected %q", ErrInvalidConfig, model.ID, expected.ID)
-	case model.Revision != expected.Revision:
-		return nil, fmt.Errorf("%w: client revision %q, expected %q", ErrInvalidConfig, model.Revision, expected.Revision)
-	case model.Dimensions != expected.Dimensions:
-		return nil, fmt.Errorf("%w: client Dimensions=%d, expected %d", ErrInvalidConfig, model.Dimensions, expected.Dimensions)
-	case model.ContextTokens != expected.ContextTokens:
-		return nil, fmt.Errorf("%w: client ContextTokens=%d, expected %d", ErrInvalidConfig, model.ContextTokens, expected.ContextTokens)
-	case model.DocumentPrefix != expected.DocumentPrefix:
-		return nil, fmt.Errorf("%w: client DocumentPrefix differs from Pipeline.Model", ErrInvalidConfig)
-	case model.QueryPrefix != expected.QueryPrefix:
-		return nil, fmt.Errorf("%w: client QueryPrefix differs from Pipeline.Model", ErrInvalidConfig)
-	}
-	config, err := config.normalized()
-	if err != nil {
-		return nil, err
-	}
-	encoder, err := newBuiltInPipeline(client, config)
+	encoder, err := preparePipeline(client, &config)
 	if err != nil {
 		return nil, err
 	}
@@ -154,6 +132,38 @@ func NewWithEncoders(
 	}, nil
 }
 
+// NewPipeline prepares the same encoder as New without creating an index or store.
+func NewPipeline(client embedding.Client, config Config) (*encoding.Pipeline, error) {
+	return preparePipeline(client, &config)
+}
+
+func preparePipeline(client embedding.Client, config *Config) (*encoding.Pipeline, error) {
+	if client == nil {
+		return nil, fmt.Errorf("%w: missing embedding client", ErrInvalidConfig)
+	}
+	model, expected := client.Model(), config.Pipeline.Model
+	switch {
+	case model.ID != expected.ID:
+		return nil, fmt.Errorf("%w: client model %q, expected %q", ErrInvalidConfig, model.ID, expected.ID)
+	case model.Revision != expected.Revision:
+		return nil, fmt.Errorf("%w: client revision %q, expected %q", ErrInvalidConfig, model.Revision, expected.Revision)
+	case model.Dimensions != expected.Dimensions:
+		return nil, fmt.Errorf("%w: client Dimensions=%d, expected %d", ErrInvalidConfig, model.Dimensions, expected.Dimensions)
+	case model.ContextTokens != expected.ContextTokens:
+		return nil, fmt.Errorf("%w: client ContextTokens=%d, expected %d", ErrInvalidConfig, model.ContextTokens, expected.ContextTokens)
+	case model.DocumentPrefix != expected.DocumentPrefix:
+		return nil, fmt.Errorf("%w: client DocumentPrefix differs from Pipeline.Model", ErrInvalidConfig)
+	case model.QueryPrefix != expected.QueryPrefix:
+		return nil, fmt.Errorf("%w: client QueryPrefix differs from Pipeline.Model", ErrInvalidConfig)
+	}
+	normalized, err := config.normalized()
+	if err != nil {
+		return nil, err
+	}
+	*config = normalized
+	return newBuiltInPipeline(client, normalized)
+}
+
 // newBuiltInPipeline constructs the standard pipeline from an already validated
 // canonical service config. New and Open own normalization and strict
 // validation respectively.
@@ -203,6 +213,37 @@ func (s *Service) AddDocument(
 	}
 
 	return s.index.AddDocument(ctx, doc.ID, batch)
+}
+
+// AddDocuments stages a group of new documents. The built-in encoder batches
+// up to maxTexts chunks per request. Custom encoders process one document at
+// a time. On error, earlier documents may already be staged, as with AddDocument.
+func (s *Service) AddDocuments(ctx context.Context, docs []document.Document, maxTexts int) error {
+	if ctx == nil {
+		return vector.ErrNilContext
+	}
+	if maxTexts < 1 {
+		return fmt.Errorf("%w: maxTexts must be positive", ErrInvalidConfig)
+	}
+	pipeline, ok := s.documentEncoder.(*encoding.Pipeline)
+	if !ok {
+		for _, doc := range docs {
+			if err := s.AddDocument(ctx, doc); err != nil {
+				return err
+			}
+		}
+		return ctx.Err()
+	}
+	batches, err := pipeline.EncodeDocuments(ctx, docs, maxTexts)
+	if err != nil {
+		return err
+	}
+	for i, doc := range docs {
+		if err := s.index.AddDocument(ctx, doc.ID, batches[i]); err != nil {
+			return fmt.Errorf("stage document %q: %w", doc.ID, err)
+		}
+	}
+	return nil
 }
 
 // ReplaceDocument encodes and stages a replacement document.

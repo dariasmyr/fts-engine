@@ -54,8 +54,7 @@ func TestLoadReadsSemanticSearchConfig(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	data := []byte(`semantic:
-  ollama:
-    context_tokens: 2048 # accepted but ignored in existing configs
+  llama_url: http://127.0.0.1:8080
   persistence:
     quantize: true
   build:
@@ -118,8 +117,8 @@ func TestSemanticHNSWProfiles(t *testing.T) {
 			if source != path || !cfg.Semantic.Enabled || cfg.Semantic.Build != wantBuild || cfg.Semantic.Search != wantSearch {
 				t.Fatalf("profile %s: source=%s build=%+v search=%+v", file, source, cfg.Semantic.Build, cfg.Semantic.Search)
 			}
-			if doc, query := cfg.Semantic.Ollama.Prefixes(); cfg.Semantic.Ollama.Model != "bge-m3:latest" || doc != "" || query != "" {
-				t.Fatalf("%s: expected BGE-M3 without prefixes", file)
+			if cfg.Semantic.EmbedBatch != 32 || cfg.Semantic.DocumentPrefix != "" || cfg.Semantic.QueryPrefix != "" {
+				t.Fatalf("%s: expected batches of 32 without prefixes", file)
 			}
 			if file != "config_advanced.yaml" {
 				if cfg.DocumentsPath != filepath.Join("data", "cities-bge", "documents.jsonl") ||
@@ -137,9 +136,13 @@ func TestSemanticHNSWProfiles(t *testing.T) {
 
 func TestLoadRejectsAmbiguousConfig(t *testing.T) {
 	for _, data := range []string{
+		"semantic:\n  context_tokens: -1",
+		"semantic:\n  dimensions: -1",
+		"semantic:\n  embed_batch: -1",
+		"semantic:\n  document_batch: -1",
 		"data_dir: example\ndocuments_path: other",
-		"semantic:\n  ollama:\n    modle: bge-m3",
-		"semantic:\n  ollama:\n    dimensions: 0",
+		"semantic:\n  llama_urll: http://localhost:8080",
+		"semantic:\n  embed_batch: 1025",
 		"semantic:\n  chunking: {target_bytes: 50, max_bytes: 40}",
 		"max_documents: 10\n---\nmax_documents: 11",
 	} {
@@ -173,7 +176,7 @@ func TestValidateConfigAppliesFallbacksFromDefaultConfig(t *testing.T) {
 	cfg.Semantic.MaxLiveVectors = 0
 	cfg.Semantic.Build = SemanticBuildConfig{}
 	cfg.Semantic.Search = SemanticSearchConfig{}
-	cfg.Semantic.Ollama = SemanticOllamaConfig{}
+	cfg.Semantic.EmbedBatch = 0
 	cfg.Semantic.Persistence.Path = ""
 	cfg.Semantic.Persistence.MaxFileBytes = 0
 	cfg.Semantic.Persistence.MaxLoadBytes = 0
@@ -266,7 +269,6 @@ func TestConfigStructsDoNotUseEnvDefaults(t *testing.T) {
 		reflect.TypeOf(PipelineConfig{}),
 		reflect.TypeOf(SemanticConfig{}),
 		reflect.TypeOf(SemanticSearchConfig{}),
-		reflect.TypeOf(SemanticOllamaConfig{}),
 		reflect.TypeOf(SemanticPersistenceConfig{}),
 		reflect.TypeOf(SemanticCompactionConfig{}),
 	} {

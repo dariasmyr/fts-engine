@@ -19,23 +19,30 @@ behavior changes.
 
 ## Go API changes since the earlier v2 baseline
 
-If you used the pre-release Ollama client, import
-`github.com/dariasmyr/fts-engine/integrations/ollama` in place of the engine
-subpackage. Remove `ContextTokens` from `ollama.Config`. Only `Model` is
-required; omit `Dimensions` for discovery or supply a positive expected size.
-`BaseURL` defaults to `http://localhost:11434`. `embedding.Client` is unchanged.
-The [live example](integrations/ollama/examples/help-center-search/main.go)
-now belongs to the adapter module. Before publication, external applications
-using a local checkout must replace both modules in their own `go.mod`:
+The pre-release `integrations/ollama` module has been removed. Use
+the separate `github.com/dariasmyr/fts-engine/integrations/llamacpp` module
+and remove the old adapter's `require` and `replace` directives. The
+`embedding.Client` interface is unchanged. For a local checkout:
 
 ```go
+require (
+    github.com/dariasmyr/fts-engine/v2 v2.0.0
+    github.com/dariasmyr/fts-engine/integrations/llamacpp v0.0.0
+)
+
 replace github.com/dariasmyr/fts-engine/v2 => /absolute/path/to/fts-engine
-replace github.com/dariasmyr/fts-engine/integrations/ollama => /absolute/path/to/fts-engine/integrations/ollama
+replace github.com/dariasmyr/fts-engine/integrations/llamacpp => /absolute/path/to/fts-engine/integrations/llamacpp
 ```
 
-Use the checkout's `v2.0.0` and `v0.0.0` requirements for the core and
-adapter respectively with those replacements. They do not imply published
-tags. See [adapter setup and revision checks](integrations/ollama/README.md).
+Start [llama-server with the desired GGUF](integrations/llamacpp/README.md#run).
+Replace `semantic.ollama` in demo YAML with `semantic.llama_url` (default
+`http://127.0.0.1:8080`); move any document and query prefixes directly under
+`semantic`. For a plain alias, specify `semantic.llama_revision`. In benchmarks
+replace `-ollama` with `-llama-url` and, if needed, `-llama-revision`.
+`-model` now checks the served alias without its SHA-256 suffix.
+Rebuild semantic indexes in a fresh directory: the provider-specific model
+identity and revision differ even with the same weights.
+
 The old demo `cmd/fts` is now [prepare and search](demo/README.md#run);
 the experiment runner moved to [semantic-live](benchmarks/README.md#live-indexing-and-search).
 

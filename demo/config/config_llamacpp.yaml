@@ -1,0 +1,18 @@
+dump_path: ./data/enwiki-latest-abstract1.xml.gz
+max_documents: 0 # Read the entire shard.
+data_dir: ./data/wiki-bge-llama-example
+
+semantic:
+  enabled: true
+  llama_url: http://127.0.0.1:8080
+  model: bge-m3
+  dimensions: 1024
+  context_tokens: 4096 # per sequence: 98304 / 24 slots
+  workers: 2
+  document_batch: 32 # Documents per worker group.
+  embed_batch: 32
+  checkpoint_documents: 25000 # Commit every 25,000 documents, then the remainder.
+  search:
+    ef_search: 200
+  persistence:
+    quantize: false

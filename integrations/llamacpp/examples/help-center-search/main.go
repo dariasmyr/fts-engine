@@ -4,21 +4,17 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strconv"
 
-	"github.com/dariasmyr/fts-engine/integrations/ollama"
+	"github.com/dariasmyr/fts-engine/integrations/llamacpp"
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 )
 
 func main() {
 	ctx := context.Background()
-	opts := ollama.Config{
-		BaseURL:    os.Getenv("OLLAMA_URL"),
-		Model:      envOr("OLLAMA_MODEL", "bge-m3:latest"),
-		Dimensions: envIntOr("OLLAMA_DIMENSIONS", 0),
-	}
-	client, err := ollama.New(ctx, opts)
+	client, err := llamacpp.New(ctx, llamacpp.Config{
+		BaseURL: os.Getenv("LLAMA_URL"), Revision: os.Getenv("LLAMA_REVISION"),
+	})
 	must(err)
 	config, err := service.DefaultConfig(client.Model())
 	must(err)
@@ -31,11 +27,13 @@ func main() {
 		"tracking": "Track your shipment using the carrier link in your dispatch email.",
 		"billing":  "Download a copy of your invoice from the billing page.",
 	}
+	var docs []document.Document
 	for _, id := range []document.ID{"returns", "tracking", "billing"} {
-		must(semanticService.AddDocument(ctx, document.Document{ID: id, Fields: map[string]document.FieldData{
+		docs = append(docs, document.Document{ID: id, Fields: map[string]document.FieldData{
 			"body": {Text: articles[id]},
-		}}))
+		}})
 	}
+	must(semanticService.AddDocuments(ctx, docs, 32))
 	must(semanticService.Commit(ctx))
 
 	query := "I changed my mind about my purchase. Can I get my money back?"
@@ -46,23 +44,6 @@ func main() {
 		id := hit.BestChunk.DocID
 		fmt.Printf("%s: %s (distance %.4f)\n", id, articles[id], hit.BestChunkDistance)
 	}
-}
-
-func envOr(name, fallback string) string {
-	if value := os.Getenv(name); value != "" {
-		return value
-	}
-	return fallback
-}
-
-func envIntOr(name string, fallback int) int {
-	value := os.Getenv(name)
-	if value == "" {
-		return fallback
-	}
-	parsed, err := strconv.Atoi(value)
-	must(err)
-	return parsed
 }
 
 func must(err error) {

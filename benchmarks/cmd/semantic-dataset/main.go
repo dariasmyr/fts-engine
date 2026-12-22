@@ -9,9 +9,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/dariasmyr/fts-engine/integrations/ollama"
+	"github.com/dariasmyr/fts-engine/v2/benchmarks/internal/llamaflags"
 	"github.com/dariasmyr/fts-engine/v2/benchmarks/internal/semanticbench"
-	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 )
 
 func main() {
@@ -19,8 +18,7 @@ func main() {
 	wiki := flag.String("wiki", "", "Wikipedia abstracts XML dump (.xml.gz)")
 	queries := flag.String("queries", "", "UTF-8 text file with one query per line")
 	limit := flag.Int("limit", 0, "number of documents to embed (0 = all)")
-	var config ollama.Config
-	semanticbench.OllamaFlags(flag.CommandLine, &config)
+	newClient := llamaflags.Register(flag.CommandLine)
 	depth := flag.Int("depth", 100, "number of exact nearest documents per query")
 	flag.Parse()
 	if *dir == "" || *wiki == "" || *queries == "" || *depth < 1 || flag.NArg() != 0 ||
@@ -29,9 +27,6 @@ func main() {
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	newClient := func(ctx context.Context) (embedding.Client, error) {
-		return ollama.New(ctx, config)
-	}
 	hash, err := semanticbench.GenerateDataset(ctx, newClient, *wiki, *queries, *dir, *limit, *depth)
 	stop()
 	if err != nil {

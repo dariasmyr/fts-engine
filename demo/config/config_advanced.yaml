@@ -65,11 +65,11 @@ semantic:
     ef_construction: 128
   search:
     ef_search: 96
-  ollama:
-    model: "bge-m3:latest"
-    # base_url: "http://localhost:11434"
-    # dimensions: 1024 # optional check; discovered automatically
-    truncate: false # Let the pipeline split text; reject oversized inputs rather than truncate them.
+  llama_url: http://127.0.0.1:8080
+  model: bge-m3
+  dimensions: 1024
+  context_tokens: 4096
+  embed_batch: 32
   persistence:
     enabled: true
     path: "./data/wiki-bge/semantic"

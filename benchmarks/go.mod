@@ -5,7 +5,7 @@ go 1.25.0
 require (
 	github.com/blevesearch/bleve/v2 v2.4.4
 	github.com/blugelabs/bluge v0.2.2
-	github.com/dariasmyr/fts-engine/integrations/ollama v0.0.0
+	github.com/dariasmyr/fts-engine/integrations/llamacpp v0.0.0
 	github.com/dariasmyr/fts-engine/v2 v2.0.0
 )
 
@@ -49,4 +49,4 @@ require (
 
 replace github.com/dariasmyr/fts-engine/v2 => ../
 
-replace github.com/dariasmyr/fts-engine/integrations/ollama v0.0.0 => ../integrations/ollama
+replace github.com/dariasmyr/fts-engine/integrations/llamacpp v0.0.0 => ../integrations/llamacpp

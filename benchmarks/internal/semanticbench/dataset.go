@@ -11,17 +11,22 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
 )
 
 type source struct {
-	Source       string `json:"source"`
-	Model        string `json:"model"`
-	Revision     string `json:"revision"`
-	Dimensions   int    `json:"dimensions"`
-	QueryLengths []int  `json:"query_lengths"`
+	Source         string       `json:"source"`
+	QueryHash      string       `json:"query_text_sha256"`
+	Chunking       chunk.Config `json:"chunking"`
+	DocumentPrefix string       `json:"document_prefix"`
+	QueryPrefix    string       `json:"query_prefix"`
+	Model          string       `json:"model"`
+	Revision       string       `json:"revision"`
+	Dimensions     int          `json:"dimensions"`
+	QueryLengths   []int        `json:"query_lengths"`
 }
 
 type manifest struct {

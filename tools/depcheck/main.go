@@ -17,7 +17,7 @@ import (
 const (
 	rootModule       = "github.com/dariasmyr/fts-engine/v2"
 	demoModule       = "github.com/dariasmyr/fts-engine/demo"
-	ollamaModule     = "github.com/dariasmyr/fts-engine/integrations/ollama"
+	adapterPath      = "github.com/dariasmyr/fts-engine/integrations/llamacpp"
 	benchmarksModule = "github.com/dariasmyr/fts-engine/v2/benchmarks"
 	contextcheckPath = rootModule + "/internal/contextcheck"
 )
@@ -78,26 +78,26 @@ var importRules = []importRule{
 		ownerPrefix:      demoModule,
 		ownerDescription: "demo/*",
 		allowedPrefixes:  []string{rootModule + "/pkg/", demoModule + "/internal/"},
-		rule:             "demo/* may import public pkg/* and demo/internal/*; internal/client may also use Ollama",
+		rule:             "demo/* may import public pkg/* and demo/internal/*; internal/client may also use llama.cpp",
 		hint:             "move the dependency into demo/internal/* or consume a public pkg/* package instead",
 	},
 	{
 		ownerPrefix:      benchmarksModule,
 		ownerDescription: "benchmarks/*",
 		allowedPrefixes:  []string{rootModule + "/pkg/", benchmarksModule + "/internal/", benchmarksModule + "/adapters/"},
-		rule:             "benchmarks/* may import public pkg/* and benchmark-owned packages; only semantic-dataset and semantic-live may use Ollama",
+		rule:             "benchmarks/* may import public pkg/* and benchmark-owned packages; only online tools may use llama.cpp",
 		hint:             "keep benchmark-only implementation inside benchmarks/internal/* or benchmarks/adapters/*",
 	},
 	{
-		ownerPrefix:      ollamaModule + "/examples/",
-		ownerDescription: "Ollama examples",
+		ownerPrefix:      adapterPath + "/examples/",
+		ownerDescription: "llama.cpp examples",
 		allowedPrefixes:  []string{rootModule + "/pkg/"},
-		rule:             "Ollama examples may import the adapter and public pkg/*",
+		rule:             "llama.cpp examples may import the adapter and public pkg/*",
 		hint:             "use public engine packages only",
 	},
 	{
-		ownerPrefix:      ollamaModule,
-		ownerDescription: "Ollama adapter",
+		ownerPrefix:      adapterPath,
+		ownerDescription: "llama.cpp adapter",
 		allowedPrefixes:  []string{rootModule + "/pkg/embedding"},
 		rule:             "the adapter may use only the engine embedding contract",
 	},
@@ -120,7 +120,7 @@ var architectureRules = []architectureRule{
 	repositoryRule(rootModule + "/pkg/chunk"),
 	repositoryRule(rootModule + "/pkg/document"),
 	repositoryRule(rootModule + "/pkg/embedding"),
-	repositoryRule(ollamaModule, rootModule+"/pkg/embedding"),
+	repositoryRule(adapterPath, rootModule+"/pkg/embedding"),
 	repositoryRule(rootModule+"/pkg/filter", rootModule+"/internal/fnv"),
 	repositoryRule(rootModule+"/pkg/fts", rootModule+"/pkg/document", rootModule+"/pkg/posting"),
 	repositoryRule(
@@ -278,7 +278,7 @@ func wireRule(owner string, forbidden []string, allowed ...string) architectureR
 }
 
 func main() {
-	workspace := flag.Bool("workspace", false, "require and check all four modules")
+	workspace := flag.Bool("workspace", false, "require and check all workspace modules")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		fatalf("unexpected arguments: %v", flag.Args())
@@ -294,7 +294,7 @@ func main() {
 	if *workspace {
 		dirs["demo"] = demoModule
 		dirs["benchmarks"] = benchmarksModule
-		dirs["integrations/ollama"] = ollamaModule
+		dirs["integrations/llamacpp"] = adapterPath
 	}
 	for moduleDir, modulePath := range dirs {
 		if _, err := os.Stat(filepath.Join(rootDir, moduleDir, "go.mod")); err != nil {
@@ -358,8 +358,8 @@ func checkImportRules(pkgs []listedPackage) []violation {
 		rule := importRules[i]
 		if packageMatches(pkg.ImportPath, benchmarksModule+"/cmd") && !canUseAdapter(pkg.ImportPath) {
 			for _, dep := range pkg.Deps {
-				if packageMatches(dep, ollamaModule) {
-					violations = append(violations, violation{from: pkg.ImportPath, to: dep, rule: "offline commands must not depend on Ollama, even transitively"})
+				if packageMatches(dep, adapterPath) {
+					violations = append(violations, violation{from: pkg.ImportPath, to: dep, rule: "offline commands must not depend on llama.cpp, even transitively"})
 				}
 			}
 		}
@@ -383,15 +383,16 @@ func canUseAdapter(owner string) bool {
 	return owner == demoModule+"/internal/client" ||
 		owner == benchmarksModule+"/cmd/semantic-dataset" ||
 		owner == benchmarksModule+"/cmd/semantic-live" ||
-		packageMatches(owner, ollamaModule+"/examples")
+		owner == benchmarksModule+"/cmd/semantic-sweep" ||
+		owner == benchmarksModule+"/internal/llamaflags" ||
+		packageMatches(owner, adapterPath+"/examples")
 }
 
 func allowedImport(owner, imp string, allowedPrefixes []string) bool {
-	if imp == ollamaModule {
+	if imp == adapterPath {
 		return canUseAdapter(owner)
 	}
-	if packageMatches(imp, rootModule+"/pkg/embedding/ollama") ||
-		(packageMatches(imp, benchmarksModule) && !packageMatches(owner, benchmarksModule)) {
+	if packageMatches(imp, benchmarksModule) && !packageMatches(owner, benchmarksModule) {
 		return false
 	}
 	if !repositoryImport(imp) {
@@ -470,7 +471,7 @@ func packageMatches(importPath, packagePrefix string) bool {
 }
 
 func repositoryImport(path string) bool {
-	return packageMatches(path, rootModule) || packageMatches(path, demoModule) || packageMatches(path, ollamaModule)
+	return packageMatches(path, rootModule) || packageMatches(path, demoModule) || packageMatches(path, adapterPath)
 }
 
 func listPackages(rootDir, moduleDir string) ([]listedPackage, error) {

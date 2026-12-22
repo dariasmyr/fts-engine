@@ -4,7 +4,7 @@ on:
   pull_request:
     paths: &paths
       - 'demo/**'
-      - 'integrations/ollama/**'
+      - 'integrations/llamacpp/**'
       - 'pkg/**'
       - 'internal/**'
       - '*.go'

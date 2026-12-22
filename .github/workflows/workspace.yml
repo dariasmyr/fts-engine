@@ -32,9 +32,9 @@ jobs:
             go.sum
             demo/go.sum
             benchmarks/go.sum
-            integrations/ollama/go.mod
-      - run: go build ./... ./demo/... ./benchmarks/... ./integrations/ollama/...
-      - run: go vet ./... ./demo/... ./benchmarks/... ./integrations/ollama/...
+            integrations/llamacpp/go.mod
+      - run: go build ./... ./demo/... ./benchmarks/... ./integrations/llamacpp/...
+      - run: go vet ./... ./demo/... ./benchmarks/... ./integrations/llamacpp/...
       - run: go run ./tools/depcheck -workspace
       - name: Check integration-tagged imports without a live server
         run: GOFLAGS=-tags=integration go run ./tools/depcheck -workspace
@@ -43,5 +43,5 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           if [[ -z "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- go.work go.work.sum go.mod go.sum '*/go.mod' '*/go.sum'; then
-            go test -count=1 ./... ./demo/... ./benchmarks/... ./integrations/ollama/...
+            go test -count=1 ./... ./demo/... ./benchmarks/... ./integrations/llamacpp/...
           fi

@@ -126,6 +126,31 @@ func TestGenerateDatasetMatchesFrozenExport(t *testing.T) {
 	}
 }
 
+func TestCompareFrozenReference(t *testing.T) {
+	wiki, queries := wikiInputs(t)
+	ref, err := LoadReference(t.Context(), "testdata/wiki-v1", wiki, queries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := embedding.NewClient(wikiModel(), wikiEmbed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ref.Compare(t.Context(), client, 2, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Top1Matches != 1 || got.TopKOverlap != 2 || got.MinCosine < 0.99999 || got.Documents != 2 {
+		t.Fatalf("unexpected agreement: %+v", got)
+	}
+	if err := os.WriteFile(queries, []byte("different\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadReference(t.Context(), "testdata/wiki-v1", wiki, queries); err == nil {
+		t.Fatal("accepted different query texts")
+	}
+}
+
 func TestGenerateDatasetDoesNotPublishOnFailure(t *testing.T) {
 	wiki, queries := wikiInputs(t)
 	unavailable := errors.New("model unavailable")

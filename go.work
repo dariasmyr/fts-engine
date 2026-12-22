@@ -4,5 +4,5 @@ use (
 	.
 	./benchmarks
 	./demo
-	./integrations/ollama
+	./integrations/llamacpp
 )

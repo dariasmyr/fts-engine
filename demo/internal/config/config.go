@@ -26,12 +26,20 @@ type Config struct {
 type SemanticConfig struct {
 	Enabled             bool                      `yaml:"enabled"`
 	Workers             int                       `yaml:"workers"`
+	DocumentBatch       int                       `yaml:"document_batch"`
+	EmbedBatch          int                       `yaml:"embed_batch"`
+	LlamaURL            string                    `yaml:"llama_url"`
+	Model               string                    `yaml:"model"`
+	Dimensions          int                       `yaml:"dimensions"`
+	ContextTokens       int                       `yaml:"context_tokens"`
+	LlamaRevision       string                    `yaml:"llama_revision"`
+	DocumentPrefix      string                    `yaml:"document_prefix"`
+	QueryPrefix         string                    `yaml:"query_prefix"`
 	CheckpointDocuments int                       `yaml:"checkpoint_documents"`
 	MaxLiveVectors      int                       `yaml:"max_live_vectors"`
 	Build               SemanticBuildConfig       `yaml:"build"`
 	Chunking            *ChunkingConfig           `yaml:"chunking"`
 	Search              SemanticSearchConfig      `yaml:"search"`
-	Ollama              SemanticOllamaConfig      `yaml:"ollama"`
 	Persistence         SemanticPersistenceConfig `yaml:"persistence"`
 	Compaction          SemanticCompactionConfig  `yaml:"compaction"`
 }
@@ -42,11 +50,8 @@ type ChunkingConfig struct {
 	OverlapBytes int `yaml:"overlap_bytes"`
 }
 
-func (s SemanticConfig) ChunkConfig() chunk.Config {
-	if s.Chunking == nil {
-		return chunk.Config{TargetBytes: 2500, MaxBytes: 3000, OverlapBytes: 400}
-	}
-	return chunk.Config(*s.Chunking)
+func (c ChunkingConfig) Config() chunk.Config {
+	return chunk.Config(c)
 }
 
 type SemanticBuildConfig struct {
@@ -56,27 +61,6 @@ type SemanticBuildConfig struct {
 
 type SemanticSearchConfig struct {
 	EfSearch int `yaml:"ef_search"`
-}
-
-type SemanticOllamaConfig struct {
-	BaseURL             string  `yaml:"base_url"`
-	Model               string  `yaml:"model"`
-	Dimensions          *int    `yaml:"dimensions"`
-	LegacyContextTokens int     `yaml:"context_tokens"` // Ignored: discovered by Ollama.
-	DocumentPrefix      *string `yaml:"document_prefix"`
-	QueryPrefix         *string `yaml:"query_prefix"`
-	Truncate            bool    `yaml:"truncate"`
-}
-
-// Prefixes preserves explicit empty strings and trailing spaces in YAML.
-func (c SemanticOllamaConfig) Prefixes() (document, query string) {
-	if c.DocumentPrefix != nil {
-		document = *c.DocumentPrefix
-	}
-	if c.QueryPrefix != nil {
-		query = *c.QueryPrefix
-	}
-	return document, query
 }
 
 type SemanticPersistenceConfig struct {
@@ -273,14 +257,12 @@ func defaultConfig() Config {
 		Semantic: SemanticConfig{
 			Compaction:          SemanticCompactionConfig{Mode: "full"},
 			Workers:             2,
+			EmbedBatch:          32,
 			CheckpointDocuments: 25_000,
 			MaxLiveVectors:      1_000_000,
 			Build:               SemanticBuildConfig{MaxNeighbors: 16, EfConstruction: 128},
 			Search: SemanticSearchConfig{
 				EfSearch: 96,
-			},
-			Ollama: SemanticOllamaConfig{
-				Model: "bge-m3:latest",
 			},
 			Persistence: SemanticPersistenceConfig{
 				Enabled:      true,
@@ -308,8 +290,10 @@ func validateConfig(cfg *Config) error {
 	if cfg.DocumentsPath == "" {
 		cfg.DocumentsPath = defaults.DocumentsPath
 	}
-	if err := cfg.Semantic.ChunkConfig().Validate(); err != nil {
-		return fmt.Errorf("semantic.chunking: %w", err)
+	if c := cfg.Semantic.Chunking; c != nil {
+		if err := c.Config().Validate(); err != nil {
+			return fmt.Errorf("semantic.chunking: %w", err)
+		}
 	}
 	if cfg.MaxDocuments < 0 {
 		return fmt.Errorf("max_documents must be >= 0")
@@ -364,8 +348,20 @@ func validateConfig(cfg *Config) error {
 	if cfg.Mode.Type == "" {
 		cfg.Mode.Type = defaults.Mode.Type
 	}
+	if cfg.Semantic.Dimensions < 0 || cfg.Semantic.ContextTokens < 0 {
+		return fmt.Errorf("semantic.dimensions and semantic.context_tokens must be non-negative")
+	}
 	if cfg.Semantic.Workers <= 0 {
 		cfg.Semantic.Workers = defaults.Semantic.Workers
+	}
+	if cfg.Semantic.DocumentBatch < 0 {
+		return fmt.Errorf("semantic.document_batch must be non-negative")
+	}
+	if cfg.Semantic.EmbedBatch < 0 || cfg.Semantic.EmbedBatch > 1024 {
+		return fmt.Errorf("semantic.embed_batch must be between 1 and 1024 or zero for automatic selection")
+	}
+	if cfg.Semantic.EmbedBatch == 0 {
+		cfg.Semantic.EmbedBatch = defaults.Semantic.EmbedBatch
 	}
 	if cfg.Semantic.CheckpointDocuments <= 0 {
 		cfg.Semantic.CheckpointDocuments = defaults.Semantic.CheckpointDocuments
@@ -388,12 +384,6 @@ func validateConfig(cfg *Config) error {
 	}
 	if cfg.Semantic.Search.EfSearch == 0 {
 		cfg.Semantic.Search.EfSearch = defaults.Semantic.Search.EfSearch
-	}
-	if cfg.Semantic.Ollama.Model == "" {
-		cfg.Semantic.Ollama.Model = defaults.Semantic.Ollama.Model
-	}
-	if d := cfg.Semantic.Ollama.Dimensions; d != nil && *d <= 0 {
-		return fmt.Errorf("semantic.ollama.dimensions must be positive or omitted for automatic discovery")
 	}
 	if cfg.Semantic.Persistence.Path == "" {
 		cfg.Semantic.Persistence.Path = defaults.Semantic.Persistence.Path

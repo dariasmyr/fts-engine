@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -53,7 +52,7 @@ func workflowConfig(t *testing.T) *config.Config {
 	c.DocumentsPath = filepath.Join(root, "documents.jsonl")
 	c.FTS.Persistence.Path = filepath.Join(root, "fts")
 	c.Semantic.Persistence.Path = filepath.Join(root, "semantic")
-	c.Semantic.Ollama.BaseURL = "http://127.0.0.1:1"
+	c.Semantic.LlamaURL = "http://127.0.0.1:1"
 	c.Semantic.CheckpointDocuments = 2
 	writeDump(t, c.DumpPath, "London", "Paris", "Rome")
 	return c
@@ -118,31 +117,36 @@ func TestResumeAndReopen(t *testing.T) {
 	var documents, queries, revision atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/tags":
-			fmt.Fprintf(w, `{"models":[{"name":"bge-m3:latest","digest":"v%d"}]}`, revision.Load())
-		case "/api/show":
-			io.WriteString(w, `{"model_info":{"general.architecture":"test","test.embedding_length":2,"test.context_length":512}}`)
-		case "/api/embed":
-			var body struct{ Input []string }
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Input) != 1 {
+		case "/v1/models":
+			fmt.Fprintf(w, `{"data":[{"id":"encoder-%064x","meta":{"n_embd":2,"n_ctx":512}}]}`, revision.Load())
+		case "/v1/embeddings":
+			var body struct {
+				Input []string
+				Model string
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Input) == 0 {
 				t.Errorf("bad embed: %+v %v", body, err)
 				http.Error(w, "bad input", 400)
 				return
 			}
 			if body.Input[0] == "city" {
 				queries.Add(1)
-			} else if documents.Add(1) == 3 {
+			} else if documents.Add(int32(len(body.Input))) == 3 {
 				http.Error(w, "interrupted", 503)
 				return
 			}
-			io.WriteString(w, `{"embeddings":[[1,0]]}`)
+			rows := make([]map[string]any, len(body.Input))
+			for i := range rows {
+				rows[i] = map[string]any{"index": i, "embedding": []float32{1, 0}}
+			}
+			json.NewEncoder(w).Encode(map[string]any{"model": body.Model, "data": rows})
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer server.Close()
 	cfg.Semantic.Enabled = true
-	cfg.Semantic.Ollama.BaseURL = server.URL
+	cfg.Semantic.LlamaURL = server.URL
 	cfg.Semantic.Chunking = &config.ChunkingConfig{TargetBytes: 120, MaxBytes: 150, OverlapBytes: 20}
 	if err := Prepare(ctx, log, cfg); err == nil || documents.Load() != 3 {
 		t.Fatalf("expected provider interruption: %v calls=%d", err, documents.Load())
@@ -219,12 +223,12 @@ func TestResumeAndReopen(t *testing.T) {
 		t.Fatalf("revision mismatch: %v", err)
 	}
 	server.Close()
-	if _, _, err := openSearch(ctx, log, cfg); err == nil || !strings.Contains(err.Error(), "Ollama") {
+	if _, _, err := openSearch(ctx, log, cfg); err == nil || !strings.Contains(err.Error(), "llama.cpp") {
 		t.Fatalf("unavailable provider: %v", err)
 	}
 	cfg.Semantic.Enabled = false
 	if _, _, err := openSearch(ctx, log, cfg); err != nil {
-		t.Fatalf("lexical fallback without Ollama: %v", err)
+		t.Fatalf("lexical fallback without llama-server: %v", err)
 	}
 }
 
