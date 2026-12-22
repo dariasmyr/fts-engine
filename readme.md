@@ -35,7 +35,6 @@ For external integrations, prefer these public packages:
 - `pkg/vector` - cosine distance, Float32 and Int8 matrices, search contracts, and immutable result filters
 - `pkg/vector/hnsw` - deterministic HNSW construction and immutable approximate search
 - `pkg/embedding` - provider-neutral embedding clients and transformations
-- `pkg/embedding/ollama` - Ollama `/api/embed` transport
 - `pkg/semantic/index` - chunk-aware semantic index and generation-based Store
 - `pkg/semantic/service` - document encoding and model-backed semantic search
 
@@ -132,9 +131,22 @@ Notes:
 `pkg/semantic/service` adds document encoding and model-backed text search, while
 `pkg/semantic/encoding` contains the reusable input adapter.
 
-Embedding providers implement the provider-neutral `embedding.Client` interface.
-Every client is permanently bound to one validated `embedding.Model`; custom
-functions can be adapted with `embedding.NewClient`. `service.New` creates the
+For **prepared vectors**, start directly with
+[`index.New`](examples/client-library/semantic/search-precomputed-embeddings/main.go).
+For **text**, supply an `embedding.Client` to the service. Use the
+[optional Ollama adapter](integrations/ollama/README.md) or wrap your own
+concurrency-safe function with signature `func(context.Context, []string) ([][]float32, error)`:
+
+```go
+client, err := embedding.NewClient(embedding.Model{
+	ID: "support-en", Revision: "2026-01", Dimensions: 1024,
+}, embedBatch) // Return one vector per input, in order.
+if err != nil {
+	return err
+}
+```
+
+Every client is bound to one validated `embedding.Model`. `service.New` creates the
 document and query paths and applies model prefixes. `service.Config` combines
 the immutable index contract with the immutable model pipeline contract:
 
@@ -365,8 +377,9 @@ for commit visibility, [`search-precomputed-embeddings`](examples/client-library
 for direct index use, and
 [`custom-encoding-pipeline`](examples/client-library/semantic/custom-encoding-pipeline/main.go)
 for `encoding.NewPipeline` with `service.NewWithEncoders`. The
-[`help-center-search` example](examples/client-library/semantic/help-center-search/main.go)
-shows the higher-level model-backed path.
+[`help-center-search` example](integrations/ollama/examples/help-center-search/main.go)
+uses the optional `github.com/dariasmyr/fts-engine/integrations/ollama` module.
+The engine only needs an `embedding.Client`.
 
 **Ollama:** Use the same model revision for indexing and queries. `ollama.New`
 checks the digest at startup, but `/api/embed` uses the model name or tag.
@@ -969,8 +982,9 @@ go run ./examples/client-library/semantic/reopen-and-rollback
 
 This repository also contains project-specific tooling:
 
-- `demo/` - demo app module
+- `demo/` - [prepare a corpus and search it without the XML dump](demo/README.md#run)
 - `benchmarks/` - benchmark suite and reports
+- `tools/bench/` - [offline core search benchmarks](benchmarks/README.md#core-search-benchmarks): `go run ./tools/bench -suite=lexical,semantic`
 
 If you need those flows, use their local docs instead of treating them as the main library entry point.
 
@@ -982,13 +996,15 @@ Run public-package tests:
 go test ./pkg/...
 ```
 
-Run all tests:
+Run all four modules' tests from the workspace root:
 
 ```bash
-go test ./...
+go test ./... ./demo/... ./benchmarks/... ./integrations/ollama/...
 ```
 
-The repository uses a root `go.work` workspace. Run multi-module commands from repository root or from a submodule directory inside this workspace. The child modules also keep a local `replace ../` fallback so current Go tooling can resolve the root library module consistently during module-local commands.
+Use `GOWORK=off go test ./...` from the root to test just the library.
+Until tags are published, the child modules use local `replace` directives for
+the engine and, where needed, the adapter.
 
 Run the demo module tests:
 
@@ -1005,17 +1021,54 @@ Run the benchmarks module tests:
 After Go build/test checks pass, run repository dependency policy checks:
 
 ```bash
-go run ./tools/depcheck
+go run ./tools/depcheck                       # core only
+go run ./tools/depcheck -workspace            # require all four modules
+GOFLAGS=-tags=integration go run ./tools/depcheck -workspace
 ```
+
+### Module CI
+
+[Core](.github/workflows/core.yml), [Ollama](.github/workflows/ollama.yml),
+[Demo](.github/workflows/demo.yml) and [Benchmarks](.github/workflows/benchmarks.yml)
+use the same [matrix](.github/workflows/module.yml): Go 1.25 and stable on
+Linux, stable on macOS, with race checks on Linux stable. Each runs with
+`GOWORK=off` and can be dispatched manually. To reproduce the common checks
+locally, run these commands from the module directory (`.`, `demo/`,
+`benchmarks/` or `integrations/ollama/`):
+
+```bash
+export GOWORK=off
+go mod tidy -diff
+go mod verify
+go test -count=1 ./...
+go vet ./...
+go build ./...
+```
+
+On pull requests and pushes to `master`, changes to `pkg/`, `internal/` or
+root module dependencies trigger all four. Changes to `integrations/ollama/`
+trigger Ollama and both consumers. Demo and benchmarks changes trigger only
+their own module checks. Core examples and tools trigger Core.
+
+[Workspace](.github/workflows/workspace.yml) always checks the combined
+build, vet and import rules. It also runs the full workspace tests when
+module or workspace manifests or checksums change, and on manual runs.
+The module workflows use path filters, so their checks can be absent on a PR.
+
+### Dependency policy
 
 `depcheck` is a post-toolchain architecture check. It validates only the repository's stable architecture boundaries:
 
 - `pkg/*` may depend only on `pkg/*` and root `internal/*` inside this repository, subject to package-level rules
 - `examples/*` may import only public `pkg/*`
-- `demo/*` may import only public `pkg/*` and `demo/internal/*`
-- `benchmarks/*` may import only public `pkg/*`, `benchmarks/internal/*`, and `benchmarks/adapters/*`
+- `integrations/ollama` imports only `pkg/embedding` from the engine; its examples can use public engine packages
+- `demo/*` may import public `pkg/*` and `demo/internal/*`; `internal/client` also imports the adapter
+- `benchmarks/*` may import public `pkg/*`, `benchmarks/internal/*`, and `benchmarks/adapters/*`; only `cmd/semantic-dataset` and `cmd/semantic-live` import the adapter
 
-The shared `internal/contextcheck` package is allowed by `depcheck` wherever Go's `internal` visibility permits it. The package itself cannot depend on other repository packages.
+Module boundaries also apply to internal and external tests. Package-level
+allowlists apply to production imports. Offline benchmark commands cannot
+depend on the adapter even transitively. Module CI uses the local replacements
+in each `go.mod` until publication.
 
 `depcheck` does not try to validate every possible external dependency or historical path name. Its scope is the permanent internal module and package boundary policy.
 

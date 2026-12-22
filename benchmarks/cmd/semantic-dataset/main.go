@@ -9,8 +9,9 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/dariasmyr/fts-engine/integrations/ollama"
 	"github.com/dariasmyr/fts-engine/v2/benchmarks/internal/semanticbench"
-	"github.com/dariasmyr/fts-engine/v2/pkg/embedding/ollama"
+	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
 )
 
 func main() {
@@ -21,19 +22,21 @@ func main() {
 	var config ollama.Config
 	flag.StringVar(&config.BaseURL, "ollama", "http://localhost:11434", "Ollama base URL")
 	flag.StringVar(&config.Model, "model", "nomic-embed-text:latest", "embedding model")
-	flag.IntVar(&config.Dimensions, "dimensions", 768, "expected model dimensions")
-	flag.IntVar(&config.ContextTokens, "context-tokens", 2048, "expected model context window")
-	flag.StringVar(&config.DocumentPrefix, "document-prefix", "search_document: ", "document embedding prefix")
-	flag.StringVar(&config.QueryPrefix, "query-prefix", "search_query: ", "query embedding prefix")
+	flag.IntVar(&config.Dimensions, "dimensions", 0, "expected dimensions (0: discover)")
+	applyPrefixes := semanticbench.PrefixFlags(flag.CommandLine, &config.Model, &config.DocumentPrefix, &config.QueryPrefix)
 	depth := flag.Int("depth", 100, "number of exact nearest documents per query")
 	flag.Parse()
+	applyPrefixes()
 	if *dir == "" || *wiki == "" || *queries == "" || *depth < 1 || flag.NArg() != 0 ||
 		*limit < 0 || (*limit > 0 && *limit < *depth) {
 		flag.Usage()
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	hash, err := semanticbench.GenerateDataset(ctx, config, *wiki, *queries, *dir, *limit, *depth)
+	newClient := func(ctx context.Context) (embedding.Client, error) {
+		return ollama.New(ctx, config)
+	}
+	hash, err := semanticbench.GenerateDataset(ctx, newClient, *wiki, *queries, *dir, *limit, *depth)
 	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

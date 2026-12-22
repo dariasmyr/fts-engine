@@ -2,7 +2,7 @@
 
 This directory shows how to use `fts-engine` as a library from another Go project.
 
-**Start here:** [find documents by keyword](lexical/keyword-search/main.go) or [find a help article from a customer's question](semantic/help-center-search/main.go). If you already have embeddings, start with [searching by vector](semantic/search-precomputed-embeddings/main.go).
+**Start here:** [find documents by keyword](lexical/keyword-search/main.go) or [search using precomputed vectors](semantic/search-precomputed-embeddings/main.go). All examples in this module run without a model server.
 
 ## Quick start from another repository
 
@@ -44,7 +44,7 @@ replace github.com/dariasmyr/fts-engine/v2 => /absolute/path/to/fts-engine
 
 ## Semantic search: find a help article from a customer's question
 
-Start with [help-center search](semantic/help-center-search/main.go). A customer asks “Can I get my
+The optional Ollama module includes [help-center search](../../integrations/ollama/examples/help-center-search/main.go). A customer asks “Can I get my
 money back?” The help center describes a “refund” alongside unrelated shipping and
 billing articles. The example indexes the articles, commits them, and searches the
 customer's question. It prints the nearest article IDs, their text from the help
@@ -121,18 +121,21 @@ go run ./examples/client-library/lexical/keyword-search
 go run ./examples/client-library/semantic/search-precomputed-embeddings
 ```
 
-The Ollama example additionally requires a running model:
+The [Ollama adapter](../../integrations/ollama/README.md) is a separate
+Go 1.25+ module (`github.com/dariasmyr/fts-engine/integrations/ollama`).
+From the workspace root with a running model:
 
 ```bash
 ollama pull nomic-embed-text
 OLLAMA_MODEL=nomic-embed-text:latest \
-OLLAMA_DIMENSIONS=768 OLLAMA_CONTEXT_TOKENS=2048 \
-  go run ./examples/client-library/semantic/help-center-search
+  go run ./integrations/ollama/examples/help-center-search
 ```
 
-The client obtains the immutable model digest from Ollama automatically. It
-also verifies dimensions, context capacity, and embedding capability before
-accepting requests. The resolved digest is available through
+Only `Model` is required: `ollama.New(ctx, ollama.Config{Model: "bge-m3:latest"})`.
+The default server is `http://localhost:11434`. The adapter discovers native
+dimensions and context capacity; a positive `Dimensions` checks the expected
+size. Prefixes default to empty in the adapter. The example sets both for Nomic.
+The resolved digest is available through
 `client.Model().Revision` and is used for semantic compatibility metadata.
 
 Snapshot restore examples depend on files created by the snapshot save example:

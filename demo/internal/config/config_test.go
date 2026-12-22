@@ -8,6 +8,21 @@ import (
 	"testing"
 )
 
+func TestRetiredExperimentOptions(t *testing.T) {
+	for _, field := range []string{"mode.type", "semantic.compaction.profile_path"} {
+		cfg := defaultConfig()
+		if field == "mode.type" {
+			cfg.Mode.Type = "experiment"
+		} else {
+			cfg.Semantic.Compaction.ProfilePath = "profiles"
+		}
+		err := validateConfig(&cfg)
+		if err == nil || !strings.Contains(err.Error(), "semantic-live") {
+			t.Fatalf("%s: expected migration instructions, got %v", field, err)
+		}
+	}
+}
+
 func TestLoadReadsQueryTypeWeights(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	data := []byte(`fts:
@@ -39,6 +54,8 @@ func TestLoadReadsSemanticSearchConfig(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	data := []byte(`semantic:
+  ollama:
+    context_tokens: 2048 # accepted but ignored in existing configs
   persistence:
     quantize: true
   build:
@@ -88,6 +105,7 @@ func TestSemanticHNSWProfiles(t *testing.T) {
 	for file, ef := range map[string]int{
 		"config_local_example.yaml": 96,
 		"config_high_recall.yaml":   200,
+		"config_advanced.yaml":      96,
 	} {
 		t.Run(file, func(t *testing.T) {
 			path := filepath.Join("..", "..", "config", file)
@@ -100,7 +118,38 @@ func TestSemanticHNSWProfiles(t *testing.T) {
 			if source != path || !cfg.Semantic.Enabled || cfg.Semantic.Build != wantBuild || cfg.Semantic.Search != wantSearch {
 				t.Fatalf("profile %s: source=%s build=%+v search=%+v", file, source, cfg.Semantic.Build, cfg.Semantic.Search)
 			}
+			if doc, query := cfg.Semantic.Ollama.Prefixes(); cfg.Semantic.Ollama.Model != "bge-m3:latest" || doc != "" || query != "" {
+				t.Fatalf("%s: expected BGE-M3 without prefixes", file)
+			}
+			if file != "config_advanced.yaml" {
+				if cfg.DocumentsPath != filepath.Join("data", "cities-bge", "documents.jsonl") ||
+					cfg.FTS.Persistence.Path != filepath.Join("data", "cities-bge", "fts") ||
+					cfg.Semantic.Persistence.Path != filepath.Join("data", "cities-bge", "semantic") {
+					t.Fatalf("unexpected output paths for %s", file)
+				}
+				if _, err := os.Stat(filepath.Join("..", "..", cfg.DumpPath)); err != nil {
+					t.Fatal(err)
+				}
+			}
 		})
+	}
+}
+
+func TestLoadRejectsAmbiguousConfig(t *testing.T) {
+	for _, data := range []string{
+		"data_dir: example\ndocuments_path: other",
+		"semantic:\n  ollama:\n    modle: bge-m3",
+		"semantic:\n  ollama:\n    dimensions: 0",
+		"semantic:\n  chunking: {target_bytes: 50, max_bytes: 40}",
+		"max_documents: 10\n---\nmax_documents: 11",
+	} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := Load(path); err == nil {
+			t.Errorf("accepted %s", data)
+		}
 	}
 }
 

@@ -1,4 +1,6 @@
-# Other options inherit demo defaults. Run from the demo directory.
+# Search the same prepared example with a wider HNSW beam.
+dump_path: ./testdata/cities.xml
+data_dir: ./data/cities-bge
 semantic:
   enabled: true
   build:

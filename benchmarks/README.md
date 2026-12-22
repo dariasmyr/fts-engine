@@ -5,9 +5,10 @@ Cross-engine benchmark suite for `fts-engine`, `bleve`, and `bluge`.
 For document-level HNSW recall, latency, and allocations, see
 [Semantic document search](#semantic-document-search).
 
-This module is the repository benchmark layer under `benchmarks/`.
-
-It is intended to run inside the repository root workspace defined by `../go.work`. Its `go.mod` also keeps a local `replace ../` fallback so module-local commands keep resolving the root library module.
+Run commands from **`benchmarks/`** on Linux or macOS with Go 1.25+ unless
+an engine-root check is explicitly marked. `go.work` is optional: before
+publication, local replacements resolve the engine and adapter in the checkout.
+Use `GOWORK=off go test ./...` to verify this module alone.
 
 Current lexical baseline:
 
@@ -34,7 +35,7 @@ Lexical output:
 - plain-text summary table
 - JSON report via `-out`
 
-Semantic search (`go test ./benchmarks/internal/semanticbench`):
+Semantic search (`go test ./internal/semanticbench`):
 
 - `-dataset`: build and discard a temporary index
 - `-artifact`: reuse a prepared index
@@ -59,48 +60,58 @@ Both paths use cosine distance and normalize
 nonzero vectors before scoring. The report includes recall against the exact
 neighbors for each search configuration.
 
-## Candidate Traversal Regression Runs
+## Core search benchmarks
 
-Use the reusable runner to capture comparable snapshots before and after future
-posting-traversal or candidate-filtering optimizations:
-
-```bash
-benchmarks/scripts/run-candidate-traversal.sh <snapshot-label>
-```
-
-The script sequentially runs end-to-end Service, prepared Service, candidate
-preparation, direct posting AND, and FTSE/FPR1 control benchmarks. It stores raw
-Go benchmark output and environment metadata under:
-
-```text
-benchmarks/results/<snapshot-label>/
-```
-
-For example:
+From the **engine repository root**, capture lexical and semantic search
+benchmarks together. The fixtures are in memory; no Ollama or dump is needed.
 
 ```bash
-benchmarks/scripts/run-candidate-traversal.sh before-next-optimization
-benchmarks/scripts/run-candidate-traversal.sh after-next-optimization
+go run ./tools/bench -suite=lexical,semantic -label=before
+# After changing the engine, repeat with the same settings:
+go run ./tools/bench -suite=lexical,semantic -label=after
 ```
 
-The default settings are `-benchtime=200ms -count=6`. They can be overridden
-without editing the script:
+| Suite | Coverage |
+|---|---|
+| `lexical` | Service, prepared Service, candidate preparation, posting AND and FTSE/FPR1 controls for 4, 100, 1000 and 5000 candidates |
+| `semantic` | Segment search and grouping matching chunks by document |
+| `vector` | HNSW vector access, distance calculation and workspace reuse |
+| `all` (default) | All three suites, sequentially |
+
+The runner saves raw `go test -benchmem` output in `build/bench/<label>/`.
+Use `-out` to specify a new directory instead. Existing directories are never
+overwritten. Without `-label`, the suite and UTC timestamp form the name.
+`environment.txt` records the settings, commands, Git state and Go version
+after all jobs succeed. Lexical filenames match the old candidate traversal
+snapshots. Keep runs sequential and use identical settings for comparisons.
+
+Defaults are `-benchtime=200ms -count=6`. For a quick smoke test only:
 
 ```bash
-BENCHTIME=500ms COUNT=10 \
-  benchmarks/scripts/run-candidate-traversal.sh longer-validation
+go run ./tools/bench -suite=all -benchtime=1x -count=1
 ```
 
-Use identical settings for before/after snapshots and do not run them in
-parallel. The generated `benchmarks/results/` directory is local-only and must
-not be committed.
+To run individual benchmarks directly:
+
+```bash
+# Lexical: candidate filtering, preparation and posting intersections.
+go test ./pkg/fts -run '^$' -bench '^Benchmark(Service(Prepared)?CandidateSelectivity|CandidateSetPreparation|BooleanAndPostingIntersect)$' -benchmem
+
+# Semantic: HNSW segment search and grouping matching chunks by document.
+go test ./pkg/semantic/index -run '^$' -bench '^Benchmark(IndexSearch|MultiChunkGroupingSearch)$' -benchmem
+```
+
+In lexical search, candidates can restrict the documents eligible for a match
+(`pkg/fts/candidates.go`). In semantic search, candidates are the chunks
+returned by HNSW (`pkg/semantic/index/candidates.go`). The exhaustive scan in
+`internal/semanticbench/truth.go` generates reference answers for recall.
 
 ## Quick Start
 
 Recommended synthetic baseline (heavier comparison run):
 
 ```bash
-(cd benchmarks && go run ./cmd/bench \
+go run ./cmd/bench \
   -engines=fts-engine,bleve,bluge \
   -dataset=synthetic \
   -synth-docs=100000 \
@@ -108,13 +119,13 @@ Recommended synthetic baseline (heavier comparison run):
   -concurrency=1 \
   -persist=snapshot \
   -out=./results/local/synthetic-baseline.json \
-  -k=10)
+  -k=10
 ```
 
 MS MARCO run:
 
 ```bash
-(cd benchmarks && go run ./cmd/bench \
+go run ./cmd/bench \
   -engines=fts-engine,bleve,bluge \
   -dataset=msmarco \
   -msmarco-dir=./data/msmarco \
@@ -123,13 +134,13 @@ MS MARCO run:
   -concurrency=1 \
   -persist=snapshot \
   -out=./results/local/msmarco.json \
-  -k=10)
+  -k=10
 ```
 
 Wiki typed run:
 
 ```bash
-(cd benchmarks && go run ./cmd/bench \
+go run ./cmd/bench \
   -engines=fts-engine,bleve,bluge \
   -dataset=wiki-typed \
   -wiki-dump=./data/wiki/simplewiki-latest-pages-articles.xml.bz2 \
@@ -140,35 +151,35 @@ Wiki typed run:
   -concurrency=1 \
   -persist=snapshot \
   -out=./results/local/wiki-typed.json \
-  -k=10)
+  -k=10
 ```
 
 Semantic Recall@20 on a [prepared Wikipedia dataset](#semantic-document-search)
-from the repository root, without Ollama:
+without Ollama:
 
 ```bash
-go test ./benchmarks/internal/semanticbench \
+go test ./internal/semanticbench \
   -run '^TestRecall$' -count=1 -cpu=1 -timeout=45m -v -args \
-  -dataset="$PWD/benchmarks/data/semantic/wiki-25k" \
+  -dataset="$PWD/data/semantic/wiki-25k" \
   -segments=1 -build-repr=float32 -ef-search=96 -max-results=20
 ```
 
 If you already have the index, skip the build:
 
 ```bash
-go test ./benchmarks/internal/semanticbench \
+go test ./internal/semanticbench \
   -run '^TestRecall$' -count=1 -cpu=1 -v -args \
-  -artifact="$PWD/benchmarks/work/semantic/wiki-25k-f32-1seg" \
+  -artifact="$PWD/work/semantic/wiki-25k-f32-1seg" \
   -load-repr=float32 -ef-search=96 -max-results=20
 ```
 
 Write lexical benchmark JSON output:
 
 ```bash
-(cd benchmarks && go run ./cmd/bench \
+go run ./cmd/bench \
   -engines=fts-engine,bleve,bluge \
   -dataset=synthetic \
-  -out=./results/local/synth.json)
+  -out=./results/local/synth.json
 ```
 
 ## Supported Modes
@@ -238,10 +249,10 @@ Required flags:
 Download the Simple English Wikipedia dump used by the examples:
 
 ```bash
-mkdir -p benchmarks/data/wiki
+mkdir -p data/wiki
 curl -fL \
   https://dumps.wikimedia.org/simplewiki/latest/simplewiki-latest-pages-articles.xml.bz2 \
-  -o benchmarks/data/wiki/simplewiki-latest-pages-articles.xml.bz2
+  -o data/wiki/simplewiki-latest-pages-articles.xml.bz2
 ```
 
 `benchmarks/data/` is ignored by git, so fresh checkouts need to download the dump locally before running `wiki-typed`.
@@ -263,7 +274,7 @@ Run only the high/rare intersection workload and repeat the measured query set
 for a more stable latency sample:
 
 ```bash
-(cd benchmarks && go run ./cmd/bench \
+go run ./cmd/bench \
   -engines=fts-engine \
   -dataset=wiki-typed \
   -wiki-dump=./data/wiki/simplewiki-latest-pages-articles.xml.bz2 \
@@ -276,7 +287,7 @@ for a more stable latency sample:
   -concurrency=1 \
   -persist=snapshot \
   -out=./results/local/wiki-and-hr.json \
-  -k=10)
+  -k=10
 ```
 
 Important notes:
@@ -292,14 +303,14 @@ Important notes:
 
 ## Semantic document search
 
-Run these commands from the **repository root**. Use this suite to compare
+Run these commands from **`benchmarks/`**. Use this suite to compare
 document search against exact Float32 cosine neighbors. Unlike MS MARCO,
 it measures how closely ANN reproduces exact search, not human relevance.
 
 On a fresh checkout, run the self-contained tests first:
 
 ```bash
-go test ./pkg/semantic/... ./benchmarks/internal/semanticbench -count=1
+go test ./internal/semanticbench -count=1
 ```
 
 No dump, model, or network service is required. `TestArtifact` and `TestRecall`
@@ -311,10 +322,65 @@ skip without an input path. Local datasets and indexes are ignored by Git.
 | A directory containing `dataset.json` | [Quick Start](#quick-start) or [Prepare an index](#prepare-an-index) | No |
 | A directory containing `artifact.json` | [Run search benchmarks](#run-search-benchmarks) | No |
 
+### Live indexing and search
+
+The former demo experiment is now `cmd/semantic-live`. Run from **the benchmarks
+module directory** with an explicit Wikipedia Abstracts shard. This command
+does not need demo configuration. For general lexical comparisons across
+engines, scorers and datasets use `cmd/bench` instead.
+
+```bash
+WIKI="$PWD/data/wiki/enwiki-latest-abstract1.xml.gz"
+run=$(mktemp -d)
+go run ./cmd/semantic-live -mode=lexical -wiki="$WIKI" -limit=32
+go run ./cmd/semantic-live -mode=both -wiki="$WIKI" -limit=32 \
+  -queries=internal/semanticbench/testdata/wiki-queries-v1.txt \
+  -workers=2 -batch=16 -store="$run/store" \
+  -compact=full -retain=2 -profiles="$run/profiles" > "$run/run.json"
+```
+
+Both `semantic-live` and `semantic-dataset` discover the native embedding size.
+Use `-dimensions` to check a specific size. `-model=bge-m3:latest` uses no
+prefixes. Only `nomic-embed-text` and `nomic-embed-text:latest` default to
+`search_document: ` and `search_query: `. Override either independently,
+including `-document-prefix=""` or `-query-prefix=""`.
+
+`lexical` measures in-memory indexing without a model: title and abstract
+fields, slicedradix, word keys, English filters and Ribbon as in the demo
+example. `semantic` (default) and `both` use a running Ollama model. The
+English demo profile uses 2500/3000/400 UTF-8 bytes for target/max/overlap.
+Omit `-queries` for indexing only, omit `-store` for RAM. Use `-limit=0` for
+the whole shard and `-batch=25000` for the original checkpoint interval.
+Each batch creates a segment; keep the run within the configured segment
+limit (16 by default). For reproducible ingestion order use `-workers=1`.
+Use `-int8` for Int8 construction. Store and profile directories must be new.
+
+`-compact=policy -merge-segments=12 -stale-rows=5000 -max-rebuild-rows=50000`
+selects one policy pass instead of a full rebuild. A durable pass reopens and
+verifies CURRENT even on a skip. `-retain=N` enables final pruning after
+verification; checkpoint pruning keeps at least two generations. A heartbeat
+goes to stderr during long maintenance. `-profiles` explicitly enables CPU
+profiling around Compact and writes `cpu.pprof`, `heap.pprof` (after GC)
+and `allocs.pprof` (cumulative process samples). No HTTP profiler is needed.
+
+| Former demo measurement | JSON fields (durations in ns, sizes in bytes) |
+|---|---|
+| Lexical `runExperimentMode` | `Lexical.Documents`, `Duration` for indexing, signed post-GC `HeapBytes` and `HeapObjects` deltas, `Allocated` |
+| `embedding_duration` | `BatchTime` and `Checkpoints[].Batch` include text preparation, splitting, client calls and staging |
+| Client requests | `DocumentEmbed` and `QueryEmbed`: `Calls`, `Texts`, `Bytes` including prefixes, `Errors`, `ErrorTime`, `SuccessTime` and successful-call `P50/P95/P99` |
+| `hnsw_duration` / `durable_commit_and_save_duration` | `CommitTime` and `Checkpoints[].Commit`; durable Commit includes publication |
+| Semantic total and checkpoints | `IndexTime` from first batch through last successful Commit, including earlier checkpoint pruning; `PruneTime`, checkpoint counts and generations, `HeapBytes`, `Allocated`, `PersistedBytes` |
+| Compact + save, verification, prune | `Compact.Duration`, `Verify`, `Prune`, `Total`, `Before/After`, `Result`, `Pruned`, directory sizes, heap, allocation and GC statistics |
+| Text search | `Queries`, `Hits`, `SearchTime` and `SearchP50/P95/P99` include query embedding and search |
+
+Client durations can overlap across workers. Do not add them to wall time or
+subtract percentiles. The runner stops at the first failure; check exit status
+and `Errors` before comparing runs. For isolated vector search use
+`BenchmarkSearch` with a saved artifact.
+
 ### Generate a dataset
 
-Use the demo's `demo/data/enwiki-latest-abstract1.xml.gz` or set `WIKI` to
-another Wikipedia Abstracts `.xml.gz` shard with `doc`, `title`, `url`, and
+Set `WIKI` to a Wikipedia Abstracts `.xml.gz` shard with `doc`, `title`, `url`, and
 `abstract` elements. The `wiki-typed` pages/articles `.xml.bz2` dump has a
 different format. The [256 query texts](internal/semanticbench/testdata/wiki-queries-v1.txt)
 are checked in.
@@ -323,11 +389,11 @@ With the Ollama server running (`ollama serve` in another terminal if needed):
 
 ```bash
 ollama pull nomic-embed-text
-WIKI="$PWD/demo/data/enwiki-latest-abstract1.xml.gz"
-go run ./benchmarks/cmd/semantic-dataset \
+WIKI="$PWD/data/wiki/enwiki-latest-abstract1.xml.gz"
+go run ./cmd/semantic-dataset \
   -wiki="$WIKI" \
-  -queries=benchmarks/internal/semanticbench/testdata/wiki-queries-v1.txt \
-  -dataset=benchmarks/data/semantic/wiki-25k \
+  -queries=internal/semanticbench/testdata/wiki-queries-v1.txt \
+  -dataset=data/semantic/wiki-25k \
   -limit=25000 -depth=100
 ```
 
@@ -335,9 +401,12 @@ The destination must be new. The command embeds documents and queries,
 computes the exact top 100 documents per query, and prints the dataset SHA-256.
 Expected files: `source.json`, `chunks.jsonl`, `vectors.f32le`, `queries.f32le`,
 and `dataset.json`. Keep the same dataset for all variants in a comparison.
+The command resolves the model before and after embedding and rejects a
+different model or revision before publishing. Keep the tag fixed throughout:
+the two checks cannot detect a temporary change between them.
 
-- Smoke run: `-limit=32 -depth=20 -dataset=benchmarks/data/semantic/wiki-smoke`.
-- Full input shard: `-limit=0 -depth=100 -dataset=benchmarks/data/semantic/wiki-full`.
+- Smoke run: `-limit=32 -depth=20 -dataset=data/semantic/wiki-smoke`.
+- Full input shard: `-limit=0 -depth=100 -dataset=data/semantic/wiki-full`.
 - For either variant, use the matching dataset and artifact paths below.
 
 ### Prepare an index
@@ -347,9 +416,9 @@ test builds, reopens, and deletes its own temporary index. For repeated runs,
 build once into a **new** directory:
 
 ```bash
-go run -buildvcs=true ./benchmarks/cmd/semantic-prepare \
-  -dataset=benchmarks/data/semantic/wiki-25k \
-  -out=benchmarks/work/semantic/wiki-25k-f32-1seg \
+go run -buildvcs=true ./cmd/semantic-prepare \
+  -dataset=data/semantic/wiki-25k \
+  -out=work/semantic/wiki-25k-f32-1seg \
   -segments=1 -build-repr=float32 -m=16 -ef-construction=128 -seed=0
 ```
 
@@ -357,9 +426,9 @@ The output contains `artifact.json`, `store/`, and `queries/`. Verify the
 artifact before a series of measurements:
 
 ```bash
-go test ./benchmarks/internal/semanticbench \
+go test ./internal/semanticbench \
   -run '^TestArtifact$' -count=1 -v -args \
-  -artifact="$PWD/benchmarks/work/semantic/wiki-25k-f32-1seg"
+  -artifact="$PWD/work/semantic/wiki-25k-f32-1seg"
 ```
 
 ### Run search benchmarks
@@ -370,13 +439,13 @@ Put Go test flags before `-args` and suite flags after it. Pass **one** of
 not the source dataset or the original XML.
 
 ```bash
-ART="$PWD/benchmarks/work/semantic/wiki-25k-f32-1seg"
-go test -buildvcs=true ./benchmarks/internal/semanticbench \
+ART="$PWD/work/semantic/wiki-25k-f32-1seg"
+go test -buildvcs=true ./internal/semanticbench \
   -run '^TestRecall$' -count=1 -cpu=1 -v -args \
   -artifact="$ART" -load-repr=float32 \
   -max-results=20 -ef-search=96 -visit-limit=1000000
 
-go test -buildvcs=true ./benchmarks/internal/semanticbench \
+go test -buildvcs=true ./internal/semanticbench \
   -run '^$' -bench '^BenchmarkSearch$' -benchmem \
   -benchtime=2560x -count=10 -cpu=1 -timeout=45m -args \
   -artifact="$ART" -load-repr=float32 \
@@ -403,27 +472,36 @@ Output:
 - `BenchmarkSearch` reports `ns/op`, `B/op`, and `allocs/op` per query.
   Preparation and warmup are outside the timer. `2560x` runs ten passes
   over the 256 queries per sample.
-- To save raw logs, create `benchmarks/results/semantic/` and redirect
-  stdout, e.g. `> benchmarks/results/semantic/search.txt`. `semantic-prepare`
+- To save raw logs, create `results/semantic/` and redirect
+  stdout, e.g. `> results/semantic/search.txt`. `semantic-prepare`
   uses `-out` for the index directory, not a JSON report.
 
 ### Build and storage benchmarks
 
-Measure construction from prepared vectors separately from opening a store:
+Measure construction from prepared vectors:
 
 ```bash
-go test ./benchmarks/internal/semanticbench \
+go test ./internal/semanticbench \
   -run '^$' -bench '^BenchmarkBuild$' -benchmem -benchtime=1x -cpu=1 -timeout=45m -args \
-  -dataset="$PWD/benchmarks/data/semantic/wiki-25k" -segments=1 -build-repr=float32
+  -dataset="$PWD/data/semantic/wiki-25k" -segments=1 -build-repr=float32
 
-FTS_PERSISTENCE_BENCH_ROOT="$PWD/benchmarks/work/semantic/wiki-25k-f32-1seg/store" \
+```
+
+**Separate [engine persistence check](../pkg/semantic/index/corpus_bench_test.go).**
+Only for an engine checkout: from its root, pass
+the absolute path to a prepared `store/` directory. The benchmarks module
+does not invoke this package.
+
+```bash
+FTS_PERSISTENCE_BENCH_ROOT="/absolute/path/to/artifact/store" \
   go test ./pkg/semantic/index -run '^$' -bench '^BenchmarkPersistenceCorpus$' \
   -benchmem -benchtime=1x -cpu=1 -timeout=45m
 ```
 
 `Open` and `OpenInt8` report live Go heap after GC (`heap-live-B`).
 `B/op` measures cumulative allocations. For peak RSS, run each scenario
-in a separate process using a precompiled test binary and an OS memory tool.
+in a separate process using a precompiled test binary. Use `/usr/bin/time -v`
+on Linux (peak RSS in KiB) or `/usr/bin/time -l` on macOS (bytes).
 Mutations use private copies. Use a multi-segment artifact for `Compact`;
 it skips when there is nothing to merge or reclaim.
 
@@ -478,25 +556,25 @@ Examples:
 Run `fts-engine` on `hamt`:
 
 ```bash
-(cd benchmarks && go run ./cmd/bench \
+go run ./cmd/bench \
   -engines=fts-engine \
   -dataset=msmarco \
   -msmarco-dir=./data/msmarco \
   -out=./results/local/fts-hamt-msmarco.json \
-  -index=hamt)
+  -index=hamt
 ```
 
 Run the flat index with observability analysis:
 
 ```bash
-(cd benchmarks && go run ./cmd/bench \
+go run ./cmd/bench \
   -engines=fts-engine \
   -dataset=synthetic \
   -synth-docs=5000 \
   -synth-queries=500 \
   -index=flat \
   -lang=observability \
-  -persist=segment)
+  -persist=segment
 ```
 
 The synthetic corpus is useful as a functional and performance smoke test, but
@@ -506,35 +584,35 @@ dataset independently configurable for controlled comparisons.
 Measure persisted `snapshot` output:
 
 ```bash
-(cd benchmarks && go run ./cmd/bench \
+go run ./cmd/bench \
   -engines=fts-engine \
   -dataset=wiki-typed \
   -wiki-dump=./data/wiki/simplewiki-latest-pages-articles.xml.bz2 \
   -out=./results/local/fts-snapshot.json \
-  -persist=snapshot)
+  -persist=snapshot
 ```
 
 Disable persistence for pure in-memory `fts-engine` runs:
 
 ```bash
-(cd benchmarks && go run ./cmd/bench \
+go run ./cmd/bench \
   -engines=fts-engine \
   -dataset=synthetic \
   -synth-docs=100000 \
   -synth-queries=2000 \
   -out=./results/local/fts-inmemory.json \
-  -persist=none)
+  -persist=none
 ```
 
 Enable diagnostics:
 
 ```bash
-(cd benchmarks && go run ./cmd/bench \
+go run ./cmd/bench \
   -engines=fts-engine \
   -dataset=wiki-typed \
   -wiki-dump=./data/wiki/simplewiki-latest-pages-articles.xml.bz2 \
   -out=./results/local/fts-diagnostics.json \
-  -diagnostics)
+  -diagnostics
 ```
 
 ## Runtime Flow
@@ -629,23 +707,21 @@ Recommended starting points:
 Fetch MS MARCO files:
 
 ```bash
-./benchmarks/scripts/fetch-msmarco.sh ./benchmarks/data/msmarco
+./scripts/fetch-msmarco.sh ./data/msmarco
 ```
 
 Run the built-in suite script:
 
 ```bash
-MSMARCO_DIR=./data/msmarco ./benchmarks/scripts/run-suite.sh
+MSMARCO_DIR=./data/msmarco ./scripts/run-suite.sh
 ```
 
-`run-suite.sh` runs benchmark commands from the `benchmarks/` module, so
-`MSMARCO_DIR=./data/msmarco` points at `./benchmarks/data/msmarco` when the script
-is launched from the repository root.
+`run-suite.sh` resolves `MSMARCO_DIR` relative to the module directory.
 
 Aggregate JSON shards:
 
 ```bash
-(cd benchmarks && go run ./cmd/aggregate results/full)
+go run ./cmd/aggregate results/full
 ```
 
 ## Notes From Current Package Review

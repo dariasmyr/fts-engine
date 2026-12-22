@@ -2,20 +2,25 @@ package config
 
 import (
 	"fmt"
+	"io"
 	"math"
 	"os"
+	"path/filepath"
 
+	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
-	"github.com/ilyakaznacheev/cleanenv"
+	"gopkg.in/yaml.v3"
 )
 
 type Config struct {
-	Env          string         `yaml:"env"`
-	DumpPath     string         `yaml:"dump_path"`
-	MaxDocuments int            `yaml:"max_documents"`
-	FTS          FTSConfig      `yaml:"fts"`
-	Semantic     SemanticConfig `yaml:"semantic"`
-	Mode         ModeConfig     `yaml:"mode"`
+	Env           string         `yaml:"env"`
+	DumpPath      string         `yaml:"dump_path"`
+	DataDir       string         `yaml:"data_dir"`
+	DocumentsPath string         `yaml:"documents_path"`
+	MaxDocuments  int            `yaml:"max_documents"`
+	FTS           FTSConfig      `yaml:"fts"`
+	Semantic      SemanticConfig `yaml:"semantic"`
+	Mode          ModeConfig     `yaml:"mode"`
 }
 
 type SemanticConfig struct {
@@ -24,10 +29,24 @@ type SemanticConfig struct {
 	CheckpointDocuments int                       `yaml:"checkpoint_documents"`
 	MaxLiveVectors      int                       `yaml:"max_live_vectors"`
 	Build               SemanticBuildConfig       `yaml:"build"`
+	Chunking            *ChunkingConfig           `yaml:"chunking"`
 	Search              SemanticSearchConfig      `yaml:"search"`
 	Ollama              SemanticOllamaConfig      `yaml:"ollama"`
 	Persistence         SemanticPersistenceConfig `yaml:"persistence"`
 	Compaction          SemanticCompactionConfig  `yaml:"compaction"`
+}
+
+type ChunkingConfig struct {
+	TargetBytes  int `yaml:"target_bytes"`
+	MaxBytes     int `yaml:"max_bytes"`
+	OverlapBytes int `yaml:"overlap_bytes"`
+}
+
+func (s SemanticConfig) ChunkConfig() chunk.Config {
+	if s.Chunking == nil {
+		return chunk.Config{TargetBytes: 2500, MaxBytes: 3000, OverlapBytes: 400}
+	}
+	return chunk.Config(*s.Chunking)
 }
 
 type SemanticBuildConfig struct {
@@ -40,13 +59,27 @@ type SemanticSearchConfig struct {
 }
 
 type SemanticOllamaConfig struct {
-	BaseURL        string `yaml:"base_url"`
-	Model          string `yaml:"model"`
-	Dimensions     int    `yaml:"dimensions"`
-	ContextTokens  int    `yaml:"context_tokens"`
-	DocumentPrefix string `yaml:"document_prefix"`
-	QueryPrefix    string `yaml:"query_prefix"`
-	Truncate       bool   `yaml:"truncate"`
+	BaseURL             string  `yaml:"base_url"`
+	Model               string  `yaml:"model"`
+	Dimensions          *int    `yaml:"dimensions"`
+	LegacyContextTokens int     `yaml:"context_tokens"` // Ignored: discovered by Ollama.
+	DocumentPrefix      *string `yaml:"document_prefix"`
+	QueryPrefix         *string `yaml:"query_prefix"`
+	Truncate            bool    `yaml:"truncate"`
+}
+
+// Prefixes preserves explicit empty strings and trailing spaces in YAML.
+func (c SemanticOllamaConfig) Prefixes() (document, query string) {
+	if c.Model == "nomic-embed-text:latest" || c.Model == "nomic-embed-text" {
+		document, query = "search_document: ", "search_query: "
+	}
+	if c.DocumentPrefix != nil {
+		document = *c.DocumentPrefix
+	}
+	if c.QueryPrefix != nil {
+		query = *c.QueryPrefix
+	}
+	return document, query
 }
 
 type SemanticPersistenceConfig struct {
@@ -151,42 +184,48 @@ type PipelineConfig struct {
 func Load(configPath string) (*Config, string, error) {
 	cfg := defaultConfig()
 	if configPath == "" {
-		configPath = fetchConfigPath()
+		configPath = os.Getenv("CONFIG_PATH")
 	}
-
-	if configPath != "" {
-		if _, err := os.Stat(configPath); err == nil {
-			if err := cleanenv.ReadConfig(configPath, &cfg); err != nil {
-				return nil, "", fmt.Errorf("read config %q: %w", configPath, err)
-			}
-			if err := validateConfig(&cfg); err != nil {
-				return nil, "", err
-			}
-			return &cfg, configPath, nil
+	explicit := configPath != ""
+	if !explicit {
+		configPath = "./config/config_local.yaml"
+	}
+	f, err := os.Open(configPath)
+	if !explicit && os.IsNotExist(err) {
+		return &cfg, "defaults", nil
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("open config: %w", err)
+	}
+	defer f.Close()
+	cfg.DocumentsPath, cfg.FTS.Persistence.Path, cfg.Semantic.Persistence.Path = "", "", ""
+	decoder := yaml.NewDecoder(f)
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&cfg); err != nil {
+		return nil, "", fmt.Errorf("read config %q: %w", configPath, err)
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return nil, "", fmt.Errorf("expected a single YAML document in %q", configPath)
+	}
+	if cfg.DataDir != "" {
+		if cfg.DocumentsPath != "" || cfg.FTS.Persistence.Path != "" || cfg.Semantic.Persistence.Path != "" {
+			return nil, "", fmt.Errorf("use data_dir or individual documents_path and persistence paths, not both")
 		}
+		cfg.DocumentsPath = filepath.Join(cfg.DataDir, "documents.jsonl")
+		cfg.FTS.Persistence.Path = filepath.Join(cfg.DataDir, "fts")
+		cfg.Semantic.Persistence.Path = filepath.Join(cfg.DataDir, "semantic")
 	}
-
 	if err := validateConfig(&cfg); err != nil {
 		return nil, "", err
 	}
-	return &cfg, "defaults", nil
-}
-
-// fetchConfigPath fetches domain path from environment variable or default if it was not set in command line flag.
-// Priority: flag > env > default.
-// Default value is empty string.
-func fetchConfigPath() string {
-	if res := os.Getenv("CONFIG_PATH"); res != "" {
-		return res
-	}
-
-	return "./config/config_local.yaml"
+	return &cfg, configPath, nil
 }
 
 func defaultConfig() Config {
 	return Config{
-		Env:      "local",
-		DumpPath: "./data/enwiki-latest-abstract1.xml.gz",
+		Env:           "local",
+		DumpPath:      "./data/enwiki-latest-abstract1.xml.gz",
+		DocumentsPath: "./data/documents.jsonl",
 		FTS: FTSConfig{
 			Index:  "slicedradix",
 			KeyGen: "word",
@@ -244,12 +283,7 @@ func defaultConfig() Config {
 				EfSearch: 96,
 			},
 			Ollama: SemanticOllamaConfig{
-				BaseURL:        "http://localhost:11434",
-				Model:          "nomic-embed-text:latest",
-				Dimensions:     768,
-				ContextTokens:  2048,
-				DocumentPrefix: "search_document: ",
-				QueryPrefix:    "search_query: ",
+				Model: "bge-m3:latest",
 			},
 			Persistence: SemanticPersistenceConfig{
 				Enabled:      true,
@@ -273,6 +307,12 @@ func validateConfig(cfg *Config) error {
 
 	if cfg.DumpPath == "" {
 		cfg.DumpPath = defaults.DumpPath
+	}
+	if cfg.DocumentsPath == "" {
+		cfg.DocumentsPath = defaults.DocumentsPath
+	}
+	if err := cfg.Semantic.ChunkConfig().Validate(); err != nil {
+		return fmt.Errorf("semantic.chunking: %w", err)
 	}
 	if cfg.MaxDocuments < 0 {
 		return fmt.Errorf("max_documents must be >= 0")
@@ -352,23 +392,11 @@ func validateConfig(cfg *Config) error {
 	if cfg.Semantic.Search.EfSearch == 0 {
 		cfg.Semantic.Search.EfSearch = defaults.Semantic.Search.EfSearch
 	}
-	if cfg.Semantic.Ollama.BaseURL == "" {
-		cfg.Semantic.Ollama.BaseURL = defaults.Semantic.Ollama.BaseURL
-	}
 	if cfg.Semantic.Ollama.Model == "" {
 		cfg.Semantic.Ollama.Model = defaults.Semantic.Ollama.Model
 	}
-	if cfg.Semantic.Ollama.Dimensions <= 0 {
-		cfg.Semantic.Ollama.Dimensions = defaults.Semantic.Ollama.Dimensions
-	}
-	if cfg.Semantic.Ollama.ContextTokens <= 0 {
-		cfg.Semantic.Ollama.ContextTokens = defaults.Semantic.Ollama.ContextTokens
-	}
-	if cfg.Semantic.Ollama.DocumentPrefix == "" {
-		cfg.Semantic.Ollama.DocumentPrefix = defaults.Semantic.Ollama.DocumentPrefix
-	}
-	if cfg.Semantic.Ollama.QueryPrefix == "" {
-		cfg.Semantic.Ollama.QueryPrefix = defaults.Semantic.Ollama.QueryPrefix
+	if d := cfg.Semantic.Ollama.Dimensions; d != nil && *d <= 0 {
+		return fmt.Errorf("semantic.ollama.dimensions must be positive or omitted for automatic discovery")
 	}
 	if cfg.Semantic.Persistence.Path == "" {
 		cfg.Semantic.Persistence.Path = defaults.Semantic.Persistence.Path
@@ -487,9 +515,14 @@ func validateConfig(cfg *Config) error {
 	}
 
 	switch cfg.Mode.Type {
-	case "prod", "experiment":
+	case "prod":
+	case "experiment":
+		return fmt.Errorf("mode.type: experiment moved to benchmarks/cmd/semantic-live (-mode both or lexical)")
 	default:
 		return fmt.Errorf("unknown mode type: %s", cfg.Mode.Type)
+	}
+	if cfg.Semantic.Compaction.ProfilePath != "" {
+		return fmt.Errorf("semantic.compaction.profile_path moved to benchmarks/cmd/semantic-live -compact=full -profiles=DIR")
 	}
 
 	return nil

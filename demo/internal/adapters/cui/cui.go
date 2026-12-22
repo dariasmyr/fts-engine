@@ -95,7 +95,7 @@ func New(ctx context.Context, log *slog.Logger, ftsService SearchEngine, documen
 
 func (c *CUI) Start() error {
 	m := newModel(c.ctx, c.ftsService, c.documents, c.maxResults, c.mode, c.info)
-	c.program = tea.NewProgram(m, tea.WithAltScreen())
+	c.program = tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(c.ctx))
 	_, err := c.program.Run()
 	return err
 }

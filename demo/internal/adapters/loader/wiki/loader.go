@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 
 	"github.com/dariasmyr/fts-engine/demo/internal/domain/models"
 )
@@ -44,17 +45,17 @@ func (l *Loader) LoadDocuments(ctx context.Context) (documents []models.Document
 		}
 	}()
 
-	gz, err := gzip.NewReader(f)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if closeErr := gz.Close(); closeErr != nil && err == nil {
-			err = closeErr
+	var source io.Reader = f
+	if filepath.Ext(l.dumpPath) != ".xml" {
+		gz, err := gzip.NewReader(f)
+		if err != nil {
+			return nil, err
 		}
-	}()
+		defer gz.Close()
+		source = gz
+	}
 
-	dec := xml.NewDecoder(gz)
+	dec := xml.NewDecoder(source)
 	documents = make([]models.Document, 0, initialCapacity(l.maxDocuments))
 	for l.maxDocuments == 0 || len(documents) < l.maxDocuments {
 		if err := ctx.Err(); err != nil {

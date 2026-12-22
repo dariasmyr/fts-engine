@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,15 +17,19 @@ import (
 const (
 	rootModule       = "github.com/dariasmyr/fts-engine/v2"
 	demoModule       = "github.com/dariasmyr/fts-engine/demo"
+	ollamaModule     = "github.com/dariasmyr/fts-engine/integrations/ollama"
 	benchmarksModule = "github.com/dariasmyr/fts-engine/v2/benchmarks"
 	contextcheckPath = rootModule + "/internal/contextcheck"
 )
 
 type listedPackage struct {
-	ImportPath string
-	Imports    []string
-	Standard   bool
-	Error      *struct {
+	ImportPath   string
+	Imports      []string
+	TestImports  []string
+	XTestImports []string
+	Deps         []string
+	Module       struct{ Path string }
+	Error        *struct {
 		Err string
 	}
 }
@@ -72,15 +78,35 @@ var importRules = []importRule{
 		ownerPrefix:      demoModule,
 		ownerDescription: "demo/*",
 		allowedPrefixes:  []string{rootModule + "/pkg/", demoModule + "/internal/"},
-		rule:             "demo/* may import only public pkg/* and demo/internal/*",
+		rule:             "demo/* may import public pkg/* and demo/internal/*; internal/client may also use Ollama",
 		hint:             "move the dependency into demo/internal/* or consume a public pkg/* package instead",
 	},
 	{
 		ownerPrefix:      benchmarksModule,
 		ownerDescription: "benchmarks/*",
 		allowedPrefixes:  []string{rootModule + "/pkg/", benchmarksModule + "/internal/", benchmarksModule + "/adapters/"},
-		rule:             "benchmarks/* may import only public pkg/* and benchmark-owned packages",
+		rule:             "benchmarks/* may import public pkg/* and benchmark-owned packages; only semantic-dataset and semantic-live may use Ollama",
 		hint:             "keep benchmark-only implementation inside benchmarks/internal/* or benchmarks/adapters/*",
+	},
+	{
+		ownerPrefix:      ollamaModule + "/examples/",
+		ownerDescription: "Ollama examples",
+		allowedPrefixes:  []string{rootModule + "/pkg/"},
+		rule:             "Ollama examples may import the adapter and public pkg/*",
+		hint:             "use public engine packages only",
+	},
+	{
+		ownerPrefix:      ollamaModule,
+		ownerDescription: "Ollama adapter",
+		allowedPrefixes:  []string{rootModule + "/pkg/embedding"},
+		rule:             "the adapter may use only the engine embedding contract",
+	},
+	// Keep the root fallback last: benchmarks lives under the /v2 prefix.
+	{
+		ownerPrefix:      rootModule,
+		ownerDescription: "core",
+		allowedPrefixes:  []string{rootModule},
+		rule:             "the core must not depend on other modules",
 	},
 }
 
@@ -94,7 +120,7 @@ var architectureRules = []architectureRule{
 	repositoryRule(rootModule + "/pkg/chunk"),
 	repositoryRule(rootModule + "/pkg/document"),
 	repositoryRule(rootModule + "/pkg/embedding"),
-	repositoryRule(rootModule+"/pkg/embedding/ollama", rootModule+"/pkg/embedding"),
+	repositoryRule(ollamaModule, rootModule+"/pkg/embedding"),
 	repositoryRule(rootModule+"/pkg/filter", rootModule+"/internal/fnv"),
 	repositoryRule(rootModule+"/pkg/fts", rootModule+"/pkg/document", rootModule+"/pkg/posting"),
 	repositoryRule(
@@ -252,6 +278,11 @@ func wireRule(owner string, forbidden []string, allowed ...string) architectureR
 }
 
 func main() {
+	workspace := flag.Bool("workspace", false, "require and check all four modules")
+	flag.Parse()
+	if flag.NArg() != 0 {
+		fatalf("unexpected arguments: %v", flag.Args())
+	}
 	rootDir, err := os.Getwd()
 	if err != nil {
 		fatalf("resolve working directory: %v", err)
@@ -259,22 +290,32 @@ func main() {
 
 	var violations []violation
 
-	packagesByModule := map[string][]listedPackage{}
-	for _, moduleDir := range []string{".", "demo", "benchmarks"} {
+	dirs := map[string]string{".": rootModule}
+	if *workspace {
+		dirs["demo"] = demoModule
+		dirs["benchmarks"] = benchmarksModule
+		dirs["integrations/ollama"] = ollamaModule
+	}
+	for moduleDir, modulePath := range dirs {
+		if _, err := os.Stat(filepath.Join(rootDir, moduleDir, "go.mod")); err != nil {
+			fatalf("required module %s: %v", moduleDir, err)
+		}
 		pkgs, err := listPackages(rootDir, moduleDir)
 		if err != nil {
 			fatalf("list packages for %s: %v", moduleDir, err)
 		}
-		packagesByModule[moduleDir] = pkgs
+		if len(pkgs) == 0 {
+			fatalf("no packages in %s", moduleDir)
+		}
+		for _, pkg := range pkgs {
+			if pkg.Module.Path != modulePath {
+				fatalf("%s: expected module %s, got %s", pkg.ImportPath, modulePath, pkg.Module.Path)
+			}
+		}
+		violations = append(violations, checkImportRules(pkgs)...)
+		violations = append(violations, checkArchitectureRules(pkgs, architectureRules)...)
+		violations = append(violations, checkArchitectureCoverage(pkgs, architectureRules)...)
 	}
-
-	violations = append(violations, checkImportRules(packagesByModule["."], importRules[0])...)
-	violations = append(violations, checkImportRules(packagesByModule["."], importRules[1])...)
-	violations = append(violations, checkImportRules(packagesByModule["demo"], importRules[2])...)
-	violations = append(violations, checkImportRules(packagesByModule["benchmarks"], importRules[3])...)
-	violations = append(violations, checkArchitectureRules(packagesByModule["."], architectureRules)...)
-	violations = append(violations, checkArchitectureRules(packagesByModule["benchmarks"], architectureRules)...)
-	violations = append(violations, checkArchitectureCoverage(packagesByModule["."], architectureRules)...)
 
 	if len(violations) == 0 {
 		fmt.Println("depcheck: ok")
@@ -303,14 +344,27 @@ func main() {
 	}
 	os.Exit(1)
 }
-func checkImportRules(pkgs []listedPackage, rule importRule) []violation {
+
+func checkImportRules(pkgs []listedPackage) []violation {
 	var violations []violation
 	for _, pkg := range pkgs {
-		if !strings.HasPrefix(pkg.ImportPath, rule.ownerPrefix) {
+		i := slices.IndexFunc(importRules, func(r importRule) bool {
+			return packageMatches(pkg.ImportPath, strings.TrimSuffix(r.ownerPrefix, "/"))
+		})
+		if i < 0 {
+			violations = append(violations, violation{from: pkg.ImportPath, rule: "unknown repository module"})
 			continue
 		}
-		for _, imp := range pkg.Imports {
-			if allowedImport(imp, rule.allowedPrefixes) {
+		rule := importRules[i]
+		if packageMatches(pkg.ImportPath, benchmarksModule+"/cmd") && !canUseAdapter(pkg.ImportPath) {
+			for _, dep := range pkg.Deps {
+				if packageMatches(dep, ollamaModule) {
+					violations = append(violations, violation{from: pkg.ImportPath, to: dep, rule: "offline commands must not depend on Ollama, even transitively"})
+				}
+			}
+		}
+		for _, imp := range slices.Concat(pkg.Imports, pkg.TestImports, pkg.XTestImports) {
+			if imp == pkg.ImportPath || allowedImport(pkg.ImportPath, imp, rule.allowedPrefixes) {
 				continue
 			}
 			violations = append(violations, violation{
@@ -325,12 +379,26 @@ func checkImportRules(pkgs []listedPackage, rule importRule) []violation {
 	return violations
 }
 
-func allowedImport(imp string, allowedPrefixes []string) bool {
+func canUseAdapter(owner string) bool {
+	return owner == demoModule+"/internal/client" ||
+		owner == benchmarksModule+"/cmd/semantic-dataset" ||
+		owner == benchmarksModule+"/cmd/semantic-live" ||
+		packageMatches(owner, ollamaModule+"/examples")
+}
+
+func allowedImport(owner, imp string, allowedPrefixes []string) bool {
+	if imp == ollamaModule {
+		return canUseAdapter(owner)
+	}
+	if packageMatches(imp, rootModule+"/pkg/embedding/ollama") ||
+		(packageMatches(imp, benchmarksModule) && !packageMatches(owner, benchmarksModule)) {
+		return false
+	}
 	if !repositoryImport(imp) {
 		return true
 	}
 	for _, allowedPrefix := range allowedPrefixes {
-		if strings.HasPrefix(imp, allowedPrefix) {
+		if packageMatches(imp, strings.TrimSuffix(allowedPrefix, "/")) {
 			return true
 		}
 	}
@@ -402,11 +470,11 @@ func packageMatches(importPath, packagePrefix string) bool {
 }
 
 func repositoryImport(path string) bool {
-	return packageMatches(path, rootModule) || packageMatches(path, demoModule)
+	return packageMatches(path, rootModule) || packageMatches(path, demoModule) || packageMatches(path, ollamaModule)
 }
 
 func listPackages(rootDir, moduleDir string) ([]listedPackage, error) {
-	cmd := exec.Command("go", "list", "-json", "./...")
+	cmd := exec.Command("go", "list", "-json=ImportPath,Module,Imports,TestImports,XTestImports,Deps,Error", "./...")
 	cmd.Dir = filepath.Join(rootDir, moduleDir)
 
 	out, err := cmd.Output()
@@ -422,13 +490,10 @@ func listPackages(rootDir, moduleDir string) ([]listedPackage, error) {
 	for {
 		var pkg listedPackage
 		if err := dec.Decode(&pkg); err != nil {
-			if err.Error() == "EOF" {
+			if err == io.EOF {
 				break
 			}
 			return nil, err
-		}
-		if pkg.Standard {
-			continue
 		}
 		if pkg.Error != nil && pkg.Error.Err != "" {
 			return nil, fmt.Errorf("package %s: %s", pkg.ImportPath, pkg.Error.Err)

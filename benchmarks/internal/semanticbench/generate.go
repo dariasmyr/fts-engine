@@ -19,13 +19,18 @@ import (
 	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
 	"github.com/dariasmyr/fts-engine/v2/pkg/document"
 	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-	"github.com/dariasmyr/fts-engine/v2/pkg/embedding/ollama"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
 	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
 )
 
 // GenerateDataset embeds source texts and publishes the dataset with its exact answers.
-func GenerateDataset(ctx context.Context, config ollama.Config, wiki, queries, dir string, limit, depth int) (string, error) {
+// newClient must resolve the model afresh on each call.
+func GenerateDataset(ctx context.Context, newClient func(context.Context) (embedding.Client, error),
+	wiki, queries, dir string, limit, depth int,
+) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	dir = filepath.Clean(dir)
 	if _, err := os.Lstat(dir); err == nil {
 		return "", fmt.Errorf("%s: %w", dir, os.ErrExist)
@@ -41,23 +46,30 @@ func GenerateDataset(ctx context.Context, config ollama.Config, wiki, queries, d
 		return "", err
 	}
 	defer os.RemoveAll(tmp)
-	client, err := ollama.New(ctx, config)
+	client, err := newClient(ctx)
 	if err != nil {
 		return "", err
 	}
+	model := client.Model()
 	if err := encodeInputs(ctx, client, wiki, queries, tmp, limit); err != nil {
 		return "", err
 	}
-	// A tag may have moved during a long export.
-	current, err := ollama.New(ctx, config)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if current.Model() != client.Model() {
-		return "", fmt.Errorf("model changed during export: %s -> %s", client.Model().Revision, current.Model().Revision)
+	// Comparing endpoints cannot detect a change that was reverted mid-export.
+	current, err := newClient(ctx)
+	if err != nil {
+		return "", fmt.Errorf("recheck model after export: %w", err)
+	}
+	if got := current.Model(); got != model {
+		return "", fmt.Errorf("model changed during export: %+v -> %+v", model, got)
 	}
 	hash, err := writeDatasetManifest(ctx, tmp, depth)
 	if err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	if err := os.Rename(tmp, dir); err != nil {
@@ -133,16 +145,6 @@ func encodeInputs(ctx context.Context, client embedding.Client, wiki, queries, d
 }
 
 func encodeWiki(ctx context.Context, pipeline *encoding.Pipeline, path, dir string, limit int) (string, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer file.Close()
-	reader, err := gzip.NewReader(file)
-	if err != nil {
-		return "", err
-	}
-	defer reader.Close()
 	refs, err := os.Create(filepath.Join(dir, "chunks.jsonl"))
 	if err != nil {
 		return "", err
@@ -155,64 +157,94 @@ func encodeWiki(ctx context.Context, pipeline *encoding.Pipeline, path, dir stri
 	defer vectors.Close()
 	encoder := json.NewEncoder(refs)
 	output := bufio.NewWriterSize(vectors, 1<<20)
-	decoder := xml.NewDecoder(reader)
 	source := sha256.New()
+	err = visitWiki(ctx, path, limit, func(page wikiPage) error {
+		doc := page.document()
+		text := doc.Fields["content"].Text
+		fmt.Fprintf(source, "%s:%d:%s", doc.ID, len(text), text)
+		chunks, err := pipeline.EncodeDocument(ctx, doc)
+		if err != nil {
+			return err
+		}
+		for _, c := range chunks {
+			if err := encoder.Encode(c.Ref); err != nil {
+				return err
+			}
+			if err := binary.Write(output, binary.LittleEndian, c.Embedding); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	if err := output.Flush(); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", source.Sum(nil)), nil
+}
+
+type wikiPage struct {
+	ID       document.ID `xml:"-"`
+	Title    string      `xml:"title"`
+	URL      string      `xml:"url"`
+	Abstract string      `xml:"abstract"`
+}
+
+func (p wikiPage) document() document.Document {
+	text := strings.TrimSpace(strings.TrimSpace(p.Title) + "\n" + strings.TrimSpace(p.Abstract))
+	return document.Document{ID: p.ID, Fields: map[string]document.FieldData{"content": {Text: text}}}
+}
+
+func visitWiki(ctx context.Context, path string, limit int, visit func(wikiPage) error) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	reader, err := gzip.NewReader(file)
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+	decoder := xml.NewDecoder(reader)
 	count := 0
 	for limit == 0 || count < limit {
 		if err := ctx.Err(); err != nil {
-			return "", err
+			return err
 		}
 		token, err := decoder.Token()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return "", err
+			return err
 		}
 		start, ok := token.(xml.StartElement)
 		if !ok || start.Name.Local != "doc" {
 			continue
 		}
-		var page struct {
-			Title    string `xml:"title"`
-			URL      string `xml:"url"`
-			Abstract string `xml:"abstract"`
-		}
+		var page wikiPage
 		if err := decoder.DecodeElement(&page, &start); err != nil {
-			return "", err
+			return err
 		}
-		title, abstract := strings.TrimSpace(page.Title), strings.TrimSpace(page.Abstract)
-		text := strings.TrimSpace(title + "\n" + abstract)
-		if text == "" {
+		if strings.TrimSpace(page.Title) == "" && strings.TrimSpace(page.Abstract) == "" {
 			continue
 		}
 		// Match the demo loader's document IDs, independently of the stored index.
 		key := page.Title + "|" + page.URL + "|" + page.Abstract
-		id := document.ID(fmt.Sprintf("%x", md5.Sum([]byte(key))))
-		fmt.Fprintf(source, "%s:%d:%s", id, len(text), text)
-		doc := document.Document{ID: id, Fields: map[string]document.FieldData{"content": {Text: text}}}
-		chunks, err := pipeline.EncodeDocument(ctx, doc)
-		if err != nil {
-			return "", fmt.Errorf("document %d (%s): %w", count+1, id, err)
-		}
-		for _, c := range chunks {
-			if err := encoder.Encode(c.Ref); err != nil {
-				return "", err
-			}
-			if err := binary.Write(output, binary.LittleEndian, c.Embedding); err != nil {
-				return "", err
-			}
+		page.ID = document.ID(fmt.Sprintf("%x", md5.Sum([]byte(key))))
+		if err := visit(page); err != nil {
+			return fmt.Errorf("document %d (%s): %w", count+1, page.ID, err)
 		}
 		count++
 		if count%1000 == 0 {
-			fmt.Fprintf(os.Stderr, "embedded %d documents\n", count)
+			fmt.Fprintf(os.Stderr, "processed %d documents\n", count)
 		}
 	}
 	if count == 0 || limit > 0 && count < limit {
-		return "", fmt.Errorf("%s: found %d non-empty documents, limit=%d", path, count, limit)
+		return fmt.Errorf("%s: found %d non-empty documents, limit=%d", path, count, limit)
 	}
-	if err := output.Flush(); err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%x", source.Sum(nil)), nil
+	return nil
 }

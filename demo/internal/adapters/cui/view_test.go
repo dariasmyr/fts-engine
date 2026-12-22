@@ -1,6 +1,8 @@
 package cui
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +13,57 @@ import (
 
 	"github.com/dariasmyr/fts-engine/demo/internal/domain/models"
 )
+
+type testEngine struct {
+	SearchEngine
+	semantic bool
+}
+
+func (e testEngine) Fields() []string      { return []string{"title"} }
+func (e testEngine) SemanticEnabled() bool { return e.semantic }
+func (testEngine) SearchSemantic(ctx context.Context, _ string, limit int) (*models.SearchResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if limit != 3 {
+		return nil, errors.New("wrong query limit")
+	}
+	return &models.SearchResult{}, nil
+}
+
+func TestSearchControlsAndCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	m := newModel(ctx, testEngine{semantic: true}, nil, 10, searchModeSyntax, Info{})
+	update := func(msg tea.Msg) {
+		next, _ := m.Update(msg)
+		m = next.(model)
+	}
+	update(tea.WindowSizeMsg{Width: 140, Height: 40})
+	for _, mode := range []searchMode{searchModePlain, searchModeSemantic} {
+		update(tea.KeyMsg{Type: tea.KeyCtrlT})
+		if m.mode != mode {
+			t.Fatalf("got mode %s, want %s", m.mode, mode)
+		}
+	}
+	m.limitInput.SetValue("3")
+	m.applyLimit()
+	update(m.runSearch("unknown")())
+	if m.lastError != nil || !strings.Contains(m.View(), "nothing matched") {
+		t.Fatalf("empty search: %v, %s", m.lastError, m.View())
+	}
+	cancel()
+	update(m.runSearch("city")())
+	if !errors.Is(m.lastError, context.Canceled) || m.searching || !strings.Contains(m.View(), "search failed") {
+		t.Fatalf("canceled search: %v, %s", m.lastError, m.View())
+	}
+	m.engine = testEngine{}
+	m.mode = searchModePlain
+	update(tea.KeyMsg{Type: tea.KeyCtrlT})
+	if m.mode != searchModeSyntax {
+		t.Fatalf("lexical-only mode switched to %s", m.mode)
+	}
+}
 
 func TestSearchInputFitsAfterResize(t *testing.T) {
 	m := model{searchInput: textinput.New(), limitInput: textinput.New()}

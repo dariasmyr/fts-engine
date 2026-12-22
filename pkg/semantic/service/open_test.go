@@ -405,7 +405,7 @@ func TestServiceOpenPreservesCancellationAndPersistenceLimits(t *testing.T) {
 func persistentTestClient(t *testing.T, revision string) embedding.Client {
 	t.Helper()
 	client, err := embedding.NewClient(embedding.Model{
-		ID: "persistent-test", Revision: revision, Dimensions: 2, ContextTokens: 512,
+		ID: "persistent-test", Revision: revision, Dimensions: 2,
 	}, func(_ context.Context, texts []string) ([][]float32, error) {
 		vectors := make([][]float32, len(texts))
 		for i, text := range texts {

@@ -17,7 +17,7 @@ func TestModelValidate(t *testing.T) {
 		{name: "missing id", model: Model{Revision: valid.Revision, Dimensions: 2, ContextTokens: 512}},
 		{name: "missing revision", model: Model{ID: valid.ID, Dimensions: 2, ContextTokens: 512}},
 		{name: "missing dimensions", model: Model{ID: valid.ID, Revision: valid.Revision, ContextTokens: 512}},
-		{name: "missing context", model: Model{ID: valid.ID, Revision: valid.Revision, Dimensions: 2}},
+		{name: "negative context", model: Model{ID: valid.ID, Revision: valid.Revision, Dimensions: 2, ContextTokens: -1}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

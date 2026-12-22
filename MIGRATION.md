@@ -19,6 +19,26 @@ behavior changes.
 
 ## Go API changes since the earlier v2 baseline
 
+If you used the pre-release Ollama client, import
+`github.com/dariasmyr/fts-engine/integrations/ollama` in place of the engine
+subpackage. Remove `ContextTokens` from `ollama.Config`. Only `Model` is
+required; omit `Dimensions` for discovery or supply a positive expected size.
+`BaseURL` defaults to `http://localhost:11434`. `embedding.Client` is unchanged.
+The [live example](integrations/ollama/examples/help-center-search/main.go)
+now belongs to the adapter module. Before publication, external applications
+using a local checkout must replace both modules in their own `go.mod`:
+
+```go
+replace github.com/dariasmyr/fts-engine/v2 => /absolute/path/to/fts-engine
+replace github.com/dariasmyr/fts-engine/integrations/ollama => /absolute/path/to/fts-engine/integrations/ollama
+```
+
+Use the checkout's `v2.0.0` and `v0.0.0` requirements for the core and
+adapter respectively with those replacements. They do not imply published
+tags. See [adapter setup and revision checks](integrations/ollama/README.md).
+The old demo `cmd/fts` is now [prepare and search](demo/README.md#run);
+the experiment runner moved to [semantic-live](benchmarks/README.md#live-indexing-and-search).
+
 The tables compare the public API at `d9b3c848` (F0) with the current source.
 The lexical API changes do not require rebuilding v2 snapshots.
 

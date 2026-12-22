@@ -32,7 +32,11 @@ func DefaultConfig(model embedding.Model) (Config, error) {
 	if err := model.Validate(); err != nil {
 		return Config{}, err
 	}
-	maxChunkBytes := min(model.ContextTokens, 4096)
+	// Preserve the existing byte heuristic for known windows. This is not a token count.
+	maxChunkBytes := 4096
+	if model.ContextTokens > 0 {
+		maxChunkBytes = min(model.ContextTokens, maxChunkBytes)
+	}
 	targetBytes := max(1, maxChunkBytes*3/4)
 	c := Config{
 		Index: index.Config{

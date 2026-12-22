@@ -1,0 +1,47 @@
+name: Workspace
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  compatibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check whitespace in incoming changes
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: git diff --check "$BASE" HEAD
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache-dependency-path: |
+            go.work.sum
+            go.sum
+            demo/go.sum
+            benchmarks/go.sum
+            integrations/ollama/go.mod
+      - run: go build ./... ./demo/... ./benchmarks/... ./integrations/ollama/...
+      - run: go vet ./... ./demo/... ./benchmarks/... ./integrations/ollama/...
+      - run: go run ./tools/depcheck -workspace
+      - name: Check integration-tagged imports without a live server
+        run: GOFLAGS=-tags=integration go run ./tools/depcheck -workspace
+      - name: Test workspace on dependency changes or manual runs
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ -z "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- go.work go.work.sum go.mod go.sum '*/go.mod' '*/go.sum'; then
+            go test -count=1 ./... ./demo/... ./benchmarks/... ./integrations/ollama/...
+          fi
