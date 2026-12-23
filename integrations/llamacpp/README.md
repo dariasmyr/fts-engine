@@ -1,11 +1,9 @@
 # llama.cpp embeddings
 
-This [optional Go module](go.mod) implements the engine's
+This optional package implements the engine's
 [`embedding.Client`](../../pkg/embedding) for a single-model `llama-server`.
-For a local checkout, external projects
-need [the engine replacement](../../readme.md#quickstart) and
-`replace github.com/tryemys/emys/integrations/llamacpp => /absolute/path/to/emys/integrations/llamacpp`
-in their `go.mod`.
+The adapter ships with [Emys](../../readme.md#quickstart) starting with
+`v2.0.0-alpha.2`. It uses the same Go module and release tag as the engine.
 
 ## Run
 
@@ -29,7 +27,7 @@ and special tokens. Keep the server running for indexing and search.
 ## Connect
 
 ```go
-// import "github.com/tryemys/emys/integrations/llamacpp"
+// import "github.com/tryemys/emys/v2/integrations/llamacpp"
 client, err := llamacpp.New(ctx, llamacpp.Config{
 	BaseURL: "http://127.0.0.1:8080",
 	Model: "bge-m3", Dimensions: 1024, ContextTokens: 4096,

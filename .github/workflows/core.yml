@@ -2,26 +2,62 @@ name: Core
 on:
   workflow_dispatch:
   pull_request:
-    paths: &paths
-      - 'pkg/**'
-      - 'internal/**'
-      - 'examples/**'
-      - 'tools/**'
-      - '*.go'
-      - 'go.mod'
-      - 'go.sum'
-      - '.github/workflows/module.yml'
-      - '.github/workflows/core.yml'
   push:
     branches: [master]
-    paths: *paths
 
 permissions:
   contents: read
 
 jobs:
-  core:
-    uses: ./.github/workflows/module.yml
-    with:
-      module: '.'
-      race-packages: ./pkg/semantic/... ./pkg/vector/... ./pkg/embedding/...
+  verify:
+    name: ${{ matrix.os }} / Go ${{ matrix.go }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            go: '1.25.x'
+          - os: ubuntu-latest
+            go: stable
+            race: true
+          - os: macos-latest
+            go: stable
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check whitespace in incoming changes
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: git diff --check "$BASE" HEAD
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ matrix.go }}
+          cache-dependency-path: |
+            go.sum
+            go.mod
+      - run: go mod tidy -diff
+      - run: go mod verify
+      - run: go test -count=1 ./...
+      - run: go vet ./...
+      - run: go build ./...
+      - run: go run ./tools/depcheck
+      - name: Check integration-tagged imports without a live server
+        run: GOFLAGS=-tags=integration go run ./tools/depcheck
+      - name: Check core dependencies including tests
+        run: |
+          deps=$(go list -deps -test ./pkg/... ./internal/... ./examples/... ./tools/...)
+          if grep -E '^github[.]com/tryemys/emys(/v2/integrations|-(demo|benchmark))(/|$)' <<< "$deps"; then
+            echo "Unexpected dependency in the core" >&2
+            exit 1
+          fi
+      - name: Race detector
+        if: matrix.race
+        run: go test -race -count=1 ./pkg/semantic/... ./pkg/vector/... ./pkg/embedding/... ./integrations/llamacpp/...

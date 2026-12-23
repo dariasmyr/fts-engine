@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/tryemys/emys/integrations/llamacpp"
+	"github.com/tryemys/emys/v2/integrations/llamacpp"
 	"github.com/tryemys/emys/v2/pkg/document"
 	"github.com/tryemys/emys/v2/pkg/semantic/service"
 )
