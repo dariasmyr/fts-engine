@@ -28,13 +28,12 @@ jobs:
         with:
           go-version: stable
           cache-dependency-path: |
-            go.work.sum
+            go.mod
             go.sum
-            demo/go.sum
-            benchmarks/go.sum
             integrations/llamacpp/go.mod
-      - run: go build ./... ./demo/... ./benchmarks/... ./integrations/llamacpp/...
-      - run: go vet ./... ./demo/... ./benchmarks/... ./integrations/llamacpp/...
+      - run: go work init . ./integrations/llamacpp
+      - run: go build ./... ./integrations/llamacpp/...
+      - run: go vet ./... ./integrations/llamacpp/...
       - run: go run ./tools/depcheck -workspace
       - name: Check integration-tagged imports without a live server
         run: GOFLAGS=-tags=integration go run ./tools/depcheck -workspace
@@ -42,6 +41,6 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          if [[ -z "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- go.work go.work.sum go.mod go.sum '*/go.mod' '*/go.sum'; then
-            go test -count=1 ./... ./demo/... ./benchmarks/... ./integrations/llamacpp/...
+          if [[ -z "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- go.mod go.sum '*/go.mod' '*/go.sum' .github/workflows/workspace.yml; then
+            go test -count=1 ./... ./integrations/llamacpp/...
           fi

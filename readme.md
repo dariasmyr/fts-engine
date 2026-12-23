@@ -9,9 +9,9 @@ encoding needs an embedding model; you can also supply precomputed vectors.
 | Search by keyword, phrase, prefix or field | [Lexical search](#lexical-search) |
 | Search documents by meaning | [Semantic search](#semantic-search) |
 | Find nearest vectors without grouping by document | [HNSW example](examples/client-library/vector/nearest-neighbors/main.go) |
-| Try the terminal UI or index Wikipedia | [Demo](demo/README.md) · [Full Wikipedia shard with 25k checkpoints](demo/README.md#full-wikipedia-shard-with-25k-checkpoints) |
+| Try the terminal UI or index Wikipedia | [Demo](https://github.com/tryemys/emys-demo) · [Full Wikipedia shard with 25k checkpoints](https://github.com/tryemys/emys-demo#full-wikipedia-shard-with-25k-checkpoints) |
 | Connect a local embedding model | [llama.cpp adapter](integrations/llamacpp/README.md) |
-| Measure speed, memory or recall | [Benchmarks](benchmarks/README.md) |
+| Measure speed, memory or recall | [Benchmarks](https://github.com/tryemys/emys-benchmark) |
 
 ## Quickstart
 
@@ -203,18 +203,18 @@ on restart. For precomputed vectors use [the raw store](examples/client-library/
 
 Browse the [example catalog](examples/client-library/README.md) or use
 `go doc ./pkg/semantic/service` for package-level contracts.
-The [workspace](go.work) contains the engine, adapter, demo and benchmarks.
+To test the engine and adapter together, create a local workspace once
+with `go work init . ./integrations/llamacpp` from the repository root.
 
 ```sh
-go test ./... ./demo/... ./benchmarks/... ./integrations/llamacpp/...
+go test ./... ./integrations/llamacpp/...
 go run ./tools/depcheck -workspace
 GOFLAGS=-tags=integration go run ./tools/depcheck -workspace
 ```
 
 Run `GOWORK=off go test ./...` from any module to test it independently.
 [Module CI](.github/workflows/module.yml) also checks tidy, verification,
-vet, builds and races. The engine cannot depend on the adapter or applications;
-offline benchmarks cannot depend on the adapter, even transitively.
+vet, builds and races. The engine cannot depend on the adapter or applications.
 
 ## Acknowledgements
 

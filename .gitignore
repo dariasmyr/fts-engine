@@ -1,3 +1,5 @@
 .idea
 .DS_Store
 build/
+/go.work
+/go.work.sum

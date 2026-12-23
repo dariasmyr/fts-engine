@@ -1,8 +1,0 @@
-.idea
-.DS_Store
-config/config_local.yaml
-build/
-!cmd/build/
-data/
-/models/
-/fts
