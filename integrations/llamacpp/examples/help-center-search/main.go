@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
 
 	"github.com/tryemys/emys/v2/integrations/llamacpp"
 	"github.com/tryemys/emys/v2/pkg/document"
@@ -13,9 +12,12 @@ import (
 func main() {
 	ctx := context.Background()
 	client, err := llamacpp.New(ctx, llamacpp.Config{
-		BaseURL: os.Getenv("LLAMA_URL"), Revision: os.Getenv("LLAMA_REVISION"),
+		BaseURL:  "http://127.0.0.1:8080",
+		Model:    "bge-m3",
+		Revision: "example-v1", // This example rebuilds its in-memory index on every run.
 	})
 	must(err)
+
 	config, err := service.DefaultConfig(client.Model())
 	must(err)
 	semanticService, err := service.New(ctx, client, config)

@@ -276,6 +276,66 @@ func TestServiceOpenRoundTripsUnicodeMetadata(t *testing.T) {
 	}
 }
 
+func TestServiceOpenRejectsChangedModelContract(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	client := persistentTestClient(t, "v1")
+	opts := service.OpenOptions{Path: t.TempDir()}
+	cfg := persistentTestConfig(t, client)
+	cfg.Persistence = &service.PersistenceConfig{Path: opts.Path}
+	svc, err := service.New(ctx, client, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"alpha", "beta"} {
+		if err := svc.AddDocument(ctx, testDocument(id, id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := svc.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	generation := svc.Statistics().Storage.Generation
+
+	for _, tc := range []struct {
+		name   string
+		change func(*embedding.Model)
+	}{
+		{"id", func(m *embedding.Model) { m.ID = "other" }},
+		{"revision", func(m *embedding.Model) { m.Revision = "v2" }},
+		{"dimensions", func(m *embedding.Model) { m.Dimensions++ }},
+		{"unknown context is not a wildcard", func(m *embedding.Model) { m.ContextTokens = 512 }},
+		{"document prefix", func(m *embedding.Model) { m.DocumentPrefix = "document: " }},
+		{"query prefix", func(m *embedding.Model) { m.QueryPrefix = "query: " }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model := client.Model()
+			tc.change(&model)
+			other, err := embedding.NewClient(model, func(context.Context, []string) ([][]float32, error) {
+				t.Error("Open called Embed with an incompatible model")
+				return nil, embedding.ErrInvalidResult
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := service.Open(t.Context(), other, opts)
+			if got != nil || !errors.Is(err, service.ErrModelServiceUnavailable) ||
+				!errors.Is(err, index.ErrImmutableConfigMismatch) {
+				t.Fatalf("expected model mismatch and no service, got %v, %v", got, err)
+			}
+			restored, err := service.Open(t.Context(), client, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stats := restored.Statistics(); stats.Storage.Generation != generation || stats.Documents != 2 || stats.Pending {
+				t.Fatalf("rejected open changed committed state: %+v", stats)
+			}
+			assertSearchHit(t, restored, "alpha", "alpha")
+			assertSearchHit(t, restored, "beta", "beta")
+		})
+	}
+}
+
 func TestServiceOpenChecksModelBeforeSegmentObjects(t *testing.T) {
 	t.Parallel()
 
