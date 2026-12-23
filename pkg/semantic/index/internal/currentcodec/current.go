@@ -6,7 +6,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/binio/record"
+	"github.com/tryemys/emys/v2/internal/binio/record"
 )
 
 const currentVersion = uint16(1)

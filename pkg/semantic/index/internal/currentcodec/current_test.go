@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/binio/record"
+	"github.com/tryemys/emys/v2/internal/binio/record"
 )
 
 func TestCurrentRoundTrip(t *testing.T) {

@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
-	ftspersist "github.com/dariasmyr/fts-engine/v2/pkg/fts/persistence"
-	"github.com/dariasmyr/fts-engine/v2/pkg/ftsbuiltin"
+	"github.com/tryemys/emys/v2/pkg/fts"
+	ftspersist "github.com/tryemys/emys/v2/pkg/fts/persistence"
+	"github.com/tryemys/emys/v2/pkg/ftsbuiltin"
 )
 
 func main() {

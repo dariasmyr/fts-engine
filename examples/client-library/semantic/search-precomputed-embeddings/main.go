@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/document"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
+	"github.com/tryemys/emys/v2/pkg/semantic/index"
 )
 
 // This example uses index.Index directly. The caller owns chunking and

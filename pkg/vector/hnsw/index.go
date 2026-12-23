@@ -5,9 +5,9 @@ import (
 	"io"
 	"weak"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw/internal/graphcodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/hnswgraph"
+	"github.com/tryemys/emys/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/pkg/vector/hnsw/internal/graphcodec"
+	"github.com/tryemys/emys/v2/pkg/vector/internal/hnswgraph"
 )
 
 // Index is an immutable HNSW graph paired with its authoritative vector store.

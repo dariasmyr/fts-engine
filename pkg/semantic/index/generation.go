@@ -10,11 +10,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/binio"
-	"github.com/dariasmyr/fts-engine/v2/internal/fsio"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/manifestcodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/statecodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/storage"
+	"github.com/tryemys/emys/v2/internal/binio"
+	"github.com/tryemys/emys/v2/internal/fsio"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/manifestcodec"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/statecodec"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/storage"
 )
 
 // Generation identifies an immutable index state on disk. Its directory contains

@@ -23,12 +23,12 @@ go run ./examples/client-library/semantic/search-precomputed-embeddings
 ```
 
 To use a local checkout from another Go module, add
-`replace github.com/dariasmyr/fts-engine/v2 => /absolute/path/to/fts-engine`
+`replace github.com/tryemys/emys/v2 => /absolute/path/to/emys`
 to your application's `go.mod`.
 Once v2 is published, install it from your application's module:
 
 ```sh
-go get github.com/dariasmyr/fts-engine/v2@latest
+go get github.com/tryemys/emys/v2@latest
 ```
 
 ## Lexical search
@@ -40,9 +40,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
-	"github.com/dariasmyr/fts-engine/v2/pkg/index/slicedradix"
+	"github.com/tryemys/emys/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/fts"
+	"github.com/tryemys/emys/v2/pkg/index/slicedradix"
 )
 
 func main() {

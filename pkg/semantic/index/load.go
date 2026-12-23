@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
+	"github.com/tryemys/emys/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/pkg/vector/hnsw"
 )
 
 // restoreGeneration validates the same physical and logical state for Open and rollback.

@@ -8,11 +8,11 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/binio"
-	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/manifestcodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
+	"github.com/tryemys/emys/v2/internal/binio"
+	"github.com/tryemys/emys/v2/pkg/embedding"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/manifestcodec"
+	"github.com/tryemys/emys/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/pkg/vector/hnsw"
 )
 
 // CreateOptions fixes storage limits and optional model provenance.

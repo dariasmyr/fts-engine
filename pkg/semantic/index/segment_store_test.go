@@ -11,11 +11,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/binio"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/currentcodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/manifestcodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/storage"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
+	"github.com/tryemys/emys/v2/internal/binio"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/currentcodec"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/manifestcodec"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/storage"
+	"github.com/tryemys/emys/v2/pkg/vector/hnsw"
 )
 
 // The on-disk names are part of the compatibility contract.

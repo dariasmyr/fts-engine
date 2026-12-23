@@ -7,11 +7,11 @@ import (
 	"slices"
 	"unicode/utf8"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/pkg/chunk"
+	"github.com/tryemys/emys/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/embedding"
+	"github.com/tryemys/emys/v2/pkg/semantic/index"
+	"github.com/tryemys/emys/v2/pkg/vector"
 )
 
 // InputLimits bounds text and vector material created by one encoding call.

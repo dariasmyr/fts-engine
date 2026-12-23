@@ -7,7 +7,7 @@ import (
 	"io"
 	"math"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/binio"
+	"github.com/tryemys/emys/v2/internal/binio"
 )
 
 // Write writes one canonical SVEC vector file and returns its identity.

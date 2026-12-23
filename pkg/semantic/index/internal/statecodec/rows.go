@@ -1,6 +1,6 @@
 package statecodec
 
-import "github.com/dariasmyr/fts-engine/v2/internal/binio/record"
+import "github.com/tryemys/emys/v2/internal/binio/record"
 
 func encodeRow(e *record.Output, ref Row, maxString int) {
 	e.WriteUint64(ref.VectorID)

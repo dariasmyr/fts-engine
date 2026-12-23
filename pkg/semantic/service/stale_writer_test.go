@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
+	"github.com/tryemys/emys/v2/pkg/semantic/index"
+	"github.com/tryemys/emys/v2/pkg/semantic/service"
 )
 
 func TestServiceStaleWriterRequiresReopen(t *testing.T) {

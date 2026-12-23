@@ -6,7 +6,7 @@ import (
 	"io"
 	"math/rand"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/fnv"
+	"github.com/tryemys/emys/v2/internal/fnv"
 )
 
 type Bucket struct {

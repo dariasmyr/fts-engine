@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/posting"
+	"github.com/tryemys/emys/v2/pkg/posting"
 )
 
 // BuildFromSource collects exported terms from a mutable index and serializes

@@ -149,7 +149,7 @@ func TestPipelineFingerprintGolden(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewNamedPipeline() error = %v", err)
 	}
-	const want = "sha256:20a85ff3b786ba0ac03a31a62c3e497860eb01c4399e58ef884de9ddb3122665"
+	const want = "sha256:4019bec9fba3eb2e205d20cf96ce66a9f3169d599a5080e84e37e00a34ba61f7"
 	if got := pipeline.Descriptor().Fingerprint; got != want {
 		t.Fatalf("Fingerprint = %q, want %q", got, want)
 	}

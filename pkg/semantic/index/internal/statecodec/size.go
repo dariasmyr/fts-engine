@@ -4,8 +4,8 @@ import (
 	"math"
 	"unicode/utf8"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/binio/record"
-	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
+	"github.com/tryemys/emys/v2/internal/binio/record"
+	"github.com/tryemys/emys/v2/internal/ordinalset"
 )
 
 func indexStateSize(value Source, limits Limits) (uint64, error) {

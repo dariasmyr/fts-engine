@@ -1,4 +1,4 @@
-module github.com/dariasmyr/fts-engine/v2
+module github.com/tryemys/emys/v2
 
 go 1.25.0
 

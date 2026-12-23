@@ -3,11 +3,11 @@ package ftse_test
 import (
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
-	"github.com/dariasmyr/fts-engine/v2/pkg/ftse"
-	"github.com/dariasmyr/fts-engine/v2/pkg/index/hamt"
-	"github.com/dariasmyr/fts-engine/v2/pkg/index/slicedradix"
-	"github.com/dariasmyr/fts-engine/v2/pkg/posting"
+	"github.com/tryemys/emys/v2/pkg/fts"
+	"github.com/tryemys/emys/v2/pkg/ftse"
+	"github.com/tryemys/emys/v2/pkg/index/hamt"
+	"github.com/tryemys/emys/v2/pkg/index/slicedradix"
+	"github.com/tryemys/emys/v2/pkg/posting"
 )
 
 func TestBuildFromSourceRoundTripSlicedRadix(t *testing.T) {

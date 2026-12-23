@@ -5,7 +5,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/dot"
+	"github.com/tryemys/emys/v2/pkg/vector/internal/dot"
 )
 
 var (

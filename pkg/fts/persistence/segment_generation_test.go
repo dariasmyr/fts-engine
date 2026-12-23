@@ -11,10 +11,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/document"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
-	"github.com/dariasmyr/fts-engine/v2/pkg/posting"
+	"github.com/tryemys/emys/v2/pkg/fts"
+	"github.com/tryemys/emys/v2/pkg/posting"
 )
 
 func TestSaveSegmentHonorsCanceledContext(t *testing.T) {

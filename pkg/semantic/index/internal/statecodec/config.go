@@ -1,8 +1,8 @@
 package statecodec
 
 import (
-	"github.com/dariasmyr/fts-engine/v2/internal/binio"
-	"github.com/dariasmyr/fts-engine/v2/internal/binio/record"
+	"github.com/tryemys/emys/v2/internal/binio"
+	"github.com/tryemys/emys/v2/internal/binio/record"
 )
 
 // Limits contains the SSTA-specific resource budgets and the shared wire limits.

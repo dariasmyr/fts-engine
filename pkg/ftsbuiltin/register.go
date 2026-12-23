@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/filter"
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
-	"github.com/dariasmyr/fts-engine/v2/pkg/index/flat"
-	"github.com/dariasmyr/fts-engine/v2/pkg/index/hamt"
-	"github.com/dariasmyr/fts-engine/v2/pkg/index/slicedradix"
+	"github.com/tryemys/emys/v2/pkg/filter"
+	"github.com/tryemys/emys/v2/pkg/fts"
+	"github.com/tryemys/emys/v2/pkg/index/flat"
+	"github.com/tryemys/emys/v2/pkg/index/hamt"
+	"github.com/tryemys/emys/v2/pkg/index/slicedradix"
 )
 
 type FilterOptions struct {

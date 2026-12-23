@@ -11,8 +11,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/vector"
 )
 
 // Each successful write allocates one vector, including versions superseded

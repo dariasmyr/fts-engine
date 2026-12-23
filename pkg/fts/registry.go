@@ -3,7 +3,7 @@ package fts
 import (
 	"sync"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/document"
 )
 
 // DocRegistry stores stable internal ordinals for external document IDs.

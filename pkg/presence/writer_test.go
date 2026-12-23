@@ -11,7 +11,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/posting"
+	"github.com/tryemys/emys/v2/pkg/posting"
 )
 
 type sourceFunc func(func(posting.TermData) error) error

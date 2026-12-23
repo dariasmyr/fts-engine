@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/pkg/vector"
 )
 
 func TestRestorePreservesSearchAndOrdinals(t *testing.T) {

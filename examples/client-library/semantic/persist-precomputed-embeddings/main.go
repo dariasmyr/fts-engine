@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
+	"github.com/tryemys/emys/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/semantic/index"
 )
 
 // This example persists a raw index.Index. The caller owns chunking and

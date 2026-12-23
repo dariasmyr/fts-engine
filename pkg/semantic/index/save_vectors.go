@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/storage"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/storage"
+	"github.com/tryemys/emys/v2/pkg/vector"
 )
 
 // A rebuilt segment can contain both persisted and pending vectors.

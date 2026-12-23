@@ -13,13 +13,13 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/binio"
-	"github.com/dariasmyr/fts-engine/v2/internal/binio/record"
-	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/statecodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
+	"github.com/tryemys/emys/v2/internal/binio"
+	"github.com/tryemys/emys/v2/internal/binio/record"
+	"github.com/tryemys/emys/v2/pkg/chunk"
+	"github.com/tryemys/emys/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/embedding"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/statecodec"
+	"github.com/tryemys/emys/v2/pkg/vector/hnsw"
 )
 
 func TestStateWireCompatibility(t *testing.T) {

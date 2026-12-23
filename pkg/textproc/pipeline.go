@@ -7,9 +7,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
 	snowballeng "github.com/kljensen/snowball/english"
 	snowballrus "github.com/kljensen/snowball/russian"
+	"github.com/tryemys/emys/v2/pkg/fts"
 )
 
 type Filter interface {

@@ -1,7 +1,7 @@
 package hnsw
 
 import (
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/pkg/vector"
 )
 
 func newCanonicalTestDense(spec vector.Spec, values []float32) (*vector.Float32Matrix, error) {

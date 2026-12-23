@@ -6,9 +6,9 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/ftse"
-	"github.com/dariasmyr/fts-engine/v2/pkg/posting"
-	"github.com/dariasmyr/fts-engine/v2/pkg/presence"
+	"github.com/tryemys/emys/v2/pkg/ftse"
+	"github.com/tryemys/emys/v2/pkg/posting"
+	"github.com/tryemys/emys/v2/pkg/presence"
 )
 
 type contractExporter []posting.TermData

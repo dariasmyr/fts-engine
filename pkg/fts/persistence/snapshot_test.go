@@ -8,13 +8,13 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/document"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
-	ftspersist "github.com/dariasmyr/fts-engine/v2/pkg/fts/persistence"
-	"github.com/dariasmyr/fts-engine/v2/pkg/ftsbuiltin"
-	"github.com/dariasmyr/fts-engine/v2/pkg/index/slicedradix"
-	"github.com/dariasmyr/fts-engine/v2/pkg/textproc"
+	"github.com/tryemys/emys/v2/pkg/fts"
+	ftspersist "github.com/tryemys/emys/v2/pkg/fts/persistence"
+	"github.com/tryemys/emys/v2/pkg/ftsbuiltin"
+	"github.com/tryemys/emys/v2/pkg/index/slicedradix"
+	"github.com/tryemys/emys/v2/pkg/textproc"
 )
 
 func TestSaveLoadSnapshotRoundTripSingleField(t *testing.T) {

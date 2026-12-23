@@ -8,7 +8,7 @@ import (
 	"io"
 	"math"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/posting"
+	"github.com/tryemys/emys/v2/pkg/posting"
 )
 
 // OpenOrdinalPostings returns an ordinal-only iterator for an exact term.

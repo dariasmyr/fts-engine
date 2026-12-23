@@ -1,6 +1,6 @@
 package statecodec
 
-import "github.com/dariasmyr/fts-engine/v2/internal/binio/record"
+import "github.com/tryemys/emys/v2/internal/binio/record"
 
 func encodePipelineConfig(e *record.Output, c *Pipeline, maxString int) {
 	if c == nil {

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/storage"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/storage"
+	"github.com/tryemys/emys/v2/pkg/vector"
 )
 
 func TestSaveRejectsIndependentIndexLineage(t *testing.T) {

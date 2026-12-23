@@ -7,10 +7,10 @@ import (
 	"os"
 	"slices"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/index/flat"
-	"github.com/dariasmyr/fts-engine/v2/pkg/posting"
-	"github.com/dariasmyr/fts-engine/v2/pkg/presence"
-	"github.com/dariasmyr/fts-engine/v2/pkg/textproc"
+	"github.com/tryemys/emys/v2/pkg/index/flat"
+	"github.com/tryemys/emys/v2/pkg/posting"
+	"github.com/tryemys/emys/v2/pkg/presence"
+	"github.com/tryemys/emys/v2/pkg/textproc"
 )
 
 func main() {

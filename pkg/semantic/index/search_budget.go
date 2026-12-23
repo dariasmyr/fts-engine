@@ -5,7 +5,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
+	"github.com/tryemys/emys/v2/internal/contextcheck"
 )
 
 // Every task gets min(capacity, level). Unsaturated tasks in the first

@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/tryemys/emys/v2/pkg/fts"
 )
 
 func insertOrd(t *testing.T, idx *Index, term string, ord fts.DocOrd) {

@@ -6,9 +6,9 @@ package sealedstate
 import (
 	"fmt"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/document"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/tryemys/emys/v2/pkg/fts"
 )
 
 // State contains storage-independent data required to restore a sealed service.

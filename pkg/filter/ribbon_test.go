@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/tryemys/emys/v2/pkg/fts"
 )
 
 func TestRibbonFilterBuildAndContains(t *testing.T) {

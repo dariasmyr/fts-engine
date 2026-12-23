@@ -1,6 +1,6 @@
 package encoding
 
-import "github.com/dariasmyr/fts-engine/v2/pkg/chunk"
+import "github.com/tryemys/emys/v2/pkg/chunk"
 
 func splitPipelineText(splitter ChunkSplitter, text string) ([]chunk.Range, error) {
 	if splitter != nil {

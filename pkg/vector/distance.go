@@ -1,6 +1,6 @@
 package vector
 
-import "github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/dot"
+import "github.com/tryemys/emys/v2/pkg/vector/internal/dot"
 
 // float32Distances computes cosine distance to one to four unit-length rows.
 // Unused results are zero.
