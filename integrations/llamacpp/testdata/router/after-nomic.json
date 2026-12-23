@@ -1,0 +1,8 @@
+{
+  "object": "list",
+  "data": [
+    {"id": "bge-m3", "status": {"value": "unloaded"}, "context_length": 8192},
+    {"id": "nomic-embed-text", "status": {"value": "loaded"}, "context_length": 2048,
+     "meta": {"n_ctx": 2048, "n_ctx_train": 2048, "n_embd": 768}}
+  ]
+}

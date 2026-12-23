@@ -1,10 +1,9 @@
-// Package llamacpp connects the semantic engine to a single-model llama-server.
+// Package llamacpp connects the semantic engine to llama-server.
 package llamacpp
 
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,12 +17,14 @@ import (
 
 const DefaultURL = "http://127.0.0.1:8080"
 
-// Config selects a single-model llama-server. Model (alias without its digest),
-// Dimensions and ContextTokens optionally check the server's active settings.
-// Revision is required for aliases without a digest.
+// Config selects one llama-server model. Model is the exact route ID and is
+// required when the server lists multiple models. Dimensions and ContextTokens
+// optionally check the server's active settings.
 type Config struct {
-	BaseURL        string
-	Model          string
+	BaseURL string
+	Model   string
+	// Revision overrides automatic Hugging Face snapshot detection via /props.
+	// Set it for other sources or to version changes to pooling or tokenization.
 	Revision       string
 	Dimensions     int
 	ContextTokens  int
@@ -33,6 +34,8 @@ type Config struct {
 }
 
 // New discovers the model and slot context from llama-server's /v1/models.
+// For incomplete router metadata it may embed "." once, loading the selected
+// model and potentially evicting another model.
 func New(ctx context.Context, cfg Config) (embedding.Client, error) {
 	if ctx == nil {
 		return nil, embedding.ErrNilContext
@@ -44,53 +47,16 @@ func New(ctx context.Context, cfg Config) (embedding.Client, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
 		return nil, fmt.Errorf("llama.cpp: expected HTTP(S) base URL")
 	}
+	if cfg.Revision != "" && strings.TrimSpace(cfg.Revision) == "" {
+		return nil, fmt.Errorf("llama.cpp: model revision cannot be whitespace")
+	}
 	c := &client{base: strings.TrimRight(cfg.BaseURL, "/"), http: cfg.HTTPClient}
 	if c.http == nil {
 		c.http = &http.Client{Timeout: 90 * time.Second}
 	}
-	var models struct {
-		Data []struct {
-			ID   string
-			Meta struct {
-				Dimensions int `json:"n_embd"`
-				Context    int `json:"n_ctx"`
-			}
-		}
-	}
-	if err := c.request(ctx, "/v1/models", nil, &models); err != nil {
+	model, err := c.resolveModel(ctx, cfg)
+	if err != nil {
 		return nil, err
-	}
-	if len(models.Data) != 1 {
-		return nil, fmt.Errorf("llama.cpp: expected one model, got %d", len(models.Data))
-	}
-	info := models.Data[0]
-	c.alias = info.ID
-	name, revision := info.ID, cfg.Revision
-	if i := strings.LastIndexByte(name, '-'); i > 0 && len(name[i+1:]) == 64 {
-		if _, err := hex.DecodeString(name[i+1:]); err == nil {
-			digest := "sha256:" + name[i+1:]
-			if revision != "" && revision != digest {
-				return nil, fmt.Errorf("llama.cpp: model digest differs from configured revision")
-			}
-			name, revision = name[:i], digest
-		}
-	}
-	if strings.TrimSpace(name) == "" || strings.TrimSpace(revision) == "" {
-		return nil, fmt.Errorf("llama.cpp: configure a revision or serve with --alias <name>-<GGUF SHA-256>")
-	}
-	if cfg.Model != "" && cfg.Model != name {
-		return nil, fmt.Errorf("llama.cpp: serving model %q, want %q", name, cfg.Model)
-	}
-	if cfg.ContextTokens != 0 && cfg.ContextTokens != info.Meta.Context {
-		return nil, fmt.Errorf("llama.cpp: context_tokens per sequence %d, want %d", info.Meta.Context, cfg.ContextTokens)
-	}
-	if cfg.Dimensions != 0 && cfg.Dimensions != info.Meta.Dimensions {
-		return nil, fmt.Errorf("llama.cpp: dimensions %d, want %d", info.Meta.Dimensions, cfg.Dimensions)
-	}
-	model := embedding.Model{
-		ID: "llama.cpp/" + name, Revision: revision,
-		Dimensions: info.Meta.Dimensions, ContextTokens: info.Meta.Context,
-		DocumentPrefix: cfg.DocumentPrefix, QueryPrefix: cfg.QueryPrefix,
 	}
 	return embedding.NewClient(model, c.embed)
 }
@@ -116,7 +82,13 @@ func (c *client) request(ctx context.Context, path string, body []byte, result a
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		message, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		message, err := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		if err != nil {
+			return fmt.Errorf("llama.cpp %s: %s: %w", path, resp.Status, err)
+		}
+		if resp.StatusCode == http.StatusBadRequest && bytes.Contains(message, []byte("model is not loaded")) {
+			return fmt.Errorf("llama.cpp %s: %s: model is not loaded; warm it up on the server", path, resp.Status)
+		}
 		return fmt.Errorf("llama.cpp %s: %s: %s", path, resp.Status, message)
 	}
 	const limit = 32 << 20
@@ -127,7 +99,10 @@ func (c *client) request(ctx context.Context, path string, body []byte, result a
 	if len(data) > limit {
 		return fmt.Errorf("llama.cpp %s: response exceeds %d bytes", path, limit)
 	}
-	return json.Unmarshal(data, result)
+	if err := json.Unmarshal(data, result); err != nil {
+		return fmt.Errorf("llama.cpp %s: invalid JSON response: %w", path, err)
+	}
+	return nil
 }
 
 func (c *client) embed(ctx context.Context, texts []string) ([][]float32, error) {

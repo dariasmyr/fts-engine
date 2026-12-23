@@ -102,7 +102,9 @@ Choose the entry point based on the inputs you own:
 | Chunk vectors and metadata | [`index.New` or `index.Create`](pkg/semantic/index) |
 | Dense vectors only | [`vector`](pkg/vector) and [`hnsw`](pkg/vector/hnsw) |
 
-Use the optional [llama.cpp adapter](integrations/llamacpp/README.md) or wrap
+Use the optional [llama.cpp adapter](integrations/llamacpp/README.md) with a
+direct server or [multiple models behind one URL](integrations/llamacpp/README.md#router-mode).
+Give each model its own client and index. For other providers, wrap
 a concurrency-safe embedding function with `embedding.NewClient`. Return one
 vector per text in input order. Keep the model revision, dimensions, context
 and prefixes stable for the lifetime of the index.
