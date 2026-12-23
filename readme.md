@@ -22,10 +22,7 @@ go run ./examples/client-library/lexical/keyword-search
 go run ./examples/client-library/semantic/search-precomputed-embeddings
 ```
 
-To use a local checkout from another Go module, add
-`replace github.com/tryemys/emys/v2 => /absolute/path/to/emys`
-to your application's `go.mod`.
-Once v2 is published, install it from your application's module:
+Install the engine from your application's module:
 
 ```sh
 go get github.com/tryemys/emys/v2@latest
@@ -105,7 +102,7 @@ Choose the entry point based on the inputs you own:
 | Chunk vectors and metadata | [`index.New` or `index.Create`](pkg/semantic/index) |
 | Dense vectors only | [`vector`](pkg/vector) and [`hnsw`](pkg/vector/hnsw) |
 
-Use the optional [llama.cpp module](integrations/llamacpp/README.md) or wrap
+Use the optional [llama.cpp adapter](integrations/llamacpp/README.md) or wrap
 a concurrency-safe embedding function with `embedding.NewClient`. Return one
 vector per text in input order. Keep the model revision, dimensions, context
 and prefixes stable for the lifetime of the index.
@@ -203,17 +200,15 @@ on restart. For precomputed vectors use [the raw store](examples/client-library/
 
 Browse the [example catalog](examples/client-library/README.md) or use
 `go doc ./pkg/semantic/service` for package-level contracts.
-To test the engine and adapter together, create a local workspace once
-with `go work init . ./integrations/llamacpp` from the repository root.
+Run the engine and adapter checks from the repository root:
 
 ```sh
-go test ./... ./integrations/llamacpp/...
-go run ./tools/depcheck -workspace
-GOFLAGS=-tags=integration go run ./tools/depcheck -workspace
+go test ./...
+go run ./tools/depcheck
+GOFLAGS=-tags=integration go run ./tools/depcheck
 ```
 
-Run `GOWORK=off go test ./...` from any module to test it independently.
-[Module CI](.github/workflows/module.yml) also checks tidy, verification,
+[Core CI](.github/workflows/core.yml) also checks tidy, verification,
 vet, builds and races. The engine cannot depend on the adapter or applications.
 
 ## Acknowledgements

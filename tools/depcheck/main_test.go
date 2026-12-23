@@ -29,6 +29,7 @@ func TestModuleBoundaries(t *testing.T) {
 		allowed  bool
 	}{
 		{service, adapterPath, false},
+		{rootModule + "/internal/client", adapterPath + "/transport", false},
 		{service, demoModule + "/internal/client", false},
 		{rootModule + "/tools/bench", benchmarksModule + "/internal/metrics", false},
 		{rootModule + "/examples/search", adapterPath, false},

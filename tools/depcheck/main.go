@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -17,7 +16,7 @@ import (
 const (
 	rootModule       = "github.com/tryemys/emys/v2"
 	demoModule       = "github.com/tryemys/emys-demo"
-	adapterPath      = "github.com/tryemys/emys/integrations/llamacpp"
+	adapterPath      = rootModule + "/integrations/llamacpp"
 	benchmarksModule = "github.com/tryemys/emys-benchmark"
 	contextcheckPath = rootModule + "/internal/contextcheck"
 )
@@ -90,7 +89,7 @@ var importRules = []importRule{
 		ownerPrefix:      rootModule,
 		ownerDescription: "core",
 		allowedPrefixes:  []string{rootModule},
-		rule:             "the core must not depend on other modules",
+		rule:             "the core must not depend on adapters or applications",
 	},
 }
 
@@ -256,42 +255,28 @@ func wireRule(owner string, forbidden []string, allowed ...string) architectureR
 }
 
 func main() {
-	workspace := flag.Bool("workspace", false, "require and check all workspace modules")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		fatalf("unexpected arguments: %v", flag.Args())
 	}
-	rootDir, err := os.Getwd()
+	if _, err := os.Stat("go.mod"); err != nil {
+		fatalf("run depcheck from the module root: %v", err)
+	}
+	pkgs, err := listPackages()
 	if err != nil {
-		fatalf("resolve working directory: %v", err)
+		fatalf("list packages: %v", err)
 	}
-
-	var violations []violation
-
-	dirs := map[string]string{".": rootModule}
-	if *workspace {
-		dirs["integrations/llamacpp"] = adapterPath
+	if len(pkgs) == 0 {
+		fatalf("no packages in %s", rootModule)
 	}
-	for moduleDir, modulePath := range dirs {
-		if _, err := os.Stat(filepath.Join(rootDir, moduleDir, "go.mod")); err != nil {
-			fatalf("required module %s: %v", moduleDir, err)
+	for _, pkg := range pkgs {
+		if pkg.Module.Path != rootModule {
+			fatalf("%s: expected module %s, got %s", pkg.ImportPath, rootModule, pkg.Module.Path)
 		}
-		pkgs, err := listPackages(rootDir, moduleDir)
-		if err != nil {
-			fatalf("list packages for %s: %v", moduleDir, err)
-		}
-		if len(pkgs) == 0 {
-			fatalf("no packages in %s", moduleDir)
-		}
-		for _, pkg := range pkgs {
-			if pkg.Module.Path != modulePath {
-				fatalf("%s: expected module %s, got %s", pkg.ImportPath, modulePath, pkg.Module.Path)
-			}
-		}
-		violations = append(violations, checkImportRules(pkgs)...)
-		violations = append(violations, checkArchitectureRules(pkgs, architectureRules)...)
-		violations = append(violations, checkArchitectureCoverage(pkgs, architectureRules)...)
 	}
+	violations := checkImportRules(pkgs)
+	violations = append(violations, checkArchitectureRules(pkgs, architectureRules)...)
+	violations = append(violations, checkArchitectureCoverage(pkgs, architectureRules)...)
 
 	if len(violations) == 0 {
 		fmt.Println("depcheck: ok")
@@ -349,8 +334,8 @@ func checkImportRules(pkgs []listedPackage) []violation {
 }
 
 func allowedImport(owner, imp string, allowedPrefixes []string) bool {
-	if imp == adapterPath {
-		return packageMatches(owner, adapterPath+"/examples")
+	if packageMatches(imp, adapterPath) {
+		return imp == adapterPath && packageMatches(owner, adapterPath+"/examples")
 	}
 	if packageMatches(imp, demoModule) || packageMatches(imp, benchmarksModule) {
 		return false
@@ -431,12 +416,11 @@ func packageMatches(importPath, packagePrefix string) bool {
 }
 
 func repositoryImport(path string) bool {
-	return packageMatches(path, rootModule) || packageMatches(path, adapterPath)
+	return packageMatches(path, rootModule)
 }
 
-func listPackages(rootDir, moduleDir string) ([]listedPackage, error) {
+func listPackages() ([]listedPackage, error) {
 	cmd := exec.Command("go", "list", "-json=ImportPath,Module,Imports,TestImports,XTestImports,Error", "./...")
-	cmd.Dir = filepath.Join(rootDir, moduleDir)
 
 	out, err := cmd.Output()
 	if err != nil {
