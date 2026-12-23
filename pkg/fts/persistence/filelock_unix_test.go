@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/fsio"
+	"github.com/tryemys/emys/v2/internal/fsio"
 )
 
 func TestFileLockPreventsExclusiveAccessWhileShared(t *testing.T) {

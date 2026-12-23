@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/binio"
+	"github.com/tryemys/emys/v2/internal/binio"
 )
 
 const (

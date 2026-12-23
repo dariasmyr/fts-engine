@@ -6,7 +6,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/binio"
+	"github.com/tryemys/emys/v2/internal/binio"
 )
 
 // OpenReferencedFile requires a non-empty regular file of exactly ref.Size.

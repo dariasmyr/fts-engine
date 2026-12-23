@@ -1,8 +1,8 @@
 package index
 
 import (
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/statecodec"
+	"github.com/tryemys/emys/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/statecodec"
 )
 
 // storedState maps SSTA fields to index metadata. Only the header is projected

@@ -13,7 +13,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/posting"
+	"github.com/tryemys/emys/v2/pkg/posting"
 )
 
 // Reader queries a sealed segment using an in-memory term table. The segment

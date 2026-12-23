@@ -5,9 +5,9 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/semantic/index"
+	"github.com/tryemys/emys/v2/pkg/vector"
 )
 
 func TestServiceLifecycle(t *testing.T) {

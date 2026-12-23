@@ -3,7 +3,7 @@ package hnsw
 import (
 	"context"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/pkg/vector"
 )
 
 // buildState owns the mutable state used to construct one HNSW graph. It is

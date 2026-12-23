@@ -11,9 +11,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/binio"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/hnswgraph"
+	"github.com/tryemys/emys/v2/internal/binio"
+	"github.com/tryemys/emys/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/pkg/vector/internal/hnswgraph"
 )
 
 func TestBuildProducesDeterministicValidGraph(t *testing.T) {

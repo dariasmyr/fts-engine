@@ -8,7 +8,7 @@ import (
 type defaultPipeline struct{}
 
 func (defaultPipeline) Descriptor() PipelineDescriptor {
-	configuration := "fts-engine/default-pipeline/config-v1\x00unicode=" + unicode.Version
+	configuration := "default-pipeline/config-v1\x00unicode=" + unicode.Version
 	fingerprint := SHA256Fingerprint([]byte(configuration))
 	descriptor, err := NewPipelineDescriptor("default", fingerprint)
 	if err != nil {

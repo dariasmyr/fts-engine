@@ -3,7 +3,7 @@ package hnsw
 import (
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/pkg/vector"
 )
 
 func TestResultHeapRetainsLowestOrdinalsForEqualDistances(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/document"
 )
 
 func (s *Service) tryExecBooleanOrWand(ctx context.Context, candidates *candidateSet, q *BooleanQuery, candidateLimit int, scope queryFieldScope) (map[DocOrd]docAccum, bool, error) {

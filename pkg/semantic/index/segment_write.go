@@ -8,12 +8,12 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/binio"
-	"github.com/dariasmyr/fts-engine/v2/internal/fsio"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/manifestcodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/storage"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
+	"github.com/tryemys/emys/v2/internal/binio"
+	"github.com/tryemys/emys/v2/internal/fsio"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/manifestcodec"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/storage"
+	"github.com/tryemys/emys/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/pkg/vector/hnsw"
 )
 
 func (d *lockedDirectory) verifyReusedSegment(ctx context.Context, candidate manifestcodec.SegmentRef) error {

@@ -8,10 +8,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/integrations/llamacpp"
-	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
+	"github.com/tryemys/emys/integrations/llamacpp"
+	"github.com/tryemys/emys/v2/pkg/chunk"
+	"github.com/tryemys/emys/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/semantic/service"
 )
 
 func TestDocumentPipelineFromProviderToSearch(t *testing.T) {

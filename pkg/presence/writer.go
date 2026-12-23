@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/posting"
+	"github.com/tryemys/emys/v2/pkg/posting"
 )
 
 // BuildFromSource creates an in-memory presence ftse. Frequencies and

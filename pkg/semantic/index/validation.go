@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/binio"
-	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/manifestcodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/internal/binio"
+	"github.com/tryemys/emys/v2/internal/contextcheck"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/manifestcodec"
+	"github.com/tryemys/emys/v2/pkg/vector"
 )
 
 func checkSameIndex(

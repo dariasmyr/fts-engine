@@ -6,10 +6,10 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/encoding"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/semantic/encoding"
+	"github.com/tryemys/emys/v2/pkg/semantic/index"
+	"github.com/tryemys/emys/v2/pkg/vector"
 )
 
 // BatchOptions bounds parallel document processing. Zero values select

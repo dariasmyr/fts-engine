@@ -5,7 +5,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/pkg/vector"
 )
 
 // candidateCloser breaks equal-distance ties by ordinal so construction and

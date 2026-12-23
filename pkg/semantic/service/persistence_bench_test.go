@@ -9,11 +9,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/document"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
+	"github.com/tryemys/emys/v2/pkg/embedding"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/service"
+	"github.com/tryemys/emys/v2/pkg/semantic/service"
 )
 
 const (

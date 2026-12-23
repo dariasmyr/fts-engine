@@ -4,10 +4,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/binio/record"
-	"github.com/dariasmyr/fts-engine/v2/internal/fsio"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
+	"github.com/tryemys/emys/v2/internal/binio/record"
+	"github.com/tryemys/emys/v2/internal/fsio"
+	"github.com/tryemys/emys/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/pkg/vector/hnsw"
 )
 
 var (

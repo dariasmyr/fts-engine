@@ -9,8 +9,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/currentcodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/storage"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/currentcodec"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/storage"
 )
 
 func TestInspectFollowsCurrent(t *testing.T) {

@@ -5,9 +5,9 @@ import (
 	"io"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/statecodec"
+	"github.com/tryemys/emys/v2/internal/ordinalset"
+	"github.com/tryemys/emys/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/statecodec"
 )
 
 func BenchmarkSSTA(b *testing.B) {

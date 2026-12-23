@@ -7,9 +7,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/hnswgraph"
+	"github.com/tryemys/emys/v2/internal/ordinalset"
+	"github.com/tryemys/emys/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/pkg/vector/internal/hnswgraph"
 )
 
 func TestSearchInt8Matrix(t *testing.T) {

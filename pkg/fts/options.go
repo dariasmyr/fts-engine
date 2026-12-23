@@ -1,6 +1,6 @@
 package fts
 
-import "github.com/dariasmyr/fts-engine/v2/pkg/document"
+import "github.com/tryemys/emys/v2/pkg/document"
 
 // Option configures a Service during construction. Its implementation is
 // intentionally opaque so callers cannot apply configuration after construction.

@@ -1,8 +1,8 @@
 package fts
 
 import (
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-	"github.com/dariasmyr/fts-engine/v2/pkg/posting"
+	"github.com/tryemys/emys/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/posting"
 )
 
 type DocOrd = posting.Ord

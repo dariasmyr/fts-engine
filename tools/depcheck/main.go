@@ -15,9 +15,9 @@ import (
 )
 
 const (
-	rootModule       = "github.com/dariasmyr/fts-engine/v2"
+	rootModule       = "github.com/tryemys/emys/v2"
 	demoModule       = "github.com/tryemys/emys-demo"
-	adapterPath      = "github.com/dariasmyr/fts-engine/integrations/llamacpp"
+	adapterPath      = "github.com/tryemys/emys/integrations/llamacpp"
 	benchmarksModule = "github.com/tryemys/emys-benchmark"
 	contextcheckPath = rootModule + "/internal/contextcheck"
 )

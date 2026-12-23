@@ -5,7 +5,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/pkg/vector"
 )
 
 func BenchmarkFloat32MatrixDistances(b *testing.B) {

@@ -9,9 +9,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/fsio"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/manifestcodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/storage"
+	"github.com/tryemys/emys/v2/internal/fsio"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/manifestcodec"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/storage"
 )
 
 // Prune removes generations outside the retention set, segment objects not

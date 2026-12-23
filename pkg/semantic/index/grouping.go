@@ -4,8 +4,8 @@ import (
 	"context"
 	"slices"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+	"github.com/tryemys/emys/v2/internal/contextcheck"
+	"github.com/tryemys/emys/v2/pkg/document"
 )
 
 type bestChunks map[document.ID]chunkHit

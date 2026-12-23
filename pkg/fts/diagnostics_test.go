@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/document"
 )
 
 func diagnosticsContext() context.Context {

@@ -3,9 +3,9 @@ package service
 import (
 	"fmt"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/chunk"
-	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
+	"github.com/tryemys/emys/v2/pkg/chunk"
+	"github.com/tryemys/emys/v2/pkg/embedding"
+	"github.com/tryemys/emys/v2/pkg/semantic/index"
 )
 
 const (

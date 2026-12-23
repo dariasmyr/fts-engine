@@ -5,9 +5,9 @@ import (
 	"io"
 	"math"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/binio"
-	"github.com/dariasmyr/fts-engine/v2/internal/binio/record"
-	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
+	"github.com/tryemys/emys/v2/internal/binio"
+	"github.com/tryemys/emys/v2/internal/binio/record"
+	"github.com/tryemys/emys/v2/internal/contextcheck"
 )
 
 // SSTA wire-format version. Semantic persistence predates production use, so

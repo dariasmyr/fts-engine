@@ -13,13 +13,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/document"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/fsio"
-	"github.com/dariasmyr/fts-engine/v2/internal/sealedstate"
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
-	"github.com/dariasmyr/fts-engine/v2/pkg/ftse"
-	"github.com/dariasmyr/fts-engine/v2/pkg/posting"
+	"github.com/tryemys/emys/v2/internal/fsio"
+	"github.com/tryemys/emys/v2/internal/sealedstate"
+	"github.com/tryemys/emys/v2/pkg/fts"
+	"github.com/tryemys/emys/v2/pkg/ftse"
+	"github.com/tryemys/emys/v2/pkg/posting"
 )
 
 type AccessMode string

@@ -5,10 +5,10 @@ import (
 	"iter"
 	"slices"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/ordinalset"
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
+	"github.com/tryemys/emys/v2/internal/ordinalset"
+	"github.com/tryemys/emys/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/pkg/vector/hnsw"
 )
 
 // segmentSnapshot pairs detached metadata with a private handle to immutable graph and row data.

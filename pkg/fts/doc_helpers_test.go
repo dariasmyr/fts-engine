@@ -3,7 +3,7 @@ package fts
 import (
 	"context"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/document"
 )
 
 func defaultDoc(id document.ID, content string) document.Document {

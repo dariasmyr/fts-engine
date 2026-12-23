@@ -4,7 +4,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/pkg/vector"
 )
 
 const maxVerifiedLinkWords = (maxSupportedNeighbors*2 + 63) / 64

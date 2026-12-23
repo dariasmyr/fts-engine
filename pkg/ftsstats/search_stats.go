@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/tryemys/emys/v2/pkg/fts"
 )
 
 const defaultRecentLimit = 64

@@ -9,9 +9,9 @@ import (
 	"os"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/storage"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/hnsw"
+	"github.com/tryemys/emys/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/storage"
+	"github.com/tryemys/emys/v2/pkg/vector/hnsw"
 )
 
 func TestSegmentReuseAcrossDivergedStorageCopies(t *testing.T) {

@@ -7,10 +7,10 @@ import (
 	"io"
 	"os"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/binio"
-	"github.com/dariasmyr/fts-engine/v2/internal/fsio"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/currentcodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/storage"
+	"github.com/tryemys/emys/v2/internal/binio"
+	"github.com/tryemys/emys/v2/internal/fsio"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/currentcodec"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/storage"
 )
 
 // RestoreGeneration validates and installs an exact generation. Reopen writers afterwards.

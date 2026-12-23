@@ -6,8 +6,8 @@ import (
 	"io"
 	"math"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/binio"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/hnswgraph"
+	"github.com/tryemys/emys/v2/internal/binio"
+	"github.com/tryemys/emys/v2/pkg/vector/internal/hnswgraph"
 )
 
 // Write serializes an immutable graph using its read-only CSR views.

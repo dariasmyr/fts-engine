@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/binio/record"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/manifestcodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/statecodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/internal/binio/record"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/manifestcodec"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/statecodec"
+	"github.com/tryemys/emys/v2/pkg/vector"
 )
 
 // PruneOptions configures one Prune operation.

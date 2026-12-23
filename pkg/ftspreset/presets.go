@@ -2,8 +2,8 @@
 package ftspreset
 
 import (
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
-	"github.com/dariasmyr/fts-engine/v2/pkg/textproc"
+	"github.com/tryemys/emys/v2/pkg/fts"
+	"github.com/tryemys/emys/v2/pkg/textproc"
 )
 
 func English() *fts.Option {

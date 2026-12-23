@@ -3,9 +3,9 @@ package slicedradix
 import (
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/document"
+	"github.com/tryemys/emys/v2/pkg/document"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/tryemys/emys/v2/pkg/fts"
 )
 
 func insertOrd(t *testing.T, idx *Index, term string, id document.ID, ord fts.DocOrd) {

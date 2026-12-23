@@ -6,7 +6,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/posting"
+	"github.com/tryemys/emys/v2/pkg/posting"
 )
 
 // Build serializes terms as FTSE v3. Terms can be supplied in any order;

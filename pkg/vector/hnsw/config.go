@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector/internal/hnswgraph"
+	"github.com/tryemys/emys/v2/pkg/vector/internal/hnswgraph"
 )
 
 const (

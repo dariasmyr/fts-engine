@@ -5,7 +5,7 @@ import (
 	"math/rand"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/tryemys/emys/v2/pkg/fts"
 )
 
 func benchmarkIndex(b *testing.B, terms int, docs int) *Index {

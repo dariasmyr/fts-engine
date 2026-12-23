@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/embedding"
+	"github.com/tryemys/emys/v2/pkg/embedding"
 )
 
 const DefaultURL = "http://127.0.0.1:8080"

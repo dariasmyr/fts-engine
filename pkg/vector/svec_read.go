@@ -8,8 +8,8 @@ import (
 	"io"
 	"math"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/binio"
-	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
+	"github.com/tryemys/emys/v2/internal/binio"
+	"github.com/tryemys/emys/v2/internal/contextcheck"
 )
 
 // 32 rows at 768 dimensions. Larger blocks saved less than 0.6% in corpus

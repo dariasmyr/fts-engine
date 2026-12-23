@@ -7,7 +7,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/posting"
+	"github.com/tryemys/emys/v2/pkg/posting"
 )
 
 const (

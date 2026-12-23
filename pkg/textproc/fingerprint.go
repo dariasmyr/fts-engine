@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"unicode"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/fts"
+	"github.com/tryemys/emys/v2/pkg/fts"
 )
 
 const (
@@ -39,7 +39,7 @@ func pipelineDescriptor(name string, tokenizer Tokenizer, filters []Filter) (fts
 	}
 
 	var canonical bytes.Buffer
-	writeString(&canonical, "fts-engine/textproc-pipeline/v1")
+	writeString(&canonical, "textproc-pipeline/v1")
 	writeString(&canonical, tokenizerFingerprint)
 	writeUint64(&canonical, uint64(len(filterFingerprints)))
 	for _, fingerprint := range filterFingerprints {
@@ -51,7 +51,7 @@ func pipelineDescriptor(name string, tokenizer Tokenizer, filters []Filter) (fts
 
 func componentFingerprint(name string, configuration ...string) string {
 	var canonical bytes.Buffer
-	writeString(&canonical, "fts-engine/textproc-component/v1")
+	writeString(&canonical, "textproc-component/v1")
 	writeString(&canonical, name)
 	writeUint64(&canonical, uint64(len(configuration)))
 	for _, value := range configuration {

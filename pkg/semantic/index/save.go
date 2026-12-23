@@ -8,11 +8,11 @@ import (
 	"os"
 	"slices"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/contextcheck"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/currentcodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/manifestcodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index/internal/statecodec"
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/internal/contextcheck"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/currentcodec"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/manifestcodec"
+	"github.com/tryemys/emys/v2/pkg/semantic/index/internal/statecodec"
+	"github.com/tryemys/emys/v2/pkg/vector"
 )
 
 type saveBaseReader func(context.Context, *lockedDirectory, Generation, indexRevision, *PipelineContract) (storedGeneration, error)

@@ -4,12 +4,12 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/semantic/index"
+	"github.com/tryemys/emys/v2/pkg/semantic/index"
 )
 
 func TestPublicIndexDoesNotExposePhysicalState(t *testing.T) {
 	for _, typ := range []reflect.Type{reflect.TypeFor[*index.Index](), reflect.TypeFor[*index.IndexView](), reflect.TypeFor[*index.Store]()} {
-		if typ.Elem().PkgPath() != "github.com/dariasmyr/fts-engine/v2/pkg/semantic/index" {
+		if typ.Elem().PkgPath() != "github.com/tryemys/emys/v2/pkg/semantic/index" {
 			t.Errorf("%s is defined outside the public index package", typ)
 		}
 		for _, name := range []string{"Snapshot", "Vectors"} {

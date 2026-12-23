@@ -1,7 +1,7 @@
 package hnsw
 
 import (
-	"github.com/dariasmyr/fts-engine/v2/pkg/vector"
+	"github.com/tryemys/emys/v2/pkg/vector"
 	"sync"
 )
 

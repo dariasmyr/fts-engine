@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/dariasmyr/fts-engine/v2/internal/binio"
+	"github.com/tryemys/emys/v2/internal/binio"
 )
 
 func FuzzDecodeState(f *testing.F) {

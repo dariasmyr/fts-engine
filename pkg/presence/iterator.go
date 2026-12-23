@@ -8,7 +8,7 @@ import (
 	"math"
 	"sort"
 
-	"github.com/dariasmyr/fts-engine/v2/pkg/posting"
+	"github.com/tryemys/emys/v2/pkg/posting"
 )
 
 // OpenOrdinalPostings opens an exact-key iterator without I/O. Skip metadata and
