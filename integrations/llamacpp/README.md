@@ -2,7 +2,7 @@
 
 This [optional Go module](go.mod) implements the engine's
 [`embedding.Client`](../../pkg/embedding) for a single-model `llama-server`.
-The repository workspace includes it. For a local checkout, external projects
+For a local checkout, external projects
 need [the engine replacement](../../readme.md#quickstart) and
 `replace github.com/dariasmyr/fts-engine/integrations/llamacpp => /absolute/path/to/fts-engine/integrations/llamacpp`
 in their `go.mod`.
@@ -46,5 +46,5 @@ Pass `client` to `service.New` or `service.Open`. The adapter checks the
 response model and restores input order from `/v1/embeddings` row indices.
 
 - [Run the help-center example](examples/help-center-search/main.go): `go run ./integrations/llamacpp/examples/help-center-search` from the root. Override the endpoint with `LLAMA_URL` and a plain alias's revision with `LLAMA_REVISION`.
-- [Index Wikipedia with 25k checkpoints](../../demo/README.md#full-wikipedia-shard-with-25k-checkpoints)
-- [Compare parallel slot counts](../../benchmarks/README.md#configuration-sweep)
+- [Index Wikipedia with 25k checkpoints](https://github.com/tryemys/emys-demo#full-wikipedia-shard-with-25k-checkpoints)
+- [Compare parallel slot counts](https://github.com/tryemys/emys-benchmark#configuration-sweep)

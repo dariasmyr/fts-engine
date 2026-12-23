@@ -47,8 +47,6 @@ jobs:
             go.sum
             go.mod
             integrations/llamacpp/go.mod
-            demo/go.sum
-            benchmarks/go.sum
       - run: go mod tidy -diff
       - run: go mod verify
       - run: go test -count=1 ./...
@@ -59,7 +57,7 @@ jobs:
         run: |
           go run ./tools/depcheck
           deps=$(go list -deps -test ./...)
-          if grep -E '^github[.]com/dariasmyr/fts-engine/(integrations|demo|v2/benchmarks)(/|$)' <<< "$deps"; then
+          if grep -E '^github[.]com/(dariasmyr/fts-engine/integrations|tryemys/emys-(demo|benchmark))(/|$)' <<< "$deps"; then
             echo "Unexpected dependency in the root module" >&2
             exit 1
           fi

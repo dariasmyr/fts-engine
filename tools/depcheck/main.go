@@ -16,9 +16,9 @@ import (
 
 const (
 	rootModule       = "github.com/dariasmyr/fts-engine/v2"
-	demoModule       = "github.com/dariasmyr/fts-engine/demo"
+	demoModule       = "github.com/tryemys/emys-demo"
 	adapterPath      = "github.com/dariasmyr/fts-engine/integrations/llamacpp"
-	benchmarksModule = "github.com/dariasmyr/fts-engine/v2/benchmarks"
+	benchmarksModule = "github.com/tryemys/emys-benchmark"
 	contextcheckPath = rootModule + "/internal/contextcheck"
 )
 
@@ -27,7 +27,6 @@ type listedPackage struct {
 	Imports      []string
 	TestImports  []string
 	XTestImports []string
-	Deps         []string
 	Module       struct{ Path string }
 	Error        *struct {
 		Err string
@@ -65,7 +64,7 @@ var importRules = []importRule{
 		ownerDescription: "pkg/*",
 		allowedPrefixes:  []string{rootModule + "/pkg/", rootModule + "/internal/"},
 		rule:             "pkg/* may import pkg/* and root internal/* within the repository",
-		hint:             "keep library implementation inside pkg/* or root internal/*; move app-specific code into demo/ or benchmarks/",
+		hint:             "keep library implementation inside pkg/* or root internal/*",
 	},
 	{
 		ownerPrefix:      rootModule + "/examples/",
@@ -73,20 +72,6 @@ var importRules = []importRule{
 		allowedPrefixes:  []string{rootModule + "/pkg/"},
 		rule:             "examples/* may import only public pkg/* from the repository",
 		hint:             "rewrite the example to use the public library surface only",
-	},
-	{
-		ownerPrefix:      demoModule,
-		ownerDescription: "demo/*",
-		allowedPrefixes:  []string{rootModule + "/pkg/", demoModule + "/internal/"},
-		rule:             "demo/* may import public pkg/* and demo/internal/*; internal/client may also use llama.cpp",
-		hint:             "move the dependency into demo/internal/* or consume a public pkg/* package instead",
-	},
-	{
-		ownerPrefix:      benchmarksModule,
-		ownerDescription: "benchmarks/*",
-		allowedPrefixes:  []string{rootModule + "/pkg/", benchmarksModule + "/internal/", benchmarksModule + "/adapters/"},
-		rule:             "benchmarks/* may import public pkg/* and benchmark-owned packages; only online tools may use llama.cpp",
-		hint:             "keep benchmark-only implementation inside benchmarks/internal/* or benchmarks/adapters/*",
 	},
 	{
 		ownerPrefix:      adapterPath + "/examples/",
@@ -101,7 +86,6 @@ var importRules = []importRule{
 		allowedPrefixes:  []string{rootModule + "/pkg/embedding"},
 		rule:             "the adapter may use only the engine embedding contract",
 	},
-	// Keep the root fallback last: benchmarks lives under the /v2 prefix.
 	{
 		ownerPrefix:      rootModule,
 		ownerDescription: "core",
@@ -252,12 +236,6 @@ var architectureRules = []architectureRule{
 	),
 	repositoryRule(rootModule + "/pkg/vector/internal/dot"),
 	repositoryRule(rootModule+"/pkg/vector/internal/dot/bench", rootModule+"/pkg/vector/internal/dot"),
-	{
-		owner:            benchmarksModule + "/internal/vectorsearch/exact",
-		forbiddenImports: []string{rootModule + "/pkg/vector/hnsw"},
-		rule:             "exact search is independent of HNSW",
-		hint:             "use the shared vector contracts without importing HNSW",
-	},
 }
 
 func repositoryRule(owner string, allowed ...string) architectureRule {
@@ -292,8 +270,6 @@ func main() {
 
 	dirs := map[string]string{".": rootModule}
 	if *workspace {
-		dirs["demo"] = demoModule
-		dirs["benchmarks"] = benchmarksModule
 		dirs["integrations/llamacpp"] = adapterPath
 	}
 	for moduleDir, modulePath := range dirs {
@@ -356,13 +332,6 @@ func checkImportRules(pkgs []listedPackage) []violation {
 			continue
 		}
 		rule := importRules[i]
-		if packageMatches(pkg.ImportPath, benchmarksModule+"/cmd") && !canUseAdapter(pkg.ImportPath) {
-			for _, dep := range pkg.Deps {
-				if packageMatches(dep, adapterPath) {
-					violations = append(violations, violation{from: pkg.ImportPath, to: dep, rule: "offline commands must not depend on llama.cpp, even transitively"})
-				}
-			}
-		}
 		for _, imp := range slices.Concat(pkg.Imports, pkg.TestImports, pkg.XTestImports) {
 			if imp == pkg.ImportPath || allowedImport(pkg.ImportPath, imp, rule.allowedPrefixes) {
 				continue
@@ -379,20 +348,11 @@ func checkImportRules(pkgs []listedPackage) []violation {
 	return violations
 }
 
-func canUseAdapter(owner string) bool {
-	return owner == demoModule+"/internal/client" ||
-		owner == benchmarksModule+"/cmd/semantic-dataset" ||
-		owner == benchmarksModule+"/cmd/semantic-live" ||
-		owner == benchmarksModule+"/cmd/semantic-sweep" ||
-		owner == benchmarksModule+"/internal/llamaflags" ||
-		packageMatches(owner, adapterPath+"/examples")
-}
-
 func allowedImport(owner, imp string, allowedPrefixes []string) bool {
 	if imp == adapterPath {
-		return canUseAdapter(owner)
+		return packageMatches(owner, adapterPath+"/examples")
 	}
-	if packageMatches(imp, benchmarksModule) && !packageMatches(owner, benchmarksModule) {
+	if packageMatches(imp, demoModule) || packageMatches(imp, benchmarksModule) {
 		return false
 	}
 	if !repositoryImport(imp) {
@@ -471,11 +431,11 @@ func packageMatches(importPath, packagePrefix string) bool {
 }
 
 func repositoryImport(path string) bool {
-	return packageMatches(path, rootModule) || packageMatches(path, demoModule) || packageMatches(path, adapterPath)
+	return packageMatches(path, rootModule) || packageMatches(path, adapterPath)
 }
 
 func listPackages(rootDir, moduleDir string) ([]listedPackage, error) {
-	cmd := exec.Command("go", "list", "-json=ImportPath,Module,Imports,TestImports,XTestImports,Deps,Error", "./...")
+	cmd := exec.Command("go", "list", "-json=ImportPath,Module,Imports,TestImports,XTestImports,Error", "./...")
 	cmd.Dir = filepath.Join(rootDir, moduleDir)
 
 	out, err := cmd.Output()

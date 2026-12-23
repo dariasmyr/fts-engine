@@ -5,18 +5,10 @@ import (
 	"testing"
 )
 
-func TestBenchmarksModuleMatchesRootMajorVersion(t *testing.T) {
-	t.Parallel()
-
-	if benchmarksModule != rootModule+"/benchmarks" {
-		t.Fatalf("benchmarksModule = %q, want %q", benchmarksModule, rootModule+"/benchmarks")
-	}
-}
-
 func TestPublicClientsCannotUseRootInternal(t *testing.T) {
 	t.Parallel()
 
-	for _, owner := range []string{rootModule + "/examples", demoModule, benchmarksModule, adapterPath, adapterPath + "/examples"} {
+	for _, owner := range []string{rootModule + "/examples", adapterPath, adapterPath + "/examples"} {
 		t.Run(owner, func(t *testing.T) {
 			t.Parallel()
 			pkg := listedPackage{
@@ -41,20 +33,9 @@ func TestModuleBoundaries(t *testing.T) {
 		{rootModule + "/tools/bench", benchmarksModule + "/internal/metrics", false},
 		{rootModule + "/examples/search", adapterPath, false},
 		{adapterPath, service, false},
-		{benchmarksModule + "/cmd/bench", demoModule, false},
-		{demoModule + "/internal/client", benchmarksModule + "/internal/metrics", false},
-		{benchmarksModule + "/cmd/semantic-prepare", adapterPath, false},
-		{benchmarksModule + "/cmd/semantic-live-extra", adapterPath, false},
-		{benchmarksModule + "/cmd/semantic-live", adapterPath, true},
-		{benchmarksModule + "/cmd/semantic-dataset", adapterPath, true},
-		{benchmarksModule + "/cmd/semantic-sweep", adapterPath, true},
-		{benchmarksModule + "/internal/llamaflags", adapterPath, true},
-		{benchmarksModule + "/internal/semanticbench", adapterPath, false},
-		{demoModule + "/internal/client", adapterPath, true},
+		{adapterPath + "/examples/search", adapterPath, true},
 		{adapterPath, rootModule + "/pkg/embedding", true},
 		{adapterPath + "/examples/search", service, true},
-		{demoModule + "/internal/client", service, true},
-		{benchmarksModule + "/internal/semanticbench", service, true},
 		{service, demoModule + "kit", true},
 	} {
 		for _, kind := range []string{"production", "test", "external test"} {
@@ -72,17 +53,6 @@ func TestModuleBoundaries(t *testing.T) {
 				t.Errorf("%s %s -> %s: allowed=%v, got %+v", kind, tc.from, tc.to, tc.allowed, got)
 			}
 		}
-	}
-}
-
-func TestOfflineCommandRejectsTransitiveAdapter(t *testing.T) {
-	p := listedPackage{
-		ImportPath: benchmarksModule + "/cmd/semantic-prepare",
-		Imports:    []string{benchmarksModule + "/internal/semanticbench"},
-		Deps:       []string{adapterPath},
-	}
-	if got := checkImportRules([]listedPackage{p}); len(got) != 1 || got[0].to != adapterPath {
-		t.Fatalf("expected transitive adapter violation, got %+v", got)
 	}
 }
 
@@ -263,12 +233,6 @@ func TestArchitectureRulesRejectForbiddenEdges(t *testing.T) {
 			from: rootModule + "/pkg/vector/hnsw/internal/graphcodec",
 			to:   rootModule + "/pkg/vector/hnsw",
 			rule: "pkg/vector/hnsw/internal/graphcodec",
-		},
-		{
-			name: "exact search to hnsw",
-			from: benchmarksModule + "/internal/vectorsearch/exact",
-			to:   rootModule + "/pkg/vector/hnsw",
-			rule: "exact search is independent of HNSW",
 		},
 		{
 			name: "current codec to manifest codec",
